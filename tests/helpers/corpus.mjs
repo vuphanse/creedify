@@ -33,12 +33,14 @@ const NESTED = {
 };
 const EXECUTABLE = ["diagnosing-bugs/scripts/repro.sh"];
 
-// The real git, with no configuration but the repo's own.
+// The real git, with no configuration but the repo's own. Its environment is built from nothing,
+// because an inherited GIT_DIR would outrank `-C` and put these commits in another repo.
 function git(dir, ...args) {
 	return execFileSync("git", ["-C", dir, ...args], {
 		encoding: "utf8",
 		env: {
-			...process.env,
+			PATH: process.env.PATH,
+			HOME: dir,
 			GIT_CONFIG_GLOBAL: "/dev/null",
 			GIT_CONFIG_NOSYSTEM: "1",
 		},

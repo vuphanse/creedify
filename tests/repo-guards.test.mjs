@@ -13,6 +13,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
 import { getFileInfo } from "prettier";
+import { scratchRepo, withoutGitVars, withVars } from "./helpers/git-env.mjs";
 import { scanText, trackedFiles } from "./helpers/scan.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -99,11 +100,25 @@ test("a worktree under .worktrees/ is not listed for the guards", () => {
 	const nested = join(root, ".worktrees", "w");
 	mkdirSync(nested, { recursive: true });
 	for (const folder of [root, nested])
-		execFileSync("git", ["init", "--quiet"], { cwd: folder });
+		execFileSync("git", ["init", "--quiet"], {
+			cwd: folder,
+			env: withoutGitVars(),
+		});
 	copyFileSync(join(repoRoot, ".gitignore"), join(root, ".gitignore"));
 	writeFileSync(join(nested, "inside.txt"), "");
 	writeFileSync(join(root, "z.txt"), "");
 	assert.deepEqual(trackedFiles(root), [".gitignore", "z.txt"]);
+});
+
+test("the guards list this repo's files when a hook's git variables are set", () => {
+	const repo = scratchRepo();
+	// Read as this repo's, the other one would hide every file it has not committed itself.
+	mkdirSync(join(repo.dir, ".git", "info"));
+	writeFileSync(join(repo.dir, ".git", "info", "exclude"), "*\n");
+	const before = repo.contents();
+	const listed = withVars(repo.hookVars, () => trackedFiles(repoRoot));
+	assert.ok(listed.includes("package.json"), `${listed}`);
+	assert.deepEqual(repo.contents(), before);
 });
 
 test("lint and format leave .worktrees/ alone", async () => {

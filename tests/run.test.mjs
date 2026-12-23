@@ -26,6 +26,7 @@ test("report", () => {
 	writeFileSync(MARK, JSON.stringify({
 		HOME, TMPDIR, tmp: tmpdir(), real: realpathSync(TMPDIR), inHome: readdirSync(HOME),
 		agentDirs: [CLAUDE_CONFIG_DIR ?? null, CODEX_HOME ?? null],
+		gitVars: Object.keys(process.env).filter((name) => name.startsWith("GIT_")),
 	}));
 });
 `;
@@ -42,6 +43,9 @@ function project(files = {}) {
 		MARK: mark,
 		CLAUDE_CONFIG_DIR: root,
 		CODEX_HOME: root,
+		GIT_DIR: root,
+		GIT_INDEX_FILE: join(root, "index"),
+		GIT_WORK_TREE: root,
 	};
 	return {
 		root,
@@ -69,6 +73,7 @@ test("tests run with a short temporary root and an empty home that are removed",
 	assert.ok(basename(seen.HOME).length <= 2, seen.HOME);
 	assert.deepEqual(seen.inHome, []);
 	assert.deepEqual(seen.agentDirs, [null, null]);
+	assert.deepEqual(seen.gitVars, []);
 	assert.ok(!existsSync(seen.TMPDIR));
 });
 

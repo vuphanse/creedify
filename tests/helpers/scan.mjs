@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { withoutGitVars } from "./git-env.mjs";
 
 const HOME_PATH = /\/(?:Users|home)\/[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu;
 const ADDRESS = /[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})/g;
@@ -39,7 +40,7 @@ export function trackedFiles(root = ".") {
 	const listed = execFileSync(
 		"git",
 		["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-		{ cwd: root, encoding: "utf8" },
+		{ cwd: root, encoding: "utf8", env: withoutGitVars() },
 	);
 	return listed
 		.split("\0")

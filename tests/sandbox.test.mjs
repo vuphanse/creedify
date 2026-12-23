@@ -11,6 +11,8 @@ import {
 } from "node:fs";
 import { join, sep } from "node:path";
 import { test } from "node:test";
+import { scratchRepo, withVars } from "./helpers/git-env.mjs";
+import { moduleUrl, startModule } from "./helpers/module-child.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
 
 const CLIS = ["claude", "npm", "bun", "whisper", "ai-cortex", "shakespii"];
@@ -251,7 +253,6 @@ test("a whisper run against the home being set up marks the sandbox", () => {
 });
 
 test("a mark left in a sandbox fails the test file", async () => {
-	const { startModule, moduleUrl } = await import("./helpers/module-child.mjs");
 	const child = startModule(`
 import { sandbox } from ${JSON.stringify(moduleUrl("tests/helpers/sandbox.mjs"))};
 const s = sandbox();
@@ -323,6 +324,25 @@ test("a corpus commit moves the head and stays in its own sandbox", () => {
 	);
 	const email = run(s, "git", "-C", s.corpus.dir, "log", "-1", "--format=%ae");
 	assert.match(email.stdout, /@example\.com$/m);
+});
+
+test("git variables from a hook do not turn the corpus on the repo they name", async () => {
+	const repo = scratchRepo();
+	const before = repo.contents();
+	// A process of its own, so that the corpus is first built with the variables set.
+	const child = withVars(repo.hookVars, () =>
+		startModule(`
+import { sandbox } from ${JSON.stringify(moduleUrl("tests/helpers/sandbox.mjs"))};
+const s = sandbox();
+const first = s.corpus.head();
+s.corpus.commit("shaping-specs", { "SKILL.md": "changed" });
+process.stdout.write(String(first !== s.corpus.head()) + "\\n");
+`),
+	);
+	const result = await child.done;
+	assert.deepEqual(repo.contents(), before);
+	assert.equal(result.code, 0, result.stderr);
+	assert.equal(result.stdout, "true\n");
 });
 
 test("run calls main in-process and returns what it printed", async () => {

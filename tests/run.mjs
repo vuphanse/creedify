@@ -38,6 +38,10 @@ function testEnv(root) {
 	delete env.CODEX_HOME;
 	// Inherited from an outer test run, this makes the inner one skip every file and pass.
 	delete env.NODE_TEST_CONTEXT;
+	// A git hook exports these, and they would turn a test's git commands on the repo being committed.
+	for (const name of Object.keys(env)) {
+		if (name.startsWith("GIT_")) delete env[name];
+	}
 	return env;
 }
 
