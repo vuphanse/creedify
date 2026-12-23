@@ -1,5 +1,5 @@
 // Makes the changes of a settled plan. Each is recorded before it is made and marked after.
-import { symlinkSync } from "node:fs";
+import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { applyRemoval } from "./apply-removal.mjs";
 import {
@@ -16,6 +16,7 @@ import {
 	makeOwnFolder,
 	readManaged,
 	writeManaged,
+	attempt,
 } from "./files.mjs";
 import { writeEntry, keepEdited } from "./mcp.mjs";
 import {
@@ -50,6 +51,16 @@ const WRITES = {
 	mcp({ ctx, store, backup }, { item, part }) {
 		const io = { store, backup, part };
 		return writeEntry(ctx, io, item.target, item.location, item.value);
+	},
+	import({ ctx }, { at }) {
+		makeOwnFolder(ctx);
+		// Never over a file that has appeared since the preview.
+		attempt(ctx, "write", at.path, () =>
+			writeFileSync(at.path, readFileSync(at.from), {
+				mode: 0o600,
+				flag: "wx",
+			}),
+		);
 	},
 	link({ ctx, store }, { at }) {
 		makeOwnFolder(ctx);
@@ -116,7 +127,8 @@ function blockAtItsTurn({ ctx, store, plan }, change) {
 // Returns the change as it was made, or null when there turned out to be nothing to make.
 function make(run, planned) {
 	checkUnchanged(run, planned);
-	const kind = planned.item?.kind ?? "link";
+	const kind =
+		planned.op === "import" ? "import" : (planned.item?.kind ?? "link");
 	const change = kind === "block" ? blockAtItsTurn(run, planned) : planned;
 	if (!change) return null;
 	const write = change.op === "adopt" ? adopt : (WRITES[kind] ?? WRITES.file);

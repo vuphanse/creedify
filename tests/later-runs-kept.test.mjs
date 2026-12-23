@@ -158,3 +158,16 @@ test("unchanged later runs with skipped things write nothing", async () => {
 	assert.equal(run.asked.filter((q) => q.type === "confirm").length, 0);
 	assert.deepEqual(s.snapshot(), before);
 });
+
+test("remembering an answer shows and stores nothing of the user's entry", async () => {
+	const s = sandbox({ targets: ["claude"] });
+	const entry = { command: "own", env: { API_TOKEN: "marker-of-theirs" } };
+	s.write(".claude.json", JSON.stringify({ mcpServers: { fx: entry } }));
+	const run = ["--parts", "fx-mcp", "--targets", "claude", "--yes"];
+	const first = await s.run(run);
+	const later = await s.run(run);
+	assert.match(later.out, /kept earlier/);
+	for (const text of [first.out, later.out, s.read(STATE)]) {
+		assert.doesNotMatch(text, /marker-of-theirs/);
+	}
+});

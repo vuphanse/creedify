@@ -1,11 +1,21 @@
 // The steps of an install run, in order. Nothing at home changes before the confirmation.
+import { isDeepStrictEqual } from "node:util";
 import { applyPlan } from "./apply.mjs";
 import { stageBundle } from "./bundle.mjs";
 import { fetchCorpus, keepCorpus } from "./corpus.mjs";
 import { loadParts } from "./definitions.mjs";
 import { applyOrder, makePlan, reasonOf, settle } from "./plan.mjs";
+import { olderPreferences, rendererOf } from "./older-setup.mjs";
 import { openRecord, reopenRecord, withLock } from "./record.mjs";
-import { previewText, removalReport, reportText } from "./report.mjs";
+import {
+	declinedImport,
+	importQuestion,
+	keptImport,
+	previewText,
+	removalReport,
+	reportText,
+	unaskedImport,
+} from "./report.mjs";
 import { chooseSelection } from "./selection.mjs";
 import { settleInterrupted } from "./settle.mjs";
 import { checkTools } from "./tools.mjs";
@@ -30,6 +40,35 @@ async function ask(command, ctx, questions) {
 		answers.set(question, await ctx.prompter.choose(question));
 	}
 	return answers;
+}
+
+// Whether to take over the preferences file of the older setup, asked before planning because
+// the block is worked out from it. What to do about it, for the plan.
+async function takeOver(command, ctx, store, parts, install) {
+	const nothing = { from: null, skipped: [], remember: [] };
+	const renderer = rendererOf(store, parts, install);
+	const older = renderer && olderPreferences(ctx);
+	if (!older) return nothing;
+	const skip = (why) => ({
+		...nothing,
+		renderer: renderer.id,
+		skipped: [{ part: renderer.id, what: ctx.tilde(older.file), why }],
+	});
+	if (older.problem) return skip(`not imported, because ${older.problem}`);
+	const kept = { ...older.kept, part: renderer.id };
+	if (store.data.kept.some((entry) => isDeepStrictEqual(entry, kept))) {
+		return skip(keptImport);
+	}
+	if (command.yes) return skip(unaskedImport);
+	const question = importQuestion(
+		ctx.tilde(older.file),
+		ctx.tilde(older.to),
+		renderer.id,
+	);
+	if ((await ctx.prompter.choose(question)) !== "ours") {
+		return { ...skip(declinedImport), remember: [kept] };
+	}
+	return { ...nothing, renderer: renderer.id, from: older.file };
 }
 
 // The skills of each part whose CLI can list them now, or why it could not. A part that waits for
@@ -77,6 +116,7 @@ async function steps(command, ctx) {
 	const chosen = applyOrder(parts.filter(({ id }) => install.includes(id)));
 	const tools = await checkTools(command, ctx, chosen, targets);
 	const corpus = fetchCorpus(ctx);
+	const older = await takeOver(command, ctx, store, parts, install);
 	const draft = makePlan({
 		ctx,
 		store,
@@ -86,6 +126,7 @@ async function steps(command, ctx) {
 		bundles: stageBundles(ctx, chosen, tools, targets),
 		unmet: tools.unmet,
 		installs: tools.installs,
+		older,
 	});
 	const plan = settle(draft, await ask(command, ctx, draft.questions));
 	ctx.onPlan?.(plan);

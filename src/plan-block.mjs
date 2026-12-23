@@ -79,7 +79,7 @@ export function proposeBlock(world, out, part, targets, records) {
 	for (const [first, ...others] of places.values()) {
 		const body = blockText(
 			ctx,
-			{ order, records },
+			{ order, records, localFile: world.localFile },
 			[first, ...others].map((p) => p.target),
 		);
 		const location = homeRelative(ctx, first.file);

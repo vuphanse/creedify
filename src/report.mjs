@@ -156,6 +156,7 @@ function previewLine(change) {
 	const { op, item, at, seen } = change;
 	if (change.removal) return removalLine(change);
 	if (op === "command") return commandLine(change);
+	if (op === "import") return `copy from ${change.shownFrom}`;
 	if (!item) return `link to ${change.shownLink}`;
 	if (item.kind === "skill") return skillLine(change);
 	if (op === "adopt") {
@@ -290,6 +291,9 @@ export function doneText(change) {
 		const verb = change.upgradeFrom ? "upgraded" : "installed";
 		return `${verb} ${change.where}: ran ${change.argv.join(" ")}`;
 	}
+	if (op === "import") {
+		return `copied ${change.shownFrom} to ${change.where}`;
+	}
 	if (!item) return `linked ${change.where} to ${change.shownLink}`;
 	if (item.kind !== "skill") return `${DONE[op]}: ${whatOf(change)}`;
 	if (op === "adopt") return `already there: the skill ${change.where}`;
@@ -347,6 +351,22 @@ export const blockEdited = (file) =>
 
 export const blockMissing = (file) =>
 	`${file}: the rules block is no longer there, so nothing was written; run ./install.sh to settle it`;
+
+export const importQuestion = (from, to, part) => ({
+	id: "import",
+	type: "import",
+	part,
+	text: `Import your preferences from ${from} into ${to}? The old file is not touched.`,
+	options: [option("ours", "import them"), option("theirs", "do not import")],
+});
+
+export const keptImport =
+	"not imported, as you answered then; copy the file by hand if you want it after all";
+
+export const declinedImport = "not imported; creedify does not ask again";
+
+export const unaskedImport =
+	"not imported, because --yes answers no questions; run ./install.sh without it to be asked";
 
 export const keptEdited = (files) =>
 	`the entry that was there is saved in ${files.join(" and ")}`;

@@ -1,10 +1,18 @@
 // Works out what a run would change. Reads the machine and the record; writes nothing.
 import { basename, dirname, join, resolve } from "node:path";
 import { realPath } from "./context.mjs";
+import { localPreferencesPath } from "./preferences/layers.mjs";
 import { declaredItems, declares } from "./declared.mjs";
 import { ownFolder } from "./files.mjs";
+import { localDocsNote } from "./older-setup.mjs";
 import { legacyNote, proposeBlock, recordsWithout } from "./plan-block.mjs";
-import { emptyOut, proposeItem, readState, reasonOf } from "./plan-item.mjs";
+import {
+	emptyOut,
+	proposeItem,
+	readState,
+	reasonOf,
+	ABSENT,
+} from "./plan-item.mjs";
 import { planRemoval, recordedHeir, unticked } from "./plan-removal.mjs";
 import { installedAgents, withBlockAgents } from "./record.mjs";
 import {
@@ -33,6 +41,8 @@ function proposeSettings(world, out, part, targets) {
 function staleAnswers(ctx, store, parts) {
 	return store.data.kept.filter(
 		(entry) =>
+			// An answer about taking over a file is about no item.
+			entry.kind !== "import" &&
 			parts.some((part) => part.id === entry.part) &&
 			!parts.some((part) => declares(ctx, part, entry)),
 	);
@@ -56,7 +66,8 @@ function proposeLink(world) {
 		const leadsTo = resolve(dirname(path), seen.link);
 		if (realPath(leadsTo) === realPath(link)) return emptyOut();
 	} else if (seen.present) {
-		const why = "something that is not a link is there, so it is left alone";
+		const why =
+			"something that is not a link is there, so it is left alone; the memorize command and the Antigravity session hook look there, and will not work";
 		return {
 			...emptyOut(),
 			skipped: [{ part: change.part, what: change.where, why }],
@@ -222,6 +233,7 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 			proposeBlock(world, planned.get(part.id), part, targets, records);
 			for (const target of targets) renders.add(target);
 			if (targets.includes("codex")) notes.push(...legacyNote(ctx));
+			if (targets.length) notes.push(...localDocsNote(ctx));
 		} catch (error) {
 			failed.set(part.id, reasonOf(error));
 		}
@@ -309,6 +321,21 @@ function addInstalls(planned, installs) {
 	}
 }
 
+// The file of the older setup is copied before anything is rendered from it.
+function addImport(ctx, planned, { from, renderer }) {
+	if (!planned.has(renderer)) return;
+	const path = localPreferencesPath(ctx.home);
+	planned.get(renderer).changes.unshift({
+		op: "import",
+		part: renderer,
+		target: null,
+		where: ctx.tilde(path),
+		shownFrom: ctx.tilde(from),
+		at: { path, from },
+		seen: ABSENT,
+	});
+}
+
 // What the preview says of a part whose skills only its CLI can list, once that is installed.
 const laterNote = (part) => ({
 	text: `The skills of ${part.label} come from ${part.cli.command} itself, so they are listed only after the install.`,
@@ -323,6 +350,7 @@ export function makePlan({
 	bundles = new Map(),
 	unmet = new Map(),
 	installs = [],
+	older = { from: null, skipped: [], remember: [] },
 }) {
 	const chosen = applyOrder(
 		parts.filter((part) => selection.install.includes(part.id)),
@@ -343,6 +371,8 @@ export function makePlan({
 		handled: givenUp(ctx, store, goes),
 		// Filled with the remembered answers that the machine has made needless.
 		stale: new Set(),
+		// Where the block's own rules are read from, while a file to import is not yet in place.
+		localFile: older.from,
 	};
 	const failed = new Map();
 	const skippedParts = new Map(unmet);
@@ -367,6 +397,7 @@ export function makePlan({
 		finishedUnrecorded(store, world.store, id, records[id]),
 	);
 	addInstalls(planned, installs);
+	if (older.from) addImport(ctx, planned, older);
 	// A part that failed keeps what it has.
 	const removed = (item) =>
 		gone.goes(item) || (dropped.has(item) && !failed.has(item.part));
@@ -398,6 +429,7 @@ export function makePlan({
 	}
 
 	const all = emptyOut();
+	all.skipped.push(...older.skipped);
 	const renderer = parts.find((part) => part.rendersRules);
 	if (renderer && !failed.has(renderer.id)) {
 		const reached = [
@@ -452,7 +484,7 @@ export function makePlan({
 			...[...failed].map(([part, reason]) => ({ part, reason })),
 		],
 		...(removal && { removal: removal.removal }),
-		remember: [],
+		remember: older.remember,
 		unfinished,
 		forget: [...world.stale, ...staleAnswers(ctx, store, parts)],
 		knownParts: parts.map((part) => part.id),
@@ -488,7 +520,7 @@ const YES = ["ours", "replace"];
 export function settle(plan, answers) {
 	const changes = [...plan.changes];
 	const skipped = [...plan.skipped];
-	const remember = [];
+	const remember = [...plan.remember];
 	for (const asked of plan.questions) {
 		if (YES.includes(answers.get(asked))) {
 			changes.push(asked.change);
