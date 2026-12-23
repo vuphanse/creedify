@@ -229,6 +229,76 @@ test("a part that is skipped or fails gives the block no rules", async () => {
 	assert.doesNotMatch(block, /from-the-(failed|skipped)/);
 });
 
+const rule = (id) => [{ id, category: "testing", rule: `Do ${id}.` }];
+const BLOCK = ".claude/CLAUDE.md";
+const ruleIds = (s, part) =>
+	(s.json(STATE).parts[part]?.rules ?? []).map(({ id }) => id);
+
+test("a part that fails while applying, and its dependant, give the block no rules", async () => {
+	const s = sandbox();
+	s.editPart("fx-mcp", (part) => (part.rules = rule("from-the-failed")));
+	s.editPart("fx-requires", (part) => {
+		part.requires = ["fx-mcp"];
+		part.rules = rule("from-the-dependant");
+	});
+	s.claude.fail(1, "boom");
+	const run = [
+		...["--parts", "fx-rules,fx-requires"],
+		...["--targets", "claude", "--yes"],
+	];
+	const failed = await s.run(run);
+	assert.equal(failed.code, 1, failed.out);
+	assert.match(failed.out, /fx-requires: requires fx-mcp, which failed/);
+	assert.doesNotMatch(s.read(BLOCK), /from-the-/);
+	assert.deepEqual(ruleIds(s, "fx-mcp"), []);
+	assert.deepEqual(ruleIds(s, "fx-requires"), []);
+
+	const again = await s.run(run);
+	assert.equal(again.code, 0, again.out);
+	assert.match(s.read(BLOCK), /from-the-failed/);
+	assert.match(s.read(BLOCK), /from-the-dependant/);
+	assert.deepEqual(ruleIds(s, "fx-mcp"), ["from-the-failed"]);
+	assert.deepEqual(ruleIds(s, "fx-requires"), ["from-the-dependant"]);
+	const unchanged = await s.run(run);
+	assert.match(unchanged.out, /^Nothing to change\.$/m);
+});
+
+test("an installed part that fails keeps its rules in the block and the record", async () => {
+	const s = sandbox();
+	s.editPart("fx-mcp", (part) => (part.rules = rule("earlier")));
+	const run = [
+		...["--parts", "fx-rules,fx-mcp"],
+		...["--targets", "claude", "--yes"],
+	];
+	await s.run(run);
+	s.editPart("fx-mcp", (part) => {
+		part.rules = rule("later");
+		part.mcp[0].entry.args = ["serve"];
+	});
+	s.clearCalls();
+	s.claude.fail(1, "boom");
+	const before = under(s.snapshot(), BLOCK);
+	const failed = await s.run(run);
+	assert.equal(failed.code, 1, failed.out);
+	assert.deepEqual(under(s.snapshot(), BLOCK), before);
+	assert.deepEqual(ruleIds(s, "fx-mcp"), ["earlier"]);
+});
+
+test("a block that cannot be written leaves the recorded rules as they were", async () => {
+	const s = sandbox();
+	s.editPart("fx-skills", (part) => (part.rules = rule("earlier")));
+	const run = ["--parts", "fx-rules,fx-skills", "--targets", "claude"];
+	await s.run([...run, "--yes"]);
+	s.editPart("fx-skills", (part) => (part.rules = rule("later")));
+	const edited = s.read(BLOCK).replace("Do earlier.", "Do it by hand.");
+	const r = await s.run(run, {
+		confirm: () => Boolean(s.write(BLOCK, edited)),
+	});
+	assert.equal(r.code, 1, r.out);
+	assert.equal(s.read(BLOCK), edited);
+	assert.deepEqual(ruleIds(s, "fx-skills"), ["earlier"]);
+});
+
 test("a cache that cannot be kept is reported and the changes stay", async () => {
 	const s = sandbox();
 	s.write(".creedify/cache", "a file, not a folder");

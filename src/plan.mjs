@@ -65,7 +65,7 @@ export const reasonOf = (error) =>
 const ABSENT = { present: false };
 const present = (value) => ({ present: true, value });
 
-const sha = (text) => createHash("sha256").update(text).digest("hex");
+export const sha = (text) => createHash("sha256").update(text).digest("hex");
 const isToml = (file) => file.endsWith(".toml");
 const targetOf = (id) => TARGETS.find((target) => target.id === id);
 
@@ -272,13 +272,16 @@ function proposeItem(world, out, { part, kind, target, location, value, at }) {
 	const action = decide(change, recorded, holder(ctx, change));
 	if (action !== "adopt") item.origin = "added";
 	if (kind === "block") item.prior = ABSENT;
-	// Catches, before the preview, what could not be written.
-	if (at.file && action !== "none" && action !== "adopt") {
-		inFile(ctx, at.file, () => editText(change, readManaged(ctx, at.file)));
-	}
-	if (kind === "mcp") describeMcp(change);
-	if (kind === "key" && isToml(at.file)) {
-		change.comments = /^[[{]/.test(change.seen.value?.tomlRaw ?? "");
+	// Nothing below applies to an item that is only recorded.
+	if (action !== "none" && action !== "adopt") {
+		// Catches, before the preview, what could not be written.
+		if (at.file) {
+			inFile(ctx, at.file, () => editText(change, readManaged(ctx, at.file)));
+		}
+		if (kind === "mcp") describeMcp(change);
+		if (kind === "key" && isToml(at.file)) {
+			change.comments = /^[[{]/.test(change.seen.value?.tomlRaw ?? "");
+		}
 	}
 	propose(world, out, change, recorded, action);
 }
@@ -493,25 +496,24 @@ function proposeSkill(world, out, key, { part, name, source, from, places }) {
 
 const emptyOut = () => ({ changes: [], questions: [], skipped: [] });
 
-// The rules of every part that is chosen or recorded, for one agent.
-function rulesFor(world, target) {
-	const { store, parts, chosen, isOut } = world;
-	const recorded = store.data.parts;
-	const ids = [
-		...new Set([...parts.map((part) => part.id), ...Object.keys(recorded)]),
-	];
-	return ids.flatMap((id) => {
-		const part = chosen.find((p) => p.id === id);
-		const source = part && !isOut(id) ? part : recorded[id];
-		return source?.targets.includes(target) ? source.rules : [];
-	});
-}
-
-function renderRules(ctx, rules) {
+// The block for agents that read one instruction file, from the rules of every part that
+// `sourceOf` knows: in the order of the list, then those no longer listed.
+export function blockText(ctx, { order, recorded, sourceOf }, targets) {
+	const ids = [...new Set([...order, ...Object.keys(recorded)])];
+	const rules = targets.flatMap((target) =>
+		ids.flatMap((id) => {
+			const source = sourceOf(id);
+			return source?.targets.includes(target) ? source.rules : [];
+		}),
+	);
 	const localFile = localPreferencesPath(ctx.home);
 	try {
 		return renderBody(
-			loadLayers({ repoRoot: ctx.repoRoot, localFile, partRules: rules }),
+			loadLayers({
+				repoRoot: ctx.repoRoot,
+				localFile,
+				partRules: [...new Set(rules)],
+			}),
 		);
 	} catch (error) {
 		if (!existsSync(localFile)) throw error;
@@ -523,7 +525,14 @@ function renderRules(ctx, rules) {
 }
 
 function proposeBlock(world, out, part, targets) {
-	const { ctx } = world;
+	const { ctx, store, parts, chosen, isOut } = world;
+	const recorded = store.data.parts;
+	const rules = {
+		order: parts.map(({ id }) => id),
+		recorded,
+		sourceOf: (id) =>
+			(!isOut(id) && chosen.find((p) => p.id === id)) || recorded[id],
+	};
 	// Instruction files that are one file, by a link, take one block.
 	const places = new Map();
 	for (const target of targets) {
@@ -533,8 +542,11 @@ function proposeBlock(world, out, part, targets) {
 		places.get(key).push({ target, file });
 	}
 	for (const [first, ...others] of places.values()) {
-		const rules = [first, ...others].flatMap((p) => rulesFor(world, p.target));
-		const body = renderRules(ctx, [...new Set(rules)]);
+		const body = blockText(
+			ctx,
+			rules,
+			[first, ...others].map((p) => p.target),
+		);
 		const location = homeRelative(ctx, first.file);
 		const before = out.changes.length + out.questions.length;
 		proposeItem(world, out, {

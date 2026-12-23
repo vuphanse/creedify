@@ -274,6 +274,30 @@ test("identical items are adopted without a question", async () => {
 		assert.equal(item.prior.present, true);
 	}
 	assert.match(r.out, /already there/);
+	assert.doesNotMatch(r.out, /run:/);
+
+	// In config.toml nothing is replaced either, so no comment is at risk.
+	const codex = sandbox();
+	codex.editPart("fx-settings", (part) =>
+		part.settings.push({
+			target: "codex",
+			file: "~/.codex/config.toml",
+			path: ["notify"],
+			value: ["n"],
+		}),
+	);
+	codex.write(
+		CONFIG,
+		'model = "m"\nnotify = [\n\t"n", # why\n]\n[mcp_servers.fx]\ncommand = "fx"\nargs = ["mcp"]\n',
+	);
+	const adopted = await codex.run([
+		...["--parts", "fx-settings,fx-mcp"],
+		...["--targets", "codex"],
+	]);
+	assert.equal(adopted.code, 0, adopted.out);
+	assert.match(adopted.out, /MCP server fx: already there/);
+	assert.match(adopted.out, /notify: already there/);
+	assert.doesNotMatch(adopted.out, /Comments inside/);
 });
 
 test("--yes answers every question by leaving things alone", async () => {
