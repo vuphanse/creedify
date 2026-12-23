@@ -1,0 +1,6 @@
+{
+	"id": "fx-rules",
+	"label": "Fixture rules",
+	"description": "The rules block",
+	"rendersRules": true
+}

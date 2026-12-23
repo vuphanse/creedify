@@ -74,6 +74,7 @@ test("claude entry is recorded before the command runs", () => {
 		location: "ai-cortex",
 		part: "ai-cortex",
 		value: OURS,
+		origin: "added",
 		prior: { present: false },
 		before: { present: false },
 		status: "pending",

@@ -499,6 +499,7 @@ function beginItem({ store, part }, target, name, entry, current) {
 		...itemKey(target, name),
 		part,
 		value: entry,
+		origin: "added",
 		prior: current,
 		before: lost ? recorded.before : current,
 		// What an earlier restore could not bring back is no longer news after a new change.

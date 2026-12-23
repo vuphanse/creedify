@@ -235,7 +235,8 @@ export function sandbox({
 				...overrides,
 			});
 		},
-		prompter(argv = [], answers = {}) {
+		// An answer to `confirm` may be a function, called while the question is open.
+		prompter(argv = [], answers = {}, shown = () => "") {
 			const yes = argv.includes("--yes");
 			const asked = [];
 			// Kept, because installer code may catch what a prompt throws.
@@ -264,14 +265,17 @@ export function sandbox({
 							list.items.filter((item) => item.ticked).map((item) => item.id),
 					),
 				choose: async (question) => ask(question, answers[question.id]),
-				confirm: async (text) =>
-					ask({ type: "confirm", text }, answers.confirm ?? true),
+				confirm: async (text) => {
+					const entry = { type: "confirm", text, shown: shown() };
+					const answer = ask(entry, answers.confirm ?? true);
+					return typeof answer === "function" ? answer() : answer;
+				},
 			};
 		},
 		async run(argv, answers) {
 			copyParts();
-			const prompter = s.prompter(argv, answers);
 			const lines = [];
+			const prompter = s.prompter(argv, answers, () => lines.join("\n"));
 			let plan = null;
 			const ctx = s.context({
 				isTTY: s.isTTY,

@@ -1,0 +1,14 @@
+{
+	"id": "fx-requires",
+	"label": "Fixture dependant",
+	"description": "Requires the fixture skills",
+	"requires": ["fx-skills"],
+	"settings": [
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["outputStyle"],
+			"value": "plain"
+		}
+	]
+}

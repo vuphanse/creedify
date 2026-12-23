@@ -1,0 +1,22 @@
+{
+	"id": "fx-mcp",
+	"label": "Fixture MCP server",
+	"description": "One MCP entry on every target",
+	"mcp": [
+		{
+			"target": "claude",
+			"name": "fx",
+			"entry": { "command": "fx", "args": ["mcp"] }
+		},
+		{
+			"target": "codex",
+			"name": "fx",
+			"entry": { "command": "fx", "args": ["mcp"] }
+		},
+		{
+			"target": "antigravity",
+			"name": "fx",
+			"entry": { "command": "fx", "args": ["mcp"] }
+		}
+	]
+}

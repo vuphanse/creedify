@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { install } from "./install.mjs";
 
 export const USAGE = `Usage: ./install.sh [--parts <ids>] [--targets <ids>] [--extra-parts <dir>] [--yes] [--install-clis] [--dry-run]
        ./install.sh remove [<part ids>] [--yes] [--dry-run]`;
@@ -74,6 +75,7 @@ export async function main(argv, ctx) {
 		ctx.out(`creedify: ${error.message}\n${USAGE}`);
 		return 2;
 	}
+	if (command.action === "install") return install(command, ctx);
 	ctx.out(`creedify: ${command.action} is not available yet.`);
 	return 2;
 }

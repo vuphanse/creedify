@@ -1,0 +1,9 @@
+{
+	"id": "fx-skills",
+	"label": "Fixture skills",
+	"description": "Two skills from the corpus",
+	"skills": [
+		{ "from": "corpus", "name": "shaping-specs" },
+		{ "from": "corpus", "name": "diagnosing-bugs" }
+	]
+}

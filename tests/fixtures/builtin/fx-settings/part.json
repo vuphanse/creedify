@@ -1,0 +1,35 @@
+{
+	"id": "fx-settings",
+	"label": "Fixture settings",
+	"description": "Settings, permission rules and a hook",
+	"settings": [
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["effortLevel"],
+			"value": "xhigh"
+		},
+		{
+			"target": "codex",
+			"file": "~/.codex/config.toml",
+			"path": ["model"],
+			"value": "m"
+		}
+	],
+	"lists": [
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["permissions", "ask"],
+			"add": ["Bash(git tag:*)", "Bash(npm publish:*)"]
+		}
+	],
+	"hooks": [
+		{
+			"event": "SessionStart",
+			"matcher": "startup",
+			"hook": { "type": "command", "command": "echo fx", "timeout": 10 }
+		}
+	],
+	"notes": [{ "text": "A higher effort raises usage.", "target": "claude" }]
+}

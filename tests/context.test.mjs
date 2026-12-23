@@ -285,5 +285,5 @@ test("main.mjs builds a context from the real environment", () => {
 		encoding: "utf8",
 	});
 	assert.equal(r.status, 2, r.stderr);
-	assert.match(r.stdout, /^.*install.*not available yet.*\n$/);
+	assert.match(r.stdout, /^.*no terminal to ask in.*--yes.*\n$/);
 });

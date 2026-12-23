@@ -72,13 +72,8 @@ test("main answers a wrong command line with the reason and 2", async () => {
 });
 
 test("main says an action it cannot do yet is not available", async () => {
-	for (const [argv, action] of [
-		[["--yes"], "install"],
-		[["remove"], "remove"],
-	]) {
-		const r = await runMain(argv);
-		assert.equal(r.code, 2);
-		assert.equal(r.lines.length, 1);
-		assert.match(r.lines[0], new RegExp(`${action}.*not available yet`, "i"));
-	}
+	const r = await runMain(["remove"]);
+	assert.equal(r.code, 2);
+	assert.equal(r.lines.length, 1);
+	assert.match(r.lines[0], /remove.*not available yet/i);
 });

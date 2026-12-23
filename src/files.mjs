@@ -236,7 +236,8 @@ export function mayBeCredential(ctx, path, parts, { link, shipped }) {
 	);
 }
 
-function refuseCredentials(ctx, path, ships, parts = [basename(path)]) {
+// Throws when a skill folder holds what a backup of it may not copy. Nothing is opened to decide.
+export function refuseCredentials(ctx, path, ships, parts = [basename(path)]) {
 	const stat = lstatSync(path);
 	if (stat.isDirectory()) {
 		for (const name of readdirSync(path)) {
