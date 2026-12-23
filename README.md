@@ -1,3 +1,361 @@
 # creedify
 
-Sets up Claude Code, Codex and Antigravity with a set of agent skills, the tools they call and, optionally, a working setup. Under construction.
+creedify sets up Claude Code, Codex and Antigravity on macOS or Linux with a set of agent skills, the tools they call
+and, if you want it, the author's working rules and model settings. You clone it, run `./install.sh` and tick what you
+want.
+
+It works on your agents' own files:
+
+| Agent       | What creedify can change                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------ |
+| Claude Code | `~/.claude/skills/`, `~/.claude/CLAUDE.md`, `~/.claude/settings.json`, MCP entries in `~/.claude.json` |
+| Codex       | `~/.codex/skills/`, `~/.codex/AGENTS.md`, `~/.codex/config.toml`                                       |
+| Antigravity | `~/.gemini/config/skills/`, `~/.gemini/AGENTS.md`, `hooks.json` and `mcp_config.json` there            |
+
+- You see every change before it is made, and nothing is changed until you say yes.
+- Settings are merged, not replaced. Where you already have a different value, you are asked.
+- A skill folder you already have is not replaced without a question.
+- Files are copied to `~/.creedify/backups/` before they are changed. `~/.claude.json` is the exception.
+- `./install.sh remove` takes out what creedify put in.
+
+## Run it
+
+You need Node 22 or newer, git, and at least one of the three agents, started once so that its folder exists
+(`~/.claude`, `~/.codex` or `~/.gemini/config`).
+
+```sh
+git clone https://github.com/vuphanse/creedify.git
+cd creedify
+./install.sh
+```
+
+No `npm install` is needed. Keep the clone: it is what you run again to update or remove.
+
+1. Two lists appear: agents, then parts. Everything is ticked the first time. Arrows move, space ticks, enter accepts.
+2. If a ticked part needs a command line tool that is missing or too old, you are asked before it is installed.
+3. Where something of yours differs from creedify's, you are asked which to keep.
+4. A preview lists each file, key, skill and command. Answer `y` to apply it. Ctrl+C stops without applying.
+5. A report says what was done, what was skipped and why.
+
+To see the preview and change nothing:
+
+```sh
+./install.sh --dry-run
+```
+
+Every install run, `--dry-run` included, needs the network: it fetches the latest
+[ai-skills](https://github.com/vuphanse/ai-skills) with git into a temporary folder. `CREEDIFY_SKILLS_REPO` names
+another repository to fetch instead.
+
+## Undo
+
+```sh
+./install.sh remove                 # everything creedify installed
+./install.sh remove ai-cortex       # only the parts you name
+./install.sh remove --dry-run       # only the preview
+```
+
+`remove` works without the network. It puts back the values creedify replaced, deletes the skills it installed and
+leaves whatever you changed since, saying so. What was already there and identical stays. It does not uninstall command
+line tools; it prints the commands that would.
+
+It keeps `~/.creedify/backups/`, `~/.creedify/local-docs/` and `~/.creedify/preferences.local.json`. If you want a file
+exactly as it was before a run, copy it back from `~/.creedify/backups/<timestamp>/`, where it has the same path as
+under your home folder.
+
+If you had your own Claude Code MCP entry under a name creedify used, run `remove` in an ordinary terminal, outside a
+Claude Code session. Claude Code refuses to take the entry back from inside one.
+
+If another installed part requires the one you name, `remove` stops and tells you which to name with it.
+
+## The six parts
+
+| Id               | Checkbox label                      | What it puts on your machine                                              | Needs                                              |
+| ---------------- | ----------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------- |
+| `general-skills` | General skills                      | Seven skills for shaping work, debugging, planning, comments, docs, UI    | nothing                                            |
+| `shakespii`      | shakespii (skill linting and evals) | The shakespii CLI and two skills for writing and checking skills          | Bun                                                |
+| `ai-whisper`     | ai-whisper (agent workflows)        | The ai-whisper CLI (0.24.0 or newer) and the skills it ships              | npm                                                |
+| `ai-cortex`      | ai-cortex (project memory)          | The ai-cortex CLI (0.20.0 or newer), its MCP server, hooks and one rule   | npm; the `claude` command if Claude Code is ticked |
+| `phingoo`        | Phingoo (desktop app skills)        | Two skills for the Phingoo app                                            | the app from phingoo.app, which you install        |
+| `working-setup`  | The author's working setup          | The author's rules, a `personal-preferences` skill and the settings below | nothing                                            |
+
+A part whose need is missing is skipped whole and the report says what is missing. creedify does not install Node, Bun or
+desktop apps, does not sign you in, and does not touch the superpowers plugin.
+
+**ai-cortex** adds five hooks to `~/.claude/settings.json` (two at session start, one before edits, one before compaction
+and one at session end) and sets `autoMemoryEnabled` to `false`, because ai-cortex does that job.
+
+**working-setup** is one person's way of working. Read `preferences/profiles/personal.json` first: it is what your agents
+will be told. The rules go into a marked block in each agent's instruction file; text outside the block is not touched.
+The settings are:
+
+- Claude Code: effort `xhigh` (this raises usage), subagent model `opus`, per-model effort for two models, an empty
+  commit attribution, and 11 "ask first" permission rules for tagging, publishing and release scripts.
+- Codex: model `gpt-6.3-astra` (keep your own if your plan lacks it), reasoning effort `medium`, personality
+  `pragmatic`, multi-agent on, JS REPL off, approvals reviewer `user`.
+
+creedify never sets the option that skips Claude Code's dangerous-mode permission prompt.
+
+## Running it again
+
+To update, run `git pull` in the clone and then `./install.sh`. When there is nothing to do it says
+`Nothing to change.`
+
+- The lists tick what is installed, what you chose earlier and is not finished, and parts that are new.
+- Unticking a part or an agent removes it. The preview shows the removal.
+- What creedify installed and you left alone is updated without a question, and what a part no longer contains is
+  removed, `--yes` included.
+- "Keep yours" is remembered until creedify's value changes, and listed as "kept earlier". A skipped skill is asked about
+  every time.
+- A value you deleted is asked about again, and stays deleted under `--yes`.
+- What failed, was skipped for a missing need or was cut off is finished by running again. A run that was killed half way
+  is settled by the next run.
+- A part whose tool you declined, or that you unticked or removed, is no longer ticked. With `--targets`, unticking
+  counts only for the agents you name.
+- Unticking an agent also takes it off parts that are not finished yet, including parts of an extra folder that you did
+  not name this time.
+- A part from an extra folder stays installed when you run without the folder. Name the folder again to update or finish
+  it; `remove <id>` works without it.
+- A skill that two parts supply stays when one of them goes, and the other part's copy takes its place.
+- A part's rules appear only where the working-setup block is installed; the run names the agents that lack it.
+- A setting or skill that moves to another part stays where it is; the preview says only the record changes.
+- If you move the clone, run `./install.sh` from its new place.
+
+## Options
+
+```text
+./install.sh [--parts <ids>] [--targets <ids>] [--extra-parts <dir>] [--yes] [--install-clis] [--dry-run]
+./install.sh remove [<part ids>] [--yes] [--dry-run]
+```
+
+| Flag                  | What it does                                                                                   |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| `--parts <ids>`       | Install or update these parts, separated by commas, and leave the others alone                 |
+| `--targets <ids>`     | Set up these agents: `claude`, `codex`, `antigravity`                                          |
+| `--extra-parts <dir>` | Also load the parts in this folder                                                             |
+| `--yes`               | Ask nothing. Accepts the preview and leaves your things alone wherever there would be a choice |
+| `--install-clis`      | Answer yes to installing or upgrading the command line tools                                   |
+| `--dry-run`           | Stop after the preview                                                                         |
+
+With `--yes`, a skill folder or value of yours that differs is kept, a part whose tool is missing or too old is skipped
+(add `--install-clis` to allow the install), nothing is unticked, and the report names each thing it left. Without a
+terminal, `--yes` is required.
+
+```sh
+./install.sh --parts general-skills --targets claude --yes
+```
+
+| Exit code | Meaning                                                                                        |
+| --------- | ---------------------------------------------------------------------------------------------- |
+| 0         | Done. Skipped items count as done.                                                             |
+| 1         | Something failed, or nothing was ticked or no agent was found. Other parts are still applied.  |
+| 2         | Wrong usage: an unknown flag or id, an agent that is not set up, or no terminal and no `--yes` |
+| 130       | Stopped with Ctrl+C                                                                            |
+
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` are ignored, with a warning: creedify works on `~/.claude` and `~/.codex`.
+
+## How your files are changed
+
+- Only the keys, list entries, hooks and MCP entries that a ticked part declares are added or changed.
+- A different value of yours brings a question: keep yours or take creedify's. A hook or MCP entry that differs is
+  treated the same way.
+- Hooks and permission rules are added to your lists. Nothing is reordered, dropped or added twice.
+- Comments and unrelated tables in `config.toml` are kept.
+- Before a file is changed, or a skill folder replaced or removed, it is copied to `~/.creedify/backups/<timestamp>/`.
+- `~/.claude.json` holds account data, so it is never copied. creedify reads only the MCP entry it is about to write,
+  records what was there and changes it with `claude mcp`.
+
+creedify stops a part, and says why, rather than change:
+
+- a settings file that is not valid JSON or TOML, is not UTF-8, or holds the same JSON key twice or a number that cannot
+  be written back exactly;
+- a TOML key that sits inside an inline table or an array of tables;
+- a credential file, or a link that leads to one.
+
+A skill folder in which you keep a credential file is not replaced. Move the file or the folder away first.
+
+## What `~/.creedify` holds
+
+```text
+~/.creedify/
+  state.json               the record of what creedify put on the machine
+  backups/<timestamp>/     files and skill folders as they were before a run
+  cache/ai-skills/         the last fetched skills
+  repo -> your clone       a link, used by the memorize command and the Antigravity hook
+  preferences.local.json   your own rules, once you save one
+  local-docs/              where the author's rules tell agents to write specs and plans
+```
+
+`state.json` and `backups/` can hold tokens from MCP entries you had. Only your user can read them. creedify never
+deletes the backups; delete old ones yourself. Removing everything also deletes `state.json`, `cache/` and the link.
+
+If something that is not creedify's link is already at `~/.creedify/repo`, it is left alone, and the memorize command and
+the Antigravity hook do not work.
+
+## Antigravity
+
+Antigravity gets the skills of every ticked part, the rules block in `~/.gemini/AGENTS.md`, the ai-cortex MCP entry and
+one session-start hook. It gets no model or effort settings.
+
+It lacks two kinds of ai-cortex hook. Its hook before a tool call cannot add context, so there is no edit-time memory
+hook. It has no event before compaction or at session end, so history is not captured. The session-start hook runs `node`
+and `ai-cortex` from the PATH that Antigravity gives its hooks.
+
+The Phingoo app does not register its MCP entry with Antigravity, so the two Phingoo skills have no server to talk to
+there unless you add it. The app registers it for Claude Code and Codex.
+
+## Your own rules
+
+With working-setup installed, this adds a rule of yours to `~/.creedify/preferences.local.json` and writes the blocks
+again. The `personal-preferences` skill tells your agents to use it.
+
+```sh
+node ~/.creedify/repo/scripts/memorize-preference.mjs \
+  --kind hard --id keep-commits-small --category git \
+  --rule "Keep each commit to one change."
+```
+
+It updates only blocks that are installed. It does not overwrite a block you edited or put back one you deleted; run
+`./install.sh` to settle that.
+
+There are two profiles in `preferences/profiles/`. The installer always uses `personal`. `minimal` holds a single rule
+and is for the standalone `scripts/render-preferences.mjs` and the tests.
+
+## Coming from ai-pref-nsync
+
+The rules block it wrote is replaced in place. creedify offers to import `~/.ai-pref-nsync/preferences.local.json` and
+does not touch the old file; `--yes` does not import, and a "no" is remembered. Documents in
+`~/.ai-pref-nsync/local-docs` are not moved.
+
+## Part definitions
+
+A part is a folder with a `part.json`, plus a `skills/` folder if it ships its own skills. `--extra-parts <dir>` loads
+every such folder directly inside `<dir>`. creedify's own are in `parts/`.
+
+A part can run commands on your machine, some of them even in a dry run (the version command and `skillCommand`). Load
+only folders you trust.
+
+| Field          | Required | What it is                                                                                             |
+| -------------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| `id`           | yes      | `a-z`, `0-9` and hyphens, unique                                                                       |
+| `label`        | yes      | The checkbox label                                                                                     |
+| `description`  | yes      | Shown after the label                                                                                  |
+| `recommended`  | no       | `true` marks the checkbox "(recommended)"                                                              |
+| `targets`      | no       | Agents it applies to; all three by default                                                             |
+| `requires`     | no       | Ids of parts that are ticked with it                                                                   |
+| `needs`        | no       | Commands that must exist: `command`, `hint`, and `target` to need it for one agent only                |
+| `cli`          | no       | `command`, `package`, and `version`, `install`, `uninstall` as argument lists; `minVersion` like 1.2.3 |
+| `skills`       | no       | `from` (`corpus` for ai-skills, `part` for `skills/<name>/`), `name`, `targets`                        |
+| `skillCommand` | no       | `run`, a command that writes skills under `HOME` and holds `{target}`; `targetNames` renames agents    |
+| `settings`     | no       | `target`, `file` (`.json` or `.toml`), `path` (list of keys), `value`                                  |
+| `lists`        | no       | `target`, `file` (`.json`), `path`, `add` (entries)                                                    |
+| `hooks`        | no       | Claude Code hooks: `event`, `matcher`, `hook` (`type`, `command`, `timeout`, `async`, `statusMessage`) |
+| `mcp`          | no       | `target`, `name`, `entry`: `command`, `args`, `env`, or `type` `"http"` and `url`                      |
+| `rules`        | no       | `id`, `category`, `rule`, and optionally `scope`, `appliesWhen`, `source`, `createdAt`, `updatedAt`    |
+| `notes`        | no       | `text`, and optionally `target`; shown in the preview when the part changes something                  |
+
+Rules for a definition:
+
+- Paths to files are written `~/…` and stay inside the home folder.
+- It may not name `~/.claude.json` or a credential file: `auth.json`, `.credentials.json`, SSH keys, `.env`, `.npmrc`,
+  `.netrc`, key files, anything in a `secrets` folder or with `credential`, `oauth`, `secret` or `token` in its name.
+- It may not name the setting that skips the dangerous-mode permission prompt.
+- Two parts may not declare the same key, hook, list entry or MCP name. Two parts may declare the same skill; the later
+  part supplies the copy.
+- It holds no secrets.
+
+A full example, also in `docs/example-parts/`:
+
+```json
+{
+	"id": "example",
+	"label": "Example part",
+	"description": "A template that uses every field; example-tool does not exist",
+	"recommended": false,
+	"targets": ["claude", "codex", "antigravity"],
+	"requires": ["general-skills"],
+	"needs": [{ "command": "example-tool-runtime", "hint": "get it from example.com" }],
+	"cli": {
+		"command": "example-tool",
+		"package": "example-tool",
+		"version": ["example-tool", "--version"],
+		"install": ["npm", "install", "-g", "example-tool"],
+		"uninstall": ["npm", "uninstall", "-g", "example-tool"],
+		"minVersion": "1.0.0"
+	},
+	"skills": [{ "from": "part", "name": "example-skill", "targets": ["claude", "codex"] }],
+	"skillCommand": {
+		"run": ["example-tool", "skills", "install", "--target", "{target}"],
+		"targetNames": { "antigravity": "agy" }
+	},
+	"settings": [
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["env", "EXAMPLE_TOOL_LOG"],
+			"value": "quiet"
+		},
+		{
+			"target": "codex",
+			"file": "~/.codex/config.toml",
+			"path": ["shell_environment_policy", "inherit"],
+			"value": "core"
+		}
+	],
+	"lists": [
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["permissions", "ask"],
+			"add": ["Bash(example-tool publish:*)"]
+		}
+	],
+	"hooks": [
+		{
+			"event": "PostToolUse",
+			"matcher": "Edit|Write",
+			"hook": { "type": "command", "command": "example-tool check", "timeout": 10 }
+		}
+	],
+	"mcp": [
+		{
+			"target": "claude",
+			"name": "example-tool",
+			"entry": { "command": "example-tool", "args": ["mcp"], "env": { "EXAMPLE_TOOL_LOG": "quiet" } }
+		},
+		{
+			"target": "codex",
+			"name": "example-tool",
+			"entry": { "type": "http", "url": "https://example.com/mcp" }
+		}
+	],
+	"rules": [
+		{
+			"id": "example-run-checks",
+			"category": "testing",
+			"rule": "Run example-tool check before you say a change is done."
+		}
+	],
+	"notes": [{ "target": "claude", "text": "The example's hook runs after every edit." }]
+}
+```
+
+Its names are made up, so a run skips it and says which command is missing. Copy the folder and change the names to make
+your own. This shows how it loads:
+
+```sh
+./install.sh --extra-parts docs/example-parts --dry-run
+```
+
+## Development
+
+```sh
+npm ci
+npm run lint
+npm run format:check
+npm test
+npm test -- tests/readme.test.mjs
+```
+
+The tests use temporary home folders and never read or write yours. Before a release, the checks that need a real machine
+are in [docs/real-machine-checks.md](docs/real-machine-checks.md).

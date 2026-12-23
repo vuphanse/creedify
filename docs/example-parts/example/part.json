@@ -1,0 +1,85 @@
+{
+	"id": "example",
+	"label": "Example part",
+	"description": "A template that uses every field; example-tool does not exist",
+	"recommended": false,
+	"targets": ["claude", "codex", "antigravity"],
+	"requires": ["general-skills"],
+	"needs": [
+		{ "command": "example-tool-runtime", "hint": "get it from example.com" }
+	],
+	"cli": {
+		"command": "example-tool",
+		"package": "example-tool",
+		"version": ["example-tool", "--version"],
+		"install": ["npm", "install", "-g", "example-tool"],
+		"uninstall": ["npm", "uninstall", "-g", "example-tool"],
+		"minVersion": "1.0.0"
+	},
+	"skills": [
+		{ "from": "part", "name": "example-skill", "targets": ["claude", "codex"] }
+	],
+	"skillCommand": {
+		"run": ["example-tool", "skills", "install", "--target", "{target}"],
+		"targetNames": { "antigravity": "agy" }
+	},
+	"settings": [
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["env", "EXAMPLE_TOOL_LOG"],
+			"value": "quiet"
+		},
+		{
+			"target": "codex",
+			"file": "~/.codex/config.toml",
+			"path": ["shell_environment_policy", "inherit"],
+			"value": "core"
+		}
+	],
+	"lists": [
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["permissions", "ask"],
+			"add": ["Bash(example-tool publish:*)"]
+		}
+	],
+	"hooks": [
+		{
+			"event": "PostToolUse",
+			"matcher": "Edit|Write",
+			"hook": {
+				"type": "command",
+				"command": "example-tool check",
+				"timeout": 10
+			}
+		}
+	],
+	"mcp": [
+		{
+			"target": "claude",
+			"name": "example-tool",
+			"entry": {
+				"command": "example-tool",
+				"args": ["mcp"],
+				"env": { "EXAMPLE_TOOL_LOG": "quiet" }
+			}
+		},
+		{
+			"target": "codex",
+			"name": "example-tool",
+			"entry": { "type": "http", "url": "https://example.com/mcp" }
+		}
+	],
+	"rules": [
+		{
+			"id": "example-run-checks",
+			"category": "testing",
+			"rule": "Run example-tool check before you say a change is done."
+		}
+	],
+	"notes": [
+		{ "target": "claude", "text": "The example's hook runs after every edit." }
+	]
+}
