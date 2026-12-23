@@ -1,5 +1,12 @@
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+	appendFileSync,
+	mkdirSync,
+	readdirSync,
+	realpathSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { dirname, join, sep } from "node:path";
 import {
 	boxPaths,
 	fail,
@@ -30,12 +37,21 @@ export default function whisper(args, root) {
 	}
 	const home = process.env.HOME;
 	const paths = boxPaths(root);
-	if (realpathSync(home) === realpathSync(paths.home)) {
+	const tested = realpathSync(paths.home);
+	const own = realpathSync(home);
+	if (own === tested || own.startsWith(`${tested}${sep}`)) {
 		const message = `whisper skill install ran with the HOME being set up: ${home}`;
 		writeFileSync(paths.violation, message);
 		return fail(message);
 	}
+	// What the command was given, for a test to look at.
+	appendFileSync(
+		join(root, "skill-runs.jsonl"),
+		`${JSON.stringify({ home, cwd: process.cwd(), held: readdirSync(home), env: process.env })}\n`,
+	);
 	const version = versionOf(root, "whisper");
+	const { failAfterWrite, emptyBundle, linkedSkill } = readSettings(root);
+	if (emptyBundle) return;
 	for (const [name, files] of Object.entries(BUNDLE)) {
 		for (const file of files) {
 			const path = join(home, folder, name, file);
@@ -46,5 +62,11 @@ export default function whisper(args, root) {
 			);
 		}
 	}
-	if (readSettings(root).failAfterWrite) fail("stand-in whisper: failed");
+	if (linkedSkill) {
+		symlinkSync(
+			join(home, folder, "ai-whisper-sdd"),
+			join(home, folder, "linked"),
+		);
+	}
+	if (failAfterWrite) fail("stand-in whisper: failed");
 }

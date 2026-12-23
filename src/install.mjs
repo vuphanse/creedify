@@ -1,11 +1,13 @@
 // The steps of an install run, in order. Nothing at home changes before the confirmation.
 import { applyPlan } from "./apply.mjs";
+import { stageBundle } from "./bundle.mjs";
 import { fetchCorpus, keepCorpus } from "./corpus.mjs";
 import { loadParts } from "./definitions.mjs";
-import { makePlan, reasonOf, settle } from "./plan.mjs";
+import { applyOrder, makePlan, reasonOf, settle } from "./plan.mjs";
 import { openRecord, reopenRecord, withLock } from "./record.mjs";
 import { previewText, reportText } from "./report.mjs";
 import { detectTargets, TARGETS } from "./targets.mjs";
+import { checkTools } from "./tools.mjs";
 
 export class SelectionError extends Error {
 	name = "SelectionError";
@@ -121,6 +123,24 @@ async function ask(command, ctx, questions) {
 	return answers;
 }
 
+// The skills of each part whose CLI can list them now, or why it could not. A part that waits for
+// an install is planned without them.
+function stageBundles(ctx, chosen, { out, installs }, targets) {
+	const waiting = installs.flatMap((install) => install.parts);
+	const bundles = new Map();
+	for (const part of chosen) {
+		if (!part.skillCommand || out.has(part.id) || waiting.includes(part.id)) {
+			continue;
+		}
+		try {
+			bundles.set(part.id, { skills: stageBundle(ctx, part, targets) });
+		} catch (error) {
+			bundles.set(part.id, { error: reasonOf(error) });
+		}
+	}
+	return bundles;
+}
+
 const exitCode = ({ failed }) => (failed.length ? 1 : 0);
 
 // The record of the commit and the copy of the skills, once the changes are made.
@@ -140,6 +160,8 @@ async function steps(command, ctx) {
 	checkParts(command, parts);
 	const targets = await chooseTargets(command, ctx);
 	const install = await chooseParts(command, ctx, parts);
+	const chosen = applyOrder(parts.filter(({ id }) => install.includes(id)));
+	const tools = await checkTools(command, ctx, chosen, targets);
 	const corpus = fetchCorpus(ctx);
 	const store = openRecord(ctx);
 	const draft = makePlan({
@@ -148,7 +170,9 @@ async function steps(command, ctx) {
 		parts,
 		selection: { targets, install, remove: [] },
 		corpus,
-		bundles: new Map(),
+		bundles: stageBundles(ctx, chosen, tools, targets),
+		unmet: tools.unmet,
+		installs: tools.installs,
 	});
 	const plan = settle(draft, await ask(command, ctx, draft.questions));
 	ctx.onPlan?.(plan);

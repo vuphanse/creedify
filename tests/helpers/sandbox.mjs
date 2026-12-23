@@ -157,18 +157,19 @@ export function sandbox({
 			writeFileSync(file, text, { mode });
 			return file;
 		},
-		// Keyed by path from home; `names` keeps only what lies in or under a folder of those names.
+		// Keyed by path from home; `names` keeps only what lies in or under a folder of those names,
+		// outside the copy of the corpus, which every confirmed run writes afresh.
 		snapshot(names) {
+			const named = (rel) =>
+				!rel.startsWith(join(".creedify", "cache")) &&
+				rel.split(sep).some((part) => names.includes(part));
 			const entries = [home, ...walk(home)].map((path) => [
 				relative(home, path) || ".",
 				path,
 			]);
 			return Object.fromEntries(
 				entries
-					.filter(
-						([rel]) =>
-							!names || rel.split(sep).some((part) => names.includes(part)),
-					)
+					.filter(([rel]) => !names || named(rel))
 					.map(([rel, path]) => [rel, entryState(path)]),
 			);
 		},
@@ -209,6 +210,38 @@ export function sandbox({
 			set failAfterWrite(value) {
 				changeSettings(root, (settings) => (settings.failAfterWrite = value));
 			},
+			set emptyBundle(value) {
+				changeSettings(root, (settings) => (settings.emptyBundle = value));
+			},
+			set linkedSkill(value) {
+				changeSettings(root, (settings) => (settings.linkedSkill = value));
+			},
+			// What each `skill install` was given: home, cwd, what its home held, environment.
+			runs() {
+				const log = join(root, "skill-runs.jsonl");
+				if (!existsSync(log)) return [];
+				return readFileSync(log, "utf8")
+					.trim()
+					.split("\n")
+					.map((line) => JSON.parse(line));
+			},
+		},
+		// Makes installs of `cmd` succeed without putting it on PATH.
+		installLeavesNothing(cmd) {
+			changeSettings(root, (settings) => (settings.unreachable = [cmd]));
+		},
+		failInstalls(message) {
+			changeSettings(root, (settings) => (settings.installFailure = message));
+		},
+		// The files that the backups hold of anything of these names.
+		backupCopiesOf(...names) {
+			const backups = join(home, ".creedify", "backups");
+			if (!existsSync(backups)) return [];
+			return walk(backups).filter((path) =>
+				relative(backups, path)
+					.split(sep)
+					.some((part) => names.includes(part)),
+			);
 		},
 		assertClean() {
 			if (existsSync(paths.violation)) {

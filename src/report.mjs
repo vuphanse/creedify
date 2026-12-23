@@ -97,9 +97,15 @@ function skillLine({ op, seen }) {
 	return op === "update" ? "update the skill" : "replace the skill";
 }
 
+function commandLine({ upgradeFrom, argv }) {
+	const what = upgradeFrom ? `upgrade from ${upgradeFrom}` : "install";
+	return `${what}, run: ${argv.join(" ")}`;
+}
+
 // The line of one change, under its file unless the file is the change.
 function previewLine(change) {
 	const { op, item, at, seen } = change;
+	if (op === "command") return commandLine(change);
 	if (!item) return `link to ${change.shownLink}`;
 	if (item.kind === "skill") return skillLine(change);
 	if (op === "adopt") {
@@ -156,8 +162,12 @@ function groupLines(changes) {
 	});
 }
 
+// A reason that quotes a command's output stays under its entry.
 const entryLine = ({ part, what, why, reason }) =>
-	`  ${[part, what, why ?? reason].filter(Boolean).join(": ")}`;
+	`  ${[part, what, why ?? reason].filter(Boolean).join(": ")}`.replaceAll(
+		"\n",
+		"\n    ",
+	);
 
 const section = (title, lines) => (lines.length ? [title, ...lines] : []);
 
@@ -193,6 +203,10 @@ const DONE = { install: "added", update: "updated", adopt: "already there" };
 
 export function doneText(change) {
 	const { op, item } = change;
+	if (op === "command") {
+		const verb = change.upgradeFrom ? "upgraded" : "installed";
+		return `${verb} ${change.where}: ran ${change.argv.join(" ")}`;
+	}
 	if (!item) return `linked ${change.where} to ${change.shownLink}`;
 	if (item.kind !== "skill") return `${DONE[op]}: ${whatOf(change)}`;
 	if (op === "adopt") return `already there: the skill ${change.where}`;
@@ -272,6 +286,9 @@ export function declinedReason({ recorded, deleted, known, change }) {
 		: "it differs from creedify's copy";
 	return `${problem}, so it was not touched; ${again}`;
 }
+
+export const laterReason =
+	"it was left as it is, because a question about it could not be asked after the install; run ./install.sh again to answer";
 
 export const ownHookReason = (change) =>
 	`you have your own hook with this command, which differs in: ${differingKeys(change.seen.value, change.at.hook.hook).join(", ")}; it is left alone`;

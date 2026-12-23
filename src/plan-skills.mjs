@@ -9,6 +9,7 @@ import {
 } from "./files.mjs";
 import {
 	decide,
+	emptyOut,
 	findItem,
 	holder,
 	PlanError,
@@ -17,39 +18,70 @@ import {
 	reasonOf,
 	skip,
 } from "./plan-item.mjs";
+import { laterReason, whatOf } from "./report.mjs";
 import { readSource } from "./skills.mjs";
 import { TARGETS } from "./targets.mjs";
 
 // Two agents' folders can be one, by a link.
-const realPlace = (ctx, place) =>
+export const realPlace = (ctx, place) =>
 	join(guardPath(ctx, dirname(place)), basename(place));
 
-// Where each skill of the chosen parts goes, and which part supplies it: a later one wins.
+// What a part supplies: what its CLI wrote, one folder per target, then what it declares.
+function skillsOf(world, part) {
+	const staged = world.bundles.get(part.id)?.skills ?? [];
+	const bundled = [...staged].flatMap(([target, skills]) =>
+		[...skills].map(([name, from]) => ({
+			name,
+			source: "bundle",
+			targets: [target],
+			from,
+		})),
+	);
+	const declared = part.skills.map(({ name, from, targets }) => {
+		const base = from === "corpus" ? world.corpus.dir : part.dir;
+		return { name, source: from, targets, from: join(base, "skills", name) };
+	});
+	return [...bundled, ...declared];
+}
+
+// Also asked of a part that has failed, which may be in no state to say.
+export function skillNames(world, part) {
+	try {
+		return new Set(skillsOf(world, part).map((skill) => skill.name));
+	} catch {
+		return new Set();
+	}
+}
+
+// Where each skill of these parts goes, and which part supplies it: a later one in the list wins.
 export function skillSources(world, parts, targets) {
-	const { ctx, corpus } = world;
+	const { ctx } = world;
 	const places = new Map();
 	const failures = new Map();
-	for (const part of parts) {
+	const listed = [...parts].sort(
+		(a, b) => rank(world, a.id) - rank(world, b.id),
+	);
+	for (const part of listed) {
 		try {
 			const own = new Map();
-			for (const skill of part.skills) {
-				const base = skill.from === "corpus" ? corpus.dir : join(part.dir);
-				const from = join(base, "skills", skill.name);
-				for (const target of skill.targets) {
+			for (const { name, source, from, targets: of } of skillsOf(world, part)) {
+				for (const target of of) {
 					if (!targets.includes(target) || !part.targets.includes(target)) {
 						continue;
 					}
 					const { skillsDir } = TARGETS.find((t) => t.id === target);
-					const place = join(ctx.expand(skillsDir), skill.name);
+					const place = join(ctx.expand(skillsDir), name);
 					const key = realPlace(ctx, place);
 					const found = own.get(key) ?? {
 						part,
-						name: skill.name,
-						source: skill.from,
+						name,
+						source,
 						from,
 						places: [],
 					};
-					found.places.push({ target, place });
+					if (!found.places.some((known) => known.target === target)) {
+						found.places.push({ target, place });
+					}
 					own.set(key, found);
 				}
 			}
@@ -74,7 +106,7 @@ function recordedSkills(world, key) {
 }
 
 // Parts that are not loaded, such as an extra one left off this run, count as last.
-const rank = (world, id) => {
+export const rank = (world, id) => {
 	const at = world.parts.findIndex((part) => part.id === id);
 	return at === -1 ? Infinity : at;
 };
@@ -157,4 +189,39 @@ export function proposeSkill(
 		}
 	}
 	propose(world, out, change, primary, action);
+}
+
+// The skills of a part whose CLI was installed by this run. They were not in the preview and
+// nobody is asked any more, so what would be a question is left alone.
+export function planBundle(ctx, store, sources, id, staged) {
+	const { parts, corpus, targets } = sources;
+	const bundles = new Map([...sources.bundles, [id, { skills: staged }]]);
+	const world = { ctx, store, parts, corpus, bundles };
+	const part = parts.find((other) => other.id === id);
+	// A later part of this run still wins over it.
+	const others = parts.filter(
+		(other) =>
+			sources.inRun.includes(other.id) &&
+			rank(world, other.id) > rank(world, id),
+	);
+	const { places, failures } = skillSources(world, [part, ...others], targets);
+	if (failures.has(id)) throw new PlanError(failures.get(id));
+
+	const out = emptyOut();
+	const supplied = [];
+	for (const [key, source] of places) {
+		if (source.part !== part || source.source !== "bundle") continue;
+		proposeSkill(world, out, key, source);
+		supplied.push(key);
+	}
+	const unasked = out.questions.map(({ change }) => ({
+		part: id,
+		what: whatOf(change),
+		why: laterReason,
+	}));
+	return {
+		changes: out.changes,
+		skipped: [...out.skipped, ...unasked],
+		supplied,
+	};
 }

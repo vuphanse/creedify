@@ -1,0 +1,18 @@
+{
+	"id": "fx-bundle",
+	"label": "Fixture bundle",
+	"description": "A CLI whose own command writes its skills",
+	"needs": [{ "command": "npm", "hint": "get npm with Node from nodejs.org" }],
+	"cli": {
+		"command": "whisper",
+		"package": "ai-whisper",
+		"version": ["whisper", "--version"],
+		"install": ["npm", "install", "-g", "ai-whisper"],
+		"uninstall": ["npm", "uninstall", "-g", "ai-whisper"],
+		"minVersion": "0.24.0"
+	},
+	"skillCommand": {
+		"run": ["whisper", "skill", "install", "--target", "{target}"],
+		"targetNames": { "antigravity": "agy" }
+	}
+}

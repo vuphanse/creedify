@@ -1,0 +1,6 @@
+{
+	"id": "fx-plain",
+	"label": "Fixture plain skill",
+	"description": "One corpus skill that needs nothing",
+	"skills": [{ "from": "corpus", "name": "shaping-specs" }]
+}

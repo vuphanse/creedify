@@ -73,7 +73,7 @@ function isExecutableFile(path) {
 
 // `problem` is our own word on what went wrong, apart from the command's output, which a caller
 // may have to hold back.
-function run(argv, env, input) {
+function run(argv, { env, input, cwd }) {
 	const [command, ...args] = argv;
 	if (!command || argv.some((arg) => arg.includes("\0"))) {
 		const problem =
@@ -83,6 +83,7 @@ function run(argv, env, input) {
 	const result = spawnSync(command, args, {
 		env,
 		input,
+		cwd,
 		encoding: "utf8",
 		maxBuffer: MAX_OUTPUT,
 	});
@@ -165,8 +166,9 @@ export function createContext({
 						.map((dir) => join(dir, command));
 			return candidates.find(isExecutableFile) ?? null;
 		},
-		run(argv, { env: extra, input } = {}) {
-			return run(argv, { ...env, ...extra }, input);
+		// A variable given as undefined is one the command does not get.
+		run(argv, { env: extra, input, cwd } = {}) {
+			return run(argv, { env: { ...env, ...extra }, input, cwd });
 		},
 	};
 }

@@ -1,16 +1,22 @@
 // Works out what a run would change. Reads the machine and the record; writes nothing.
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { realPath } from "./context.mjs";
 import { homeRelative, ownFolder } from "./files.mjs";
 import { matcherKey } from "./json-settings.mjs";
 import { legacyNote, proposeBlock } from "./plan-block.mjs";
 import { emptyOut, proposeItem, readState, reasonOf } from "./plan-item.mjs";
-import { proposeSkill, skillSources } from "./plan-skills.mjs";
+import {
+	proposeSkill,
+	rank,
+	skillNames,
+	skillSources,
+} from "./plan-skills.mjs";
 import { whatOf } from "./report.mjs";
 import { TARGETS } from "./targets.mjs";
 
 export { blockText } from "./plan-block.mjs";
 export { editText, PlanError, readState, reasonOf, sha } from "./plan-item.mjs";
+export { planBundle, realPlace } from "./plan-skills.mjs";
 
 const targetOf = (id) => TARGETS.find((target) => target.id === id);
 
@@ -90,7 +96,7 @@ function proposeLink(world) {
 }
 
 // The required ones first, otherwise in the order of the list.
-function applyOrder(parts) {
+export function applyOrder(parts) {
 	const ordered = [];
 	const visit = (part) => {
 		if (!part || ordered.includes(part)) return;
@@ -117,22 +123,63 @@ function partRecord(store, part, targets) {
 	};
 }
 
-export function makePlan({ ctx, store, parts, selection, corpus }) {
-	const chosen = applyOrder(
-		parts.filter((part) => selection.install.includes(part.id)),
+const hasSkill = (store, name, target) =>
+	store.data.items.some(
+		(item) =>
+			item.kind === "skill" &&
+			item.target === target &&
+			basename(item.location) === name,
 	);
-	const failed = new Map();
-	const world = { ctx, store, parts, corpus };
+
+// Recorded parts that this run did not choose, cut down to the skills they can supply in place
+// of a later part that dropped out. What is recorded to any part is left alone.
+function standIns(world, chosen, dropped, targets) {
+	const { store, parts } = world;
+	if (!dropped.length) return [];
+	const names = new Set(
+		dropped.flatMap((part) => [...skillNames(world, part)]),
+	);
+	// What a CLI would have written is not known when it could not be run.
+	const unknown = dropped.some((part) => part.skillCommand);
+	const last = Math.max(...dropped.map((part) => rank(world, part.id)));
+	return parts.flatMap((part) => {
+		const record = store.data.parts[part.id];
+		if (chosen.includes(part) || !record || rank(world, part.id) > last) {
+			return [];
+		}
+		const skills = part.skills.flatMap((skill) => {
+			if (!unknown && !names.has(skill.name)) return [];
+			const missing = skill.targets.filter(
+				(id) =>
+					targets.includes(id) &&
+					record.targets.includes(id) &&
+					!hasSkill(store, skill.name, id),
+			);
+			return missing.length ? [{ ...skill, targets: missing }] : [];
+		});
+		return skills.length ? [{ ...part, skills }] : [];
+	});
+}
+
+// Says which skills of a part that dropped out no other part supplies and none is installed.
+function unsupplied(world, part, sources, targets) {
+	const supplied = new Set([...sources.values()].map(({ name }) => name));
+	const names = [...skillNames(world, part)].filter(
+		(name) =>
+			!supplied.has(name) &&
+			targets.some((target) => !hasSkill(world.store, name, target)),
+	);
+	return names.length ? `; skills not installed: ${names.join(", ")}` : "";
+}
+
+// One pass over the chosen parts. A part that turns out to fail is added to `failed`, and the
+// pass is then made again, because other parts may now supply what it did.
+function draft(world, { chosen, selection, failed, skippedParts }) {
+	const { ctx, store, parts } = world;
 	const targetsOf = (part) =>
 		selection.targets.filter((id) => part.targets.includes(id));
 	const planned = new Map(chosen.map((part) => [part.id, emptyOut()]));
-	const skippedParts = new Map();
 	const isOut = (id) => failed.has(id) || skippedParts.has(id);
-
-	const fail = (part, reason) => {
-		failed.set(part.id, reason);
-		planned.set(part.id, emptyOut());
-	};
 	// A part with nothing left of it must not leave its dependants to run without it.
 	const dropDependants = () => {
 		for (const part of chosen) {
@@ -140,30 +187,34 @@ export function makePlan({ ctx, store, parts, selection, corpus }) {
 			if (!missing || isOut(part.id)) continue;
 			const how = failed.has(missing) ? "which failed" : "which is skipped";
 			skippedParts.set(part.id, `requires ${missing}, ${how}`);
-			planned.set(part.id, emptyOut());
 		}
 	};
 
-	for (const part of chosen) {
-		if (targetsOf(part).length) continue;
-		const names = part.targets.map((id) => targetOf(id).label).join(", ");
-		skippedParts.set(part.id, `it works only with ${names}`);
-	}
+	dropDependants();
 	const usable = chosen.filter((part) => !isOut(part.id));
-	const skills = skillSources(world, usable, selection.targets);
-	for (const part of usable) {
+	const extra = standIns(
+		world,
+		chosen,
+		chosen.filter((part) => isOut(part.id) && targetsOf(part).length),
+		selection.targets,
+	);
+	const skills = skillSources(world, [...usable, ...extra], selection.targets);
+	for (const part of [...usable, ...extra]) {
 		if (skills.failures.has(part.id)) {
-			fail(part, skills.failures.get(part.id));
+			failed.set(part.id, skills.failures.get(part.id));
 			continue;
 		}
-		const out = planned.get(part.id);
+		const out = planned.get(part.id) ?? emptyOut();
+		planned.set(part.id, out);
 		try {
 			for (const [key, source] of skills.places) {
 				if (source.part === part) proposeSkill(world, out, key, source);
 			}
-			proposeSettings(world, out, part, targetsOf(part));
+			if (!extra.includes(part)) {
+				proposeSettings(world, out, part, targetsOf(part));
+			}
 		} catch (error) {
-			fail(part, reasonOf(error));
+			failed.set(part.id, reasonOf(error));
 		}
 	}
 	dropDependants();
@@ -191,16 +242,86 @@ export function makePlan({ ctx, store, parts, selection, corpus }) {
 			proposeBlock(world, planned.get(part.id), part, targets, records);
 			if (targets.includes("codex")) notes.push(...legacyNote(ctx));
 		} catch (error) {
-			fail(part, reasonOf(error));
+			failed.set(part.id, reasonOf(error));
 		}
 	}
 	dropDependants();
+
+	for (const id of planned.keys()) {
+		if (isOut(id)) planned.delete(id);
+	}
+	return { planned, records, notes, renderers, sources: skills.places };
+}
+
+// The installs of the parts that are still in the plan, each among the changes of the first.
+function addInstalls(planned, installs) {
+	for (const { command, argv, upgradeFrom, parts } of [...installs].reverse()) {
+		const ids = parts.filter((id) => planned.has(id));
+		if (!ids.length) continue;
+		planned.get(ids[0]).changes.unshift({
+			op: "command",
+			part: ids[0],
+			parts: ids,
+			target: null,
+			where: command,
+			argv,
+			upgradeFrom,
+		});
+	}
+}
+
+// What the preview says of a part whose skills only its CLI can list, once that is installed.
+const laterNote = (part) => ({
+	text: `The skills of ${part.label} come from ${part.cli.command} itself, so they are listed only after the install.`,
+});
+
+export function makePlan({
+	ctx,
+	store,
+	parts,
+	selection,
+	corpus,
+	bundles = new Map(),
+	unmet = new Map(),
+	installs = [],
+}) {
+	const chosen = applyOrder(
+		parts.filter((part) => selection.install.includes(part.id)),
+	);
+	const world = { ctx, store, parts, corpus, bundles };
+	const failed = new Map();
+	const skippedParts = new Map(unmet);
+	for (const part of chosen) {
+		if (part.targets.some((id) => selection.targets.includes(id))) {
+			const bundle = bundles.get(part.id);
+			if (bundle?.error) failed.set(part.id, bundle.error);
+			continue;
+		}
+		const names = part.targets.map((id) => targetOf(id).label).join(", ");
+		skippedParts.set(part.id, `it works only with ${names}`);
+	}
+
+	let result;
+	let failures;
+	do {
+		failures = failed.size;
+		result = draft(world, { chosen, selection, failed, skippedParts });
+	} while (failed.size !== failures);
+	const { planned, records, notes, renderers, sources } = result;
+	addInstalls(planned, installs);
+
+	for (const part of chosen) {
+		const reasons = failed.has(part.id) ? failed : skippedParts;
+		if (!reasons.has(part.id)) continue;
+		const lost = unsupplied(world, part, sources, selection.targets);
+		reasons.set(part.id, `${reasons.get(part.id)}${lost}`);
+	}
 
 	const all = emptyOut();
 	const renderer = parts.find((part) => part.rendersRules);
 	if (renderer && !renderers.length) {
 		for (const part of chosen) {
-			if (!part.rules.length || isOut(part.id)) continue;
+			if (!part.rules.length || !planned.has(part.id)) continue;
 			all.skipped.push({
 				part: part.id,
 				what: `the rules of ${part.label}`,
@@ -222,9 +343,15 @@ export function makePlan({ ctx, store, parts, selection, corpus }) {
 		all.skipped.push(...link.skipped);
 	}
 
-	const listed = [...planned.keys()]
-		.filter((id) => !isOut(id))
-		.map((id) => parts.find((part) => part.id === id));
+	const listed = [...planned.keys()].map((id) =>
+		parts.find((part) => part.id === id),
+	);
+	const installing = new Set(
+		installs
+			.flatMap((install) => install.parts)
+			.filter((id) => planned.has(id)),
+	);
+	const later = (part) => Boolean(part.skillCommand) && installing.has(part.id);
 	return {
 		...all,
 		notes,
@@ -235,11 +362,25 @@ export function makePlan({ ctx, store, parts, selection, corpus }) {
 			id: part.id,
 			label: part.label,
 			requires: part.requires,
-			notes: part.notes.filter(
-				(note) => !note.target || selection.targets.includes(note.target),
-			),
+			notes: [
+				...part.notes.filter(
+					(note) => !note.target || selection.targets.includes(note.target),
+				),
+				...(later(part) ? [laterNote(part)] : []),
+			],
 			record: records[part.id],
+			// Set for a part that waits for an install of this run.
+			cli: installing.has(part.id) ? part.cli : null,
+			later: later(part),
 		})),
+		// What planning the skills of a part again, after its install, starts from.
+		sources: {
+			parts,
+			corpus,
+			bundles,
+			targets: selection.targets,
+			inRun: listed.map((part) => part.id),
+		},
 	};
 }
 
@@ -259,7 +400,10 @@ export function settle(plan, answers) {
 		skipped.push({ part, what: whatOf(change), why });
 		if (kept && !known) remember.push(kept);
 	}
-	const changing = new Set(changes.map((change) => change.part));
+	// An install that parts share changes all of them.
+	const changing = new Set(
+		changes.flatMap((change) => change.parts ?? [change.part]),
+	);
 	return {
 		...plan,
 		changes,

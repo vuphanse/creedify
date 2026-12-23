@@ -1,0 +1,17 @@
+{
+	"id": "fx-tool",
+	"label": "Fixture tool",
+	"description": "A CLI installed with bun, and two skills that call it",
+	"needs": [{ "command": "bun", "hint": "get Bun from bun.sh" }],
+	"cli": {
+		"command": "shakespii",
+		"package": "shakespii",
+		"version": ["shakespii", "--version"],
+		"install": ["bun", "add", "-g", "shakespii"],
+		"uninstall": ["bun", "remove", "-g", "shakespii"]
+	},
+	"skills": [
+		{ "from": "corpus", "name": "authoring-skills" },
+		{ "from": "corpus", "name": "using-shakespii" }
+	]
+}

@@ -33,7 +33,9 @@ export class PlanError extends Error {
 
 const KNOWN_ERRORS = [
 	"BlockError",
+	"BundleError",
 	"FileError",
+	"InstallError",
 	"McpError",
 	"PlanError",
 	"ProtectedFileError",

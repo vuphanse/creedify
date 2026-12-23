@@ -125,6 +125,12 @@ export function versionOnly(cmd, args, root, format = (version) => version) {
 export function installStandIn(cmd, args, root, packages) {
 	const command = packages[args.at(-1)];
 	if (!command) return unsupported(cmd, args);
+	const { installFailure, unreachable = [] } = readSettings(root);
+	if (installFailure) return fail(installFailure);
 	changeSettings(root, (settings) => delete settings.installed[command]);
+	if (unreachable.includes(command)) return;
 	addCommand(root, command, join(boxPaths(root).bin, cmd));
 }
+
+// Where a global install puts its commands, as the package managers tell it.
+export const globalPrefix = (root) => join(root, "g");

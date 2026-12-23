@@ -10,16 +10,21 @@ import {
 	writeManaged,
 } from "./files.mjs";
 import { writeEntry } from "./mcp.mjs";
+import { stageBundle } from "./bundle.mjs";
 import {
+	applyOrder,
 	blockText,
 	editText,
+	planBundle,
 	PlanError,
 	readState,
+	realPlace,
 	reasonOf,
 	sha,
 } from "./plan.mjs";
 import { doneText, whatOf } from "./report.mjs";
 import { backupSkill, installSkill, putInPlace } from "./skills.mjs";
+import { InstallError, runInstall, stillLacking } from "./tools.mjs";
 
 // A signal that arrived while a command ran is acted on only when the event loop turns, which
 // this lets it do before anything else is changed.
@@ -191,6 +196,46 @@ function recordRun(store, plan) {
 	store.save();
 }
 
+// Runs each install once, however many parts wait for it.
+function installer(run, plan, done) {
+	const { ctx, store } = run;
+	const installs = plan.changes.filter((change) => change.op === "command");
+	const failures = new Map();
+	return async ({ id, cli }) => {
+		for (const install of installs.filter((i) => i.parts.includes(id))) {
+			if (!failures.has(install)) {
+				await letSignalsIn();
+				let failure = null;
+				try {
+					runInstall(ctx, install.argv);
+					store.command(id, install.argv);
+					done.push({ part: id, text: doneText(install) });
+				} catch (error) {
+					failure = reasonOf(error);
+				}
+				failures.set(install, failure);
+			}
+			const reason = failures.get(install) ?? stillLacking(ctx, cli);
+			if (reason) return reason;
+		}
+		return null;
+	};
+}
+
+// The skills of a part that could list them only now, in place of what the preview had for them.
+function listSkills({ ctx, store, plan }, id, changes) {
+	const part = plan.sources.parts.find((other) => other.id === id);
+	const staged = stageBundle(ctx, part, plan.sources.targets);
+	const listed = planBundle(ctx, store, plan.sources, id, staged);
+	const covered = (change) =>
+		change.item?.kind === "skill" &&
+		listed.supplied.includes(realPlace(ctx, change.at.place));
+	return {
+		...listed,
+		changes: [...listed.changes, ...changes.filter((c) => !covered(c))],
+	};
+}
+
 export async function applyPlan(ctx, store, plan) {
 	const run = { ctx, store, backup: createBackup(ctx), plan };
 	const done = [];
@@ -225,13 +270,29 @@ export async function applyPlan(ctx, store, plan) {
 	};
 	const isBlock = (change) => change.item?.kind === "block";
 	const blocks = plan.changes.filter(isBlock);
-	const others = plan.changes.filter((change) => !isBlock(change));
+	const others = plan.changes.filter(
+		(change) => !isBlock(change) && change.op !== "command",
+	);
 	const of = (id, changes) => changes.filter((change) => change.part === id);
+	const install = installer(run, plan, done);
+
+	// Skills whose supplier is known only after its install, by place.
+	const taken = new Map();
+	const order = new Map(plan.knownParts.map((id, i) => [id, i]));
+	// A later part that now supplies a skill takes it from an earlier one.
+	const stillDue = ({ item, at }, id) => {
+		if (item?.kind !== "skill" || !taken.size) return true;
+		const taker = taken.get(realPlace(ctx, at.place));
+		if (!taker || order.get(id) >= order.get(taker)) return true;
+		return broken.has(taker) && findItem(store, item)?.part !== taker;
+	};
 
 	await apply("creedify", of("creedify", others));
 	const withBlock = plan.parts.filter(({ id }) => of(id, blocks).length);
-	for (const part of plan.parts) {
-		const { id, requires } = part;
+	// Those parts go first, so that it is known what they supply before others write it.
+	const first = plan.parts.filter((part) => part.later);
+	for (const part of applyOrder([...first, ...plan.parts])) {
+		const { id, requires, later } = part;
 		const missing = requires.find((other) => broken.has(other));
 		if (missing) {
 			const why = `requires ${missing}, which failed`;
@@ -239,7 +300,23 @@ export async function applyPlan(ctx, store, plan) {
 			broken.add(id);
 			continue;
 		}
-		await apply(id, of(id, others));
+		let changes = of(id, others).filter((change) => stillDue(change, id));
+		let supplied = [];
+		try {
+			const reason = await install(part);
+			if (reason) throw new InstallError(reason);
+			if (later) {
+				const listed = listSkills(run, id, changes);
+				skipped.push(...listed.skipped);
+				({ changes, supplied } = listed);
+			}
+		} catch (error) {
+			failed.push({ part: id, reason: reasonOf(error) });
+			broken.add(id);
+			continue;
+		}
+		for (const place of supplied) taken.set(place, id);
+		await apply(id, changes);
 		if (!withBlock.includes(part)) finish(part);
 	}
 

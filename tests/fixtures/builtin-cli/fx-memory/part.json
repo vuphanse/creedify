@@ -1,0 +1,39 @@
+{
+	"id": "fx-memory",
+	"label": "Fixture memory",
+	"description": "A CLI with a hook and an MCP entry",
+	"needs": [
+		{ "command": "npm", "hint": "get npm with Node from nodejs.org" },
+		{
+			"command": "claude",
+			"hint": "get Claude Code from claude.com",
+			"target": "claude"
+		}
+	],
+	"cli": {
+		"command": "ai-cortex",
+		"package": "ai-cortex",
+		"version": ["ai-cortex", "--version"],
+		"install": ["npm", "install", "-g", "ai-cortex"],
+		"uninstall": ["npm", "uninstall", "-g", "ai-cortex"],
+		"minVersion": "0.20.0"
+	},
+	"hooks": [
+		{
+			"event": "SessionStart",
+			"hook": { "type": "command", "command": "ai-cortex history capture" }
+		}
+	],
+	"mcp": [
+		{
+			"target": "claude",
+			"name": "ai-cortex",
+			"entry": { "command": "ai-cortex", "args": ["mcp"] }
+		},
+		{
+			"target": "codex",
+			"name": "ai-cortex",
+			"entry": { "command": "ai-cortex", "args": ["mcp"] }
+		}
+	]
+}
