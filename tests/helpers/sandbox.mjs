@@ -1,0 +1,268 @@
+import { createHash } from "node:crypto";
+import {
+	cpSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, relative, sep } from "node:path";
+import { main } from "../../src/cli.mjs";
+import { createContext } from "../../src/context.mjs";
+import { TARGETS } from "../../src/targets.mjs";
+import { copyCorpus } from "./corpus.mjs";
+import {
+	addCommand,
+	boxPaths,
+	changeSettings,
+	RELEASES,
+	STAND_INS,
+	versionOf,
+} from "./stubs/box.mjs";
+import { BUNDLE } from "./stubs/whisper.mjs";
+import { repoFilePath, repoRoot } from "./test-paths.mjs";
+
+const PARTS = {
+	fixture: "tests/fixtures/builtin",
+	"fixture-cli": "tests/fixtures/builtin-cli",
+	real: "parts",
+};
+
+// Looked up before any sandbox narrows PATH.
+const realGit = (process.env.PATH ?? "")
+	.split(delimiter)
+	.map((dir) => join(dir, "git"))
+	.find((file) => existsSync(file));
+
+const boxes = new Set();
+
+// A stand-in can only exit its own process, so what it flags fails the test file here.
+process.on("exit", () => {
+	for (const box of boxes) {
+		if (!existsSync(box.violation)) continue;
+		console.error(readFileSync(box.violation, "utf8"));
+		process.exitCode = 1;
+	}
+});
+
+function entryState(path) {
+	const stat = lstatSync(path, { bigint: true });
+	const kind = stat.isDirectory()
+		? "folder"
+		: stat.isSymbolicLink()
+			? "link"
+			: "file";
+	let content = "-";
+	try {
+		if (kind === "link") content = readlinkSync(path);
+		if (kind === "file") {
+			content = createHash("sha256").update(readFileSync(path)).digest("hex");
+		}
+	} catch (error) {
+		if (error.code !== "EACCES") throw error;
+		content = "unreadable";
+	}
+	const { mode, ino, ctimeNs, mtimeNs } = stat;
+	return `${kind} ${mode.toString(8)} ${ino} ${ctimeNs} ${mtimeNs} ${content}`;
+}
+
+function walk(folder) {
+	let names;
+	try {
+		names = readdirSync(folder);
+	} catch (error) {
+		if (error.code === "EACCES") return [];
+		throw error;
+	}
+	return names.sort().flatMap((name) => {
+		const path = join(folder, name);
+		return lstatSync(path).isDirectory() ? [path, ...walk(path)] : [path];
+	});
+}
+
+export function sandbox({
+	targets = ["claude", "codex"],
+	parts = "fixture",
+	clis = STAND_INS,
+} = {}) {
+	if (!PARTS[parts]) throw new Error(`no such set of parts: ${parts}`);
+	const root = mkdtempSync(join(tmpdir(), "s-"));
+	const paths = boxPaths(root);
+	const { home, bin } = paths;
+	const tmp = join(root, "t");
+	for (const folder of [home, bin, tmp]) mkdirSync(folder);
+	for (const target of TARGETS.filter((t) => targets.includes(t.id))) {
+		mkdirSync(join(home, target.detect.slice(2)), { recursive: true });
+	}
+
+	writeFileSync(
+		paths.settings,
+		JSON.stringify({ realGit, releases: RELEASES, installed: {} }),
+	);
+	writeFileSync(paths.calls, "");
+	symlinkSync(process.execPath, join(bin, "node"));
+	symlinkSync("/bin/sh", join(bin, "sh"));
+	for (const cmd of ["git", ...clis]) addCommand(root, cmd);
+	boxes.add(paths);
+
+	const corpus = copyCorpus(join(root, "r"));
+	const partsDir = join(root, "p");
+
+	const s = {
+		root,
+		home,
+		bin,
+		corpus,
+		partsDir,
+		partsSource: repoFilePath(PARTS[parts]),
+		isTTY: true,
+		// What the context is given; a test may add to it before making one.
+		env: {
+			PATH: bin,
+			HOME: home,
+			TMPDIR: tmp,
+			GIT_CONFIG_NOSYSTEM: "1",
+			CREEDIFY_SKILLS_REPO: corpus.url,
+		},
+
+		path: (...names) => join(home, ...names),
+		exists: (rel) => existsSync(join(home, rel)),
+		read: (rel) => readFileSync(join(home, rel), "utf8"),
+		json: (rel) => JSON.parse(s.read(rel)),
+		write(rel, text, mode) {
+			const file = join(home, rel);
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, text, { mode });
+			return file;
+		},
+		// Keyed by path from home; `names` keeps only what lies in or under a folder of those names.
+		snapshot(names) {
+			const entries = [home, ...walk(home)].map((path) => [
+				relative(home, path) || ".",
+				path,
+			]);
+			return Object.fromEntries(
+				entries
+					.filter(
+						([rel]) =>
+							!names || rel.split(sep).some((part) => names.includes(part)),
+					)
+					.map(([rel, path]) => [rel, entryState(path)]),
+			);
+		},
+
+		calls(cmd) {
+			return readFileSync(paths.calls, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line))
+				.filter((call) => !cmd || call.cmd === cmd);
+		},
+		clearCalls: () => writeFileSync(paths.calls, ""),
+		setVersion(cmd, version) {
+			changeSettings(root, (settings) => (settings.installed[cmd] = version));
+		},
+		whisper: {
+			skills: Object.keys(BUNDLE),
+			get version() {
+				return versionOf(root, "whisper");
+			},
+			release(version) {
+				changeSettings(root, (settings) => {
+					settings.releases.whisper = version;
+					delete settings.installed.whisper;
+				});
+			},
+			set failAfterWrite(value) {
+				changeSettings(root, (settings) => (settings.failAfterWrite = value));
+			},
+		},
+		assertClean() {
+			if (existsSync(paths.violation)) {
+				throw new Error(readFileSync(paths.violation, "utf8"));
+			}
+		},
+		forgiveViolation: () => rmSync(paths.violation, { force: true }),
+
+		editPart(id, change) {
+			copyParts();
+			const file = join(partsDir, id, "part.json");
+			const part = JSON.parse(readFileSync(file, "utf8"));
+			change(part);
+			writeFileSync(file, JSON.stringify(part, null, "\t"));
+		},
+
+		context(overrides) {
+			return createContext({
+				home,
+				env: s.env,
+				repoRoot,
+				partsDir,
+				out: () => {},
+				...overrides,
+			});
+		},
+		prompter(argv = [], answers = {}) {
+			const yes = argv.includes("--yes");
+			const asked = [];
+			const ask = (entry, answer) => {
+				if (yes) throw new Error(`prompted under --yes: ${entry.type}`);
+				asked.push(entry);
+				if (answer === undefined) {
+					throw new Error(`no answer for the question ${entry.id}`);
+				}
+				return answer;
+			};
+			return {
+				asked,
+				checklist: async (list) =>
+					ask(
+						{ type: "checklist", ...list },
+						answers[list.name] ??
+							list.items.filter((item) => item.ticked).map((item) => item.id),
+					),
+				choose: async (question) => ask(question, answers[question.id]),
+				confirm: async (text) =>
+					ask({ type: "confirm", text }, answers.confirm ?? true),
+			};
+		},
+		async run(argv, answers) {
+			copyParts();
+			const prompter = s.prompter(argv, answers);
+			const lines = [];
+			let plan = null;
+			const ctx = s.context({
+				isTTY: s.isTTY,
+				prompter,
+				out: (line) => lines.push(line),
+				onPlan: (settled) => (plan = settled),
+			});
+			let code;
+			try {
+				code = await main(argv, ctx);
+			} finally {
+				ctx.cleanup();
+			}
+			s.assertClean();
+			return { code, out: lines.join("\n"), asked: prompter.asked, plan };
+		},
+	};
+
+	// A set whose source does not exist yet copies to nothing.
+	function copyParts() {
+		if (existsSync(partsDir)) return;
+		mkdirSync(partsDir);
+		if (existsSync(s.partsSource)) {
+			cpSync(s.partsSource, partsDir, { recursive: true });
+		}
+	}
+
+	return s;
+}
