@@ -1,7 +1,6 @@
 // What creedify no longer declares, and a skill that two parts declare.
 import assert from "node:assert/strict";
-import { lstatSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, rmSync } from "node:fs";
 import { test } from "node:test";
 import {
 	corpusSkill,
@@ -111,11 +110,7 @@ test("an agent that a definition drops loses what the part put there", async () 
 
 test("a part that creedify no longer has goes like an unticked one", async () => {
 	const s = await installed("fx-settings,fx-skills");
-	rmSync(join(s.partsDir, "fx-settings"), { recursive: true });
-	writeFileSync(
-		join(s.partsDir, "order.json"),
-		JSON.stringify(["fx-skills", "fx-mcp", "fx-rules", "fx-requires"]),
-	);
+	s.dropPart("fx-settings");
 	const named = await s.run(["--parts", "fx-skills", "--yes"]);
 	assert.deepEqual(named.plan.changes, []);
 	const run = await s.run(["--yes"]);
@@ -171,6 +166,32 @@ test("writing-implementation-plans follows ai-whisper", async () => {
 	assert.equal(removed.code, 0, removed.out);
 	other.corpus = s.corpus;
 	takenOver(other);
+});
+
+test("an agent unticked for ai-whisper alone gets the corpus copy", async () => {
+	const s = sandbox({ parts: "real" });
+	await runOk(s, ["--parts", "general-skills,ai-whisper", "--yes"]);
+	const [before] = wipItems(s);
+	assert.equal(before.target, "claude");
+	const untick = [["--parts", "ai-whisper"], { targets: ["codex"] }];
+	const run = await runOk(s, ...untick);
+	const shown = run.asked.find((entry) => entry.type === "confirm").shown;
+	assert.match(
+		shown,
+		new RegExp(`General skills \\(general-skills\\)[^]*${WIP}`),
+	);
+	assert.equal(s.read(WIP_FILE), corpusSkill(s, WIP));
+	const [claude, codex] = wipItems(s);
+	assert.equal(claude.part, "general-skills");
+	assert.equal(claude.source, "corpus");
+	assert.deepEqual(claude.prior, before.prior);
+	assert.equal(codex.part, "ai-whisper");
+	assert.ok(!s.exists(".claude/skills/ai-whisper-ralph"));
+
+	const after = s.snapshot();
+	const again = await runOk(s, ...untick);
+	assert.deepEqual(again.plan.changes, []);
+	assert.deepEqual(s.snapshot(), after);
 });
 
 test("a shared skill that the user edited is not handed over", async () => {

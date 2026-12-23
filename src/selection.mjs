@@ -25,7 +25,9 @@ export function defaultTicks(store, detected, parts) {
 	const { chosen, knownParts } = store.data;
 	const wanted = new Set([
 		...recordedIds(store).flatMap((id) => installedAgents(store.data, id)),
-		...Object.values(chosen).flat(),
+		// A part that is not loaded cannot be finished in this run, and unticking the agent does
+		// not take it off what is chosen.
+		...parts.flatMap(({ id }) => chosen[id] ?? []),
 	]);
 	const ids = detected.map(({ id }) => id);
 	const targets = ids.filter((id) => wanted.has(id));

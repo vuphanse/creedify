@@ -1,8 +1,9 @@
 // What was chosen and could not be finished is ticked again, until it is done or given up.
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
-import { STATE } from "./helpers/install.mjs";
-import { runOk } from "./helpers/remove.mjs";
+import { items, STATE } from "./helpers/install.mjs";
+import { runOk, sharedHome } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
 import { STAND_INS } from "./helpers/stubs/box.mjs";
 
@@ -133,4 +134,122 @@ test("an agent that was chosen and not reached stays ticked", async () => {
 	assert.deepEqual(ticked(again, "targets"), ["claude", "codex"]);
 	assert.match(s.read(".codex/config.toml"), /mcp_servers\.fx/);
 	assert.deepEqual(chosen(s), {});
+});
+
+// A part of an extra folder, which waits for a command.
+function addExtra(s, command) {
+	const folder = join(s.root, "extra");
+	const extra = {
+		id: "my-extra",
+		label: "My extra part",
+		description: "A skill of my own choice",
+		needs: [{ command, hint: "get it" }],
+		skills: [{ from: "corpus", name: "authoring-skills" }],
+	};
+	s.addPart(extra, folder);
+	return ["--extra-parts", folder];
+}
+
+test("a chosen part whose extra folder is not named stays chosen", async () => {
+	const s = sandbox({ targets: ["claude"], clis: without("bun") });
+	const argv = [...addExtra(s, "bun"), "--yes"];
+	const first = await runOk(s, argv);
+	assert.match(first.out, /my-extra: it needs bun/);
+	const plain = await unchanged(s, []);
+	assert.match(plain.out, /Nothing to change\./);
+	assert.ok(!plain.asked.some((entry) => entry.type === "confirm"));
+	s.addCli("bun");
+	await runOk(s, argv);
+	assert.ok(s.exists(TOOL_SKILL));
+	assert.deepEqual(chosen(s), {});
+});
+
+test("an agent unticked with --parts stays chosen for the parts it does not name", async () => {
+	const s = sandbox();
+	await runOk(s, ["--parts", "fx-skills", "--yes"]);
+	s.write(".codex/config.toml", "[[broken");
+	const only = ["--parts", "fx-mcp", "--targets", "codex", "--yes"];
+	const failed = await s.run(only);
+	assert.equal(failed.code, 1, failed.out);
+	assert.deepEqual(chosen(s), { "fx-mcp": ["codex"] });
+	await runOk(s, ["--parts", "fx-settings"], { targets: ["claude"] });
+	assert.deepEqual(chosen(s), { "fx-mcp": ["codex"] });
+	s.write(".codex/config.toml", "");
+	await runOk(s, ["--yes"]);
+	assert.match(s.read(".codex/config.toml"), /mcp_servers\.fx/);
+});
+
+const BOTH = ["claude", "codex"];
+
+// fx-skills is installed on both agents. fx-settings and my-extra were chosen for both and wait
+// for a command that is not there.
+function waitingBox() {
+	const s = sandbox();
+	s.editPart("fx-settings", (part) => {
+		part.needs = [{ command: "nowhere", hint: "get it" }];
+	});
+	s.extra = addExtra(s, "nowhere");
+	return s;
+}
+const waitingHome = sharedHome(waitingBox, (s) =>
+	runOk(s, [...s.extra, "--parts", "fx-skills,fx-settings,my-extra", "--yes"]),
+);
+
+test("only what a shown list was about is taken off what is chosen", async () => {
+	const settings = "fx-settings";
+	const claude = { targets: ["claude"] };
+	const onlySkills = { parts: ["fx-skills"] };
+	const codex = ["--targets", "codex"];
+	const skills = ["--parts", "fx-skills"];
+	const named = ["--parts", settings];
+	const extra = ["--parts", "my-extra"];
+	// The flags, whether the extra folder is named, the answers, and the agents that fx-settings
+	// and my-extra are still chosen for.
+	const cases = [
+		[[], false, {}, BOTH, BOTH],
+		[[], true, {}, BOTH, BOTH],
+		[[], false, claude, ["claude"], BOTH],
+		[[], true, claude, ["claude"], ["claude"]],
+		[[], false, onlySkills, [], BOTH],
+		[[], true, onlySkills, [], []],
+		[codex, false, {}, BOTH, BOTH],
+		[codex, false, onlySkills, ["claude"], BOTH],
+		[codex, true, onlySkills, ["claude"], ["claude"]],
+		[skills, false, claude, BOTH, BOTH],
+		[skills, true, claude, BOTH, BOTH],
+		[named, false, claude, ["claude"], BOTH],
+		[named, true, claude, ["claude"], BOTH],
+		[extra, true, claude, BOTH, ["claude"]],
+		[[...named, ...codex], false, {}, BOTH, BOTH],
+		[["--yes"], false, {}, BOTH, BOTH],
+		[["--yes"], true, {}, BOTH, BOTH],
+		[["--yes", ...codex], true, {}, BOTH, BOTH],
+		[["--yes", ...skills], true, {}, BOTH, BOTH],
+		[["--yes", ...skills, ...codex], false, {}, BOTH, BOTH],
+	];
+	const found = [];
+	const wrote = [];
+	for (const [flags, folder, answers] of cases) {
+		const { s } = await waitingHome();
+		const before = s.read(STATE);
+		const argv = [...(folder ? s.extra : []), ...flags];
+		const run = await runOk(s, argv, answers);
+		const left = [settings, "my-extra"].map((id) => chosen(s)[id] ?? []);
+		found.push([flags, folder, answers, ...left]);
+		if (Object.keys(answers).length) continue;
+		const confirmed = run.asked.some((entry) => entry.type === "confirm");
+		if (confirmed || s.read(STATE) !== before) wrote.push([flags, folder]);
+	}
+	assert.deepEqual(found, cases);
+	assert.deepEqual(wrote, [], "a run with nothing to remember writes nothing");
+});
+
+test("an agent stays unticked when only a part that is not listed was chosen for it", async () => {
+	const { s } = await waitingHome();
+	await runOk(s, [], { targets: ["claude"] });
+	assert.deepEqual(chosen(s)["my-extra"], BOTH);
+	const again = await unchanged(s, []);
+	assert.deepEqual(ticked(again, "targets"), ["claude"]);
+	await unchanged(s, ["--yes"]);
+	assert.ok(items(s).every((item) => item.target === "claude"));
 });

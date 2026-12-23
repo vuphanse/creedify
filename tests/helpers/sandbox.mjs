@@ -316,6 +316,15 @@ export function sandbox({
 			);
 		},
 
+		// As if creedify no longer had the part.
+		dropPart(id) {
+			copyParts();
+			rmSync(join(partsDir, id), { recursive: true });
+			const order = join(partsDir, "order.json");
+			const ids = JSON.parse(readFileSync(order, "utf8"));
+			writeFileSync(order, JSON.stringify(ids.filter((other) => other !== id)));
+		},
+
 		// A part of creedify's own, listed last; or of an extra folder, when one is named.
 		addPart(definition, folder) {
 			copyParts();

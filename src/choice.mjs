@@ -3,10 +3,9 @@
 import { installedAgents } from "./record.mjs";
 import { detectTargets, TARGETS } from "./targets.mjs";
 
-// `refused` are the parts whose CLI the user declined with an answer of their own, and `dropped`
-// the parts that are removed.
+// `refused` are the parts whose CLI the user declined with an answer of their own.
 export function choiceOf(command, ctx, store, parts, selection, refused) {
-	const { targets, install } = selection;
+	const { targets, install, remove } = selection;
 	const add = {};
 	const drop = {};
 	const takeOff = (id, from) => {
@@ -23,19 +22,23 @@ export function choiceOf(command, ctx, store, parts, selection, refused) {
 		);
 		takeOff(part.id, gone);
 	}
-	// Only a list that was shown says what the user no longer wants.
-	const listed = !command.yes;
-	const unpicked =
-		listed && !command.targets
-			? detectTargets(ctx)
-					.map(({ id }) => id)
-					.filter((id) => !targets.includes(id))
-			: [];
-	for (const id of Object.keys(store.data.chosen)) {
-		if (listed && !command.parts && !install.includes(id)) takeOff(id, null);
-		else takeOff(id, unpicked);
+	// Only a list that was shown says what the user no longer wants, and only of the parts it was
+	// about: those on it, or the ones that --parts names. An extra part whose folder was not
+	// named is on none.
+	const listed = command.yes ? [] : parts.map(({ id }) => id);
+	const about = listed.filter((id) => command.parts?.includes(id) ?? true);
+	const unpicked = command.targets
+		? []
+		: detectTargets(ctx)
+				.map(({ id }) => id)
+				.filter((id) => !targets.includes(id));
+	// With --targets, a part is unticked for the named agents alone.
+	const unticked = command.targets ?? null;
+	for (const id of about) {
+		takeOff(id, install.includes(id) ? unpicked : unticked);
 	}
-	for (const id of [...refused, ...selection.remove.parts]) takeOff(id, null);
+	for (const id of remove.parts) takeOff(id, unticked);
+	for (const id of refused) takeOff(id, null);
 	return { add, drop, refused: [...refused] };
 }
 

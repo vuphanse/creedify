@@ -151,9 +151,9 @@ function standIns(world, chosen, dropped, targets) {
 	});
 }
 
-// Says which skills of a part that dropped out no other part supplies and none is installed.
-function unsupplied(world, part, sources, targets) {
-	const supplied = new Set([...sources.values()].map(({ name }) => name));
+// Says which skills of a part that dropped out are not among those `supplied` in this run and
+// not installed either.
+function unsupplied(world, part, supplied, targets) {
 	const names = [...skillNames(world, part)].filter(
 		(name) =>
 			!supplied.has(name) &&
@@ -368,11 +368,28 @@ export function makePlan({
 		(part) => !unmet.has(part.id) && !bundles.get(part.id)?.error,
 	);
 	const dropped = undeclared(ctx, store, speaking, selection.targets, bundles);
+	// A part that this run installs supplies its skills itself, on the agents of the run. `isOut`
+	// says which of the chosen ones it does not install.
+	const heirByRecord = (change, isOut) =>
+		recordedHeir(
+			ctx,
+			store,
+			gone.drop,
+			corpus.dir,
+			change,
+			(id) =>
+				!chosen.some((part) => part.id === id) ||
+				!selection.targets.includes(change.item.target) ||
+				isOut(id),
+		);
+	const speaks = (id) => speaking.some((part) => part.id === id);
 	const moved = movedEntries(ctx, store, parts, {
 		chosen,
 		speaking,
 		targets: selection.targets,
 		drop: gone.drop,
+		bundles,
+		heir: (change) => heirByRecord(change, (id) => !speaks(id)),
 	});
 	const unticks = (item) => !moved.has(item) && gone.goes(item);
 	const goes = (item) =>
@@ -422,24 +439,27 @@ export function makePlan({
 		if (!found || id === change.item.part || failed.has(id)) return null;
 		return { part: id, source: found.source, from: found.from };
 	};
-	const stays = (id) => !chosen.some((part) => part.id === id);
+	const isOut = (id) => failed.has(id) || skippedParts.has(id);
 	const removal =
 		Object.keys(gone.drop).length || store.data.items.some(removed)
 			? planRemoval(ctx, store, {
 					goes: removed,
 					drop: gone.drop,
 					renders,
-					heir: (change) =>
-						supplier(change) ??
-						recordedHeir(ctx, store, gone.drop, corpus.dir, change, stays),
+					heir: (change) => supplier(change) ?? heirByRecord(change, isOut),
 					command: "./install.sh",
 				})
 			: null;
 
+	const handed = (removal?.changes ?? []).filter(({ op }) => op === "hand");
+	const supplied = new Set([
+		...[...sources.values()].map(({ name }) => name),
+		...handed.map(({ at }) => basename(at.place)),
+	]);
 	for (const part of chosen) {
 		const reasons = failed.has(part.id) ? failed : skippedParts;
 		if (!reasons.has(part.id)) continue;
-		const lost = unsupplied(world, part, sources, selection.targets);
+		const lost = unsupplied(world, part, supplied, selection.targets);
 		reasons.set(part.id, `${reasons.get(part.id)}${lost}`);
 	}
 

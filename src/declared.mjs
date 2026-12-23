@@ -48,21 +48,26 @@ export function declaredItems(ctx, part, targets) {
 	return found;
 }
 
+const declaredSkill = (part, { target, location }) =>
+	part.skills.find(
+		({ name, targets }) =>
+			name === basename(location) && targets.includes(target),
+	);
+
 // `staged` is what the part's CLI wrote in this run, if it has been run.
-function declaresSkill(part, { target, location, source }, staged) {
-	const name = basename(location);
-	if (
-		part.skills.some(
-			(skill) => skill.name === name && skill.targets.includes(target),
-		)
-	) {
-		return true;
-	}
+function declaresSkill(part, item, staged) {
+	if (declaredSkill(part, item)) return true;
 	if (!part.skillCommand) return false;
-	const listed = staged?.get(target);
+	const listed = staged?.get(item.target);
 	// What a CLI writes is not known until it has been run.
-	return listed ? listed.has(name) : source === "bundle";
+	return listed
+		? listed.has(basename(item.location))
+		: item.source === "bundle";
 }
+
+// Where a part that declares this skill gets it from, in the words of a record's `source`.
+export const sourceOf = (part, item) =>
+	declaredSkill(part, item)?.from ?? "bundle";
 
 // Whether the definition of `part` asks for this item, the rules block included.
 export function declares(ctx, part, item, staged) {

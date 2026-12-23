@@ -1,8 +1,11 @@
 // A skill that a corpus part and a bundle both hold: the later part supplies it, or the earlier
 // one when the later drops out.
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { corpusSkill, items, STATE } from "./helpers/install.mjs";
+import { runOk, sharedHome } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
 import { STAND_INS } from "./helpers/stubs/box.mjs";
 
@@ -160,4 +163,157 @@ test("a part listed after the installed one still supplies the shared skill", as
 	assert.equal(owner(s).part, "fx-memory");
 	assert.equal(copies(r).length, 1);
 	assert.deepEqual(s.backupCopiesOf(SHARED), []);
+});
+
+const homeWith = (parts) =>
+	sharedHome(shared, (s) => runOk(s, ["--parts", parts, "--yes"]));
+const bothHome = homeWith("fx-plain,fx-bundle");
+const bundleHome = homeWith("fx-bundle");
+
+// The part that has the shared skill on an agent, provided the copy there is that part's own.
+function holderOn(s, target) {
+	const file = `.${target}/skills/${SHARED}/SKILL.md`;
+	// Removing all that is installed takes the record too.
+	const recorded = s.exists(STATE) ? items(s, "skill") : [];
+	const item = recorded.find(
+		(other) => other.target === target && other.location.endsWith(SHARED),
+	);
+	if (!item) return s.exists(file) ? "a copy that is nobody's" : null;
+	const source = item.part === "fx-plain" ? "corpus" : "bundle";
+	const isCorpus = s.read(file) === corpusSkill(s, SHARED);
+	const isOwn = item.source === source && isCorpus === (source === "corpus");
+	return isOwn ? item.part : `${item.part}, with the copy of another part`;
+}
+
+test("a shared skill that loses its part ends as another part's own copy or is gone", async () => {
+	const waits = (id) => (s) =>
+		s.editPart(id, (part) => {
+			part.needs = [{ command: "nowhere", hint: "get it" }];
+		});
+	const plainWaits = waits("fx-plain");
+	const dropped = (s) => s.dropPart("fx-bundle");
+	const renamed = (s) => s.renamePart("fx-bundle", "fx-renamed");
+	const renamedWaits = (s) => {
+		renamed(s);
+		waits("fx-renamed")(s);
+	};
+	const needsPlain = (s) =>
+		s.editPart("fx-bundle", (part) => (part.requires = ["fx-plain"]));
+	// Its own command lists one skill, which is not the shared one.
+	const otherCli = (s) => {
+		const script = `
+			const folder = process.env.HOME + "/." + process.argv[1] + "/skills/other";
+			fs.mkdirSync(folder, { recursive: true });
+			fs.writeFileSync(folder + "/SKILL.md", "other");`;
+		const run = ["node", "-e", script, "{target}"];
+		const targets = ["claude", "codex"];
+		const named = { id: "fx-other", label: "Other CLI", description: "d" };
+		s.addPart({ ...named, targets, skillCommand: { run } });
+	};
+	const offClaude = (s) =>
+		s.editPart("fx-bundle", (part) => {
+			part.targets = ["codex"];
+			delete part.skillCommand.targetNames;
+		});
+	const none = () => {};
+	const yes = ["--yes"];
+	const bundle = ["--parts", "fx-bundle"];
+	const keep = { parts: ["fx-plain"] };
+	const codex = { targets: ["codex"] };
+	const plain = "fx-plain";
+	// What was installed, what became of the definitions, the run, its answers, and the part that
+	// then has the skill on Claude Code and on Codex.
+	const cases = {
+		"part unticked": [bothHome, none, [], keep, plain, plain],
+		"part unticked, the other skipped": [
+			...[bothHome, plainWaits, [], keep],
+			...[plain, plain],
+		],
+		"part unticked, the other skipped and not installed": [
+			...[bundleHome, plainWaits, [], keep],
+			...[null, null],
+		],
+		"agent unticked": [bothHome, none, [], codex, null, "fx-bundle"],
+		"agent unticked for the part alone": [
+			...[bothHome, none, bundle, codex],
+			...[plain, "fx-bundle"],
+		],
+		"agent unticked for a part that requires the other": [
+			...[bothHome, needsPlain, bundle, codex],
+			...[plain, "fx-bundle"],
+		],
+		"agent dropped by the definition": [
+			...[bothHome, offClaude, yes, {}],
+			...[plain, "fx-bundle"],
+		],
+		"agent dropped by the definition, the part alone": [
+			...[bothHome, offClaude, [...bundle, ...yes], {}],
+			...[plain, "fx-bundle"],
+		],
+		"part dropped": [bothHome, dropped, yes, {}, plain, plain],
+		"part dropped, the other skipped": [
+			...[bothHome, (s) => (dropped(s), plainWaits(s)), yes, {}],
+			...[plain, plain],
+		],
+		"part dropped, the other skipped and not installed": [
+			...[bundleHome, (s) => (dropped(s), plainWaits(s)), [], keep],
+			...[null, null],
+		],
+		"part renamed": [
+			...[bothHome, renamed, yes, {}],
+			...["fx-renamed", "fx-renamed"],
+		],
+		"part renamed and skipped": [
+			...[bothHome, renamedWaits, yes, {}],
+			...[plain, plain],
+		],
+		"part renamed and skipped, no other installed": [
+			...[bundleHome, renamedWaits, yes, {}],
+			...["fx-renamed", "fx-renamed"],
+		],
+		"part renamed and skipped, another CLI ticked": [
+			...[bundleHome, (s) => (renamedWaits(s), otherCli(s)), yes, {}],
+			...["fx-renamed", "fx-renamed"],
+		],
+		"part removed": [
+			...[bothHome, none, ["remove", "fx-bundle", ...yes], {}],
+			...[plain, plain],
+		],
+		"part removed, no other installed": [
+			...[bundleHome, none, ["remove", "fx-bundle", ...yes], {}],
+			...[null, null],
+		],
+	};
+	const found = {};
+	const expected = {};
+	for (const [way, given] of Object.entries(cases)) {
+		const [home, change, argv, answers, ...holders] = given;
+		const { s } = await home();
+		change(s);
+		const run = await runOk(s, argv, answers);
+		expected[way] = holders;
+		found[way] = ["claude", "codex"].map((target) => holderOn(s, target));
+		if (holders.includes(null)) continue;
+		assert.doesNotMatch(run.out, /skills not installed/, way);
+	}
+	assert.deepEqual(found, expected);
+});
+
+test("a skill that two parts each ship does not stay under the other's name", async () => {
+	const s = sandbox();
+	const file = "skills/of-my-own/SKILL.md";
+	for (const id of ["fx-one", "fx-two"]) {
+		const skills = [{ from: "part", name: "of-my-own" }];
+		s.addPart({ id, label: id, description: "d", skills });
+		mkdirSync(join(s.partsDir, id, dirname(file)), { recursive: true });
+		writeFileSync(join(s.partsDir, id, file), `of ${id}\n`);
+	}
+	await runOk(s, ["--parts", "fx-one,fx-two", "--yes"]);
+	await runOk(s, ["--parts", "fx-two"], { targets: ["codex"] });
+	assert.ok(!s.exists(`.claude/${file}`));
+	assert.equal(s.read(`.codex/${file}`), "of fx-two\n");
+	assert.deepEqual(
+		items(s, "skill").map(({ part, target }) => [part, target]),
+		[["fx-two", "codex"]],
+	);
 });

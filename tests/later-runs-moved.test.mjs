@@ -114,15 +114,34 @@ test("MCP entries of a renamed part stay", async () => {
 	assert.deepEqual(s.calls("claude"), []);
 });
 
-test("skills that move to another part stay", async () => {
-	const s = await installed("fx-skills,fx-settings");
+function moveSkills(s) {
 	let skills;
 	s.editPart("fx-skills", (part) => {
 		skills = part.skills;
 		part.skills = [];
 	});
 	s.editPart("fx-settings", (part) => (part.skills = skills));
+}
+
+test("skills that move to another part stay", async () => {
+	const s = await installed("fx-skills,fx-settings");
+	moveSkills(s);
 	await handsOver(s, "fx-skills", "fx-settings");
+});
+
+test("skills that move to a part that --parts does not name stay", async () => {
+	const s = await installed("fx-skills,fx-settings");
+	moveSkills(s);
+	const folders = s.skillFolders();
+	const prior = items(s, "skill").map((item) => item.prior);
+	await runOk(s, ["--parts", "fx-skills", "--yes"]);
+	assert.deepEqual(s.skillFolders(), folders);
+	const after = items(s, "skill");
+	assert.ok(after.every((item) => item.part === "fx-settings"));
+	assert.deepEqual(
+		after.map((item) => item.prior),
+		prior,
+	);
 });
 
 test("skills of a renamed part stay", async () => {
