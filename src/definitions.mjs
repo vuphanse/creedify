@@ -1,12 +1,7 @@
-import {
-	existsSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-	statSync,
-} from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { realPath } from "./context.mjs";
 import { BEGIN, END } from "./preferences/block.mjs";
 import { TARGETS } from "./targets.mjs";
 
@@ -40,6 +35,9 @@ const PROTECTED_NAMES = [
 	"mcp-oauth-tokens.json",
 	"a2a-oauth-tokens.json",
 ];
+// A list of exact names trails every agent release, so a telling name is enough.
+const PROTECTED_WORDS = ["credential", "oauth", "secret", "token"];
+const PROTECTED_FOLDER = "secrets";
 // Joined here so that no tracked file holds the name in one piece.
 const FORBIDDEN = ["skipDangerousMode", "PermissionPrompt"]
 	.join("")
@@ -72,24 +70,25 @@ function fail(field, problem) {
 const foldName = (name) =>
 	name.normalize("NFKD").toLowerCase().toUpperCase().toLowerCase();
 
-function realFolder(path) {
-	try {
-		return realpathSync(path);
-	} catch {
-		return path;
-	}
-}
+const foldedNames = (path) =>
+	resolve(path).split(sep).filter(Boolean).map(foldName);
 
 // Whether an absolute path names a file that creedify never reads or writes.
 // Links are not followed here: a caller that opens the file passes where the path leads.
 export function isProtectedPath(ctx, path) {
-	const folded = foldName(resolve(path));
+	const names = foldedNames(path);
+	// A resolved path leads through the real home, which may differ from the one given.
+	const home = [ctx.home, realPath(ctx.home)]
+		.map(foldedNames)
+		.find((folders) => folders.every((folder, i) => folder === names[i]));
+	// The folders that lead to home say nothing about the files in it.
+	const folders = names.slice(home?.length ?? 0);
+	const name = folders.pop() ?? "";
 	return (
-		PROTECTED_NAMES.includes(basename(folded)) ||
-		// A resolved path leads through the real home, which may differ from the one given.
-		[ctx.home, realFolder(ctx.home)].some(
-			(home) => folded === foldName(join(home, PROTECTED_HOME_FILE)),
-		)
+		PROTECTED_NAMES.includes(name) ||
+		PROTECTED_WORDS.some((word) => name.includes(word)) ||
+		folders.includes(PROTECTED_FOLDER) ||
+		(home !== undefined && !folders.length && name === PROTECTED_HOME_FILE)
 	);
 }
 

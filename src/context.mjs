@@ -48,7 +48,7 @@ function isInside(path, folder) {
 	return path === folder || path.startsWith(join(folder, sep));
 }
 
-function realPath(path) {
+export function realPath(path) {
 	try {
 		return realpathSync(path);
 	} catch {

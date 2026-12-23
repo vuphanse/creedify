@@ -192,6 +192,14 @@ test("protected files are refused", () => {
 		"~/.gemini/mcp-oauth-tokens.json",
 		"~/.gemini/a2a-oauth-tokens.json",
 		"~/.gemini/A2A-OAuth-Tokens.json",
+		"~/.gemini/gemini-credentials.json",
+		"~/.codex/secrets/gateway_oauth.json",
+		"~/.codex/saved-credential.json",
+		"~/.codex/my-oauth-cache.json",
+		"~/.codex/client_\u017fecret.json",
+		"~/.codex/Token-cache.json",
+		"~/.codex/Secrets/gateway.json",
+		"~/.codex/secret\u017f/a/gateway.json",
 	]) {
 		refused(
 			() => load({ settings: [setting({ file })] }),
@@ -199,6 +207,19 @@ test("protected files are refused", () => {
 			/never/,
 		);
 		refused(() => load({ lists: [list({ file })] }), "lists[0].file", /never/);
+	}
+});
+
+test("the agents' settings files are not taken for protected ones", () => {
+	for (const file of [
+		"~/.claude/settings.json",
+		"~/.codex/config.toml",
+		"~/.gemini/config/hooks.json",
+		"~/.gemini/config/mcp_config.json",
+		"~/.gemini/settings.json",
+	]) {
+		const part = load({ settings: [setting({ file })] });
+		assert.equal(part.settings[0].file, file);
 	}
 });
 
@@ -211,8 +232,21 @@ test("the protected path check answers for absolute paths", () => {
 		assert.ok(isProtectedPath(ctx, join(home, ".claude.json")), home);
 		assert.ok(!isProtectedPath(ctx, join(home, "work", ".claude.json")), home);
 		assert.ok(!isProtectedPath(ctx, join(home, ".claude", "settings.json")));
+		assert.ok(isProtectedPath(ctx, join(home, "Secrets", "a.json")), home);
 	}
-	assert.ok(isProtectedPath(ctx, "/elsewhere/Oauth_Creds.json"));
+	for (const path of [
+		"/elsewhere/Oauth_Creds.json",
+		"/elsewhere/my-oauth-cache.json",
+		"/elsewhere/Secrets/a.json",
+	]) {
+		assert.ok(isProtectedPath(ctx, path), path);
+	}
+	assert.ok(!isProtectedPath(ctx, "/elsewhere/settings.json"));
+
+	const nested = box.context({ home: join(real, "secrets", "me") });
+	const inNested = (name) => join(nested.home, ".codex", name);
+	assert.ok(!isProtectedPath(nested, inNested("config.toml")));
+	assert.ok(isProtectedPath(nested, inNested("auth.json")));
 });
 
 test("a definition that sets the forbidden key is refused", () => {
