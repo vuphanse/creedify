@@ -1,7 +1,7 @@
-import { isUtf8 } from "node:buffer";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { utf8Text } from "../src/files.mjs";
 import {
 	BlockError,
 	readBlock,
@@ -32,10 +32,9 @@ const body = renderBody(
 
 function readText(file) {
 	if (!existsSync(file)) return null;
-	const bytes = readFileSync(file);
-	// Decoding would replace the bad bytes, and writing back would lose them for good.
-	if (!isUtf8(bytes)) throw new BlockError("not UTF-8 text");
-	return bytes.toString("utf8");
+	const text = utf8Text(readFileSync(file));
+	if (text === null) throw new BlockError("not UTF-8 text");
+	return text;
 }
 
 // `change` returns the new text, or null to delete the file.

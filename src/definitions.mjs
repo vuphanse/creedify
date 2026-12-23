@@ -73,6 +73,9 @@ const foldName = (name) =>
 const foldedNames = (path) =>
 	resolve(path).split(sep).filter(Boolean).map(foldName);
 
+export const isCredentialName = (name) =>
+	PROTECTED_NAMES.includes(foldName(name));
+
 // Whether an absolute path names a file that creedify never reads or writes.
 // Links are not followed here: a caller that opens the file passes where the path leads.
 export function isProtectedPath(ctx, path) {
