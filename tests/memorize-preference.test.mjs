@@ -196,6 +196,29 @@ test("memorize creates nothing for an unknown kind", () => {
 	assert.ok(!existsSync(join(home, ".creedify")));
 });
 
+test("memorize names a missing or empty required flag and creates nothing", () => {
+	const complete = { kind: "hard", id: "a1", category: "t", rule: "R." };
+
+	for (const flag of ["id", "category", "rule"]) {
+		const absent = { ...complete };
+		delete absent[flag];
+		for (const given of [absent, { ...complete, [flag]: "" }]) {
+			const home = tempHome();
+
+			const result = spawnSync(
+				process.execPath,
+				[SCRIPT, "--home", home, ...flags(given)],
+				{ encoding: "utf8" },
+			);
+
+			assert.equal(result.status, 1, `--${flag}`);
+			assert.equal(result.stderr.trim(), `Missing --${flag}`);
+			assert.ok(!existsSync(join(home, ".creedify")));
+			assert.ok(!existsSync(join(home, ".claude", "CLAUDE.md")));
+		}
+	}
+});
+
 test("memorize keeps the rule and exits non-zero when a file cannot be rendered", () => {
 	const home = tempHome();
 	const claudeMd = join(home, ".claude", "CLAUDE.md");

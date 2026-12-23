@@ -43,6 +43,15 @@ if (!key) {
 	process.exit(1);
 }
 
+// One incomplete entry would break every later render, so nothing is written without these.
+const required = ["id", "category"];
+if (kind !== "conflict-resolution") required.push("rule");
+const missing = required.filter((name) => !values[name]);
+if (missing.length > 0) {
+	console.error(`Missing ${missing.map((name) => `--${name}`).join(", ")}`);
+	process.exit(1);
+}
+
 const nextEntry = {
 	id: values.id,
 	category: values.category,
