@@ -1,0 +1,5 @@
+docs/specs
+docs/superpowers
+parts/*/skills
+package-lock.json
+.ai-whisper/

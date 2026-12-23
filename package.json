@@ -1,0 +1,20 @@
+{
+	"name": "creedify",
+	"private": true,
+	"type": "module",
+	"engines": {
+		"node": ">=22"
+	},
+	"scripts": {
+		"lint": "eslint .",
+		"format:check": "prettier --check .",
+		"test": "node tests/run.mjs"
+	},
+	"devDependencies": {
+		"@eslint/js": "^10.0.1",
+		"eslint": "^10.17.0",
+		"globals": "^17.15.1",
+		"prettier": "^3.10.3",
+		"smol-toml": "^1.9.1"
+	}
+}
