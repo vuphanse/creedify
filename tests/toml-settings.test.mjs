@@ -8,6 +8,9 @@ import {
 	getTomlRaw,
 	replaceTable,
 	setToml,
+	spliceTables,
+	tableBlock,
+	tablesUnder,
 	tableText,
 } from "../src/toml-settings.mjs";
 import { random } from "./helpers/random.mjs";
@@ -465,4 +468,78 @@ test("random edits undone in reverse order give back the original text", () => {
 		assert.equal(text, original, `round ${round}`);
 	}
 	assert.ok(edits > 5000);
+});
+
+const SERVER = `a = 1
+
+[s.x] # own
+k = { "q r" = "1", n = 2, d.e = "3" }
+[s.x.env]
+A = "1"
+
+[s.xx]
+B = "2"
+
+[[s.x.list]]
+[other]
+`;
+
+test("the tables under a path are listed with what they hold", () => {
+	const { tables, eol } = tablesUnder(SERVER, ["s", "x"]);
+	assert.equal(eol, "\n");
+	assert.deepEqual(
+		tables.map(({ path, array }) => [path, array]),
+		[
+			[[], false],
+			[["env"], false],
+			[["list"], true],
+		],
+	);
+	assert.equal(
+		SERVER.slice(tables[0].start, tables[1].end),
+		'[s.x] # own\nk = { "q r" = "1", n = 2, d.e = "3" }\n[s.x.env]\nA = "1"\n',
+	);
+	assert.deepEqual(tables[0].entries[0].pairs, [
+		[["q r"], "1"],
+		[["n"], 2],
+		[["d", "e"], "3"],
+	]);
+	assert.deepEqual(tables[1].entries, [
+		{ key: ["A"], value: "1", pairs: undefined, raw: '"1"' },
+	]);
+	assert.deepEqual(tablesUnder("", ["s", "x"]).tables, []);
+});
+
+test("a path that is not made of plain tables is refused", () => {
+	for (const text of [
+		"s.x.k = 1\n",
+		"s = { x = {} }\n",
+		"[s]\nx = 1\n",
+		"[[s.x]]\n",
+		"[s]\nx.k = 1\n",
+	]) {
+		assert.throws(() => tablesUnder(text, ["s", "x"]), SettingsError, text);
+	}
+});
+
+test("splicing puts a text in as it is and takes its tables out again", () => {
+	const block = tableBlock(
+		[
+			{ path: ["s", "x y"], pairs: [["k", ["1"]]] },
+			{ path: ["s", "x y", "env"], pairs: [["A B", "c"]] },
+		],
+		"\n",
+	);
+	assert.equal(block, '[s."x y"]\nk = ["1"]\n\n[s."x y".env]\n"A B" = "c"\n');
+	for (const text of ["", "a = 1\n", "a = 1", "[t]\r\nb = 2\r\n\n"]) {
+		const added = spliceTables(text, [], block);
+		const { tables } = tablesUnder(added, ["s", "x y"]);
+		assert.equal(spliceTables(added, tables, null), text);
+	}
+	const text = "[s.x]\r\nk = 1\n\n[t]\n";
+	const { tables } = tablesUnder(text, ["s", "x"]);
+	assert.equal(
+		spliceTables(text, tables, "[s.x]\r\nk = 2", { verbatim: true }),
+		"[s.x]\r\nk = 2\r\n\n[t]\n",
+	);
 });

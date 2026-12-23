@@ -1,0 +1,567 @@
+import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
+import { test } from "node:test";
+import { parse } from "smol-toml";
+import { createBackup } from "../src/files.mjs";
+import {
+	differingFields,
+	McpError,
+	readEntry,
+	restoreEntry,
+	sameEntry,
+	writeEntry,
+} from "../src/mcp.mjs";
+import { openRecord } from "../src/record.mjs";
+import { sandbox } from "./helpers/sandbox.mjs";
+
+// smol-toml makes objects without a prototype, which a strict comparison tells apart.
+const parsed = (text) => structuredClone(parse(text));
+
+const TOKEN = "tk-SECRET-123";
+const CONFIG = ".codex/config.toml";
+const AGY = ".gemini/config/mcp_config.json";
+const CLAUDE = ".claude.json";
+const STATE = ".creedify/state.json";
+
+const OURS = { command: "ai-cortex", args: ["mcp"] };
+const HTTP = { type: "http", url: "https://example.com/mcp" };
+const THEIRS = {
+	command: "old-tool",
+	args: ["serve", "--port", "7001"],
+	env: { API_KEY: TOKEN },
+};
+
+function box({ env } = {}) {
+	const s = sandbox({ targets: ["claude", "codex", "antigravity"] });
+	Object.assign(s.env, env);
+	const ctx = s.context();
+	const open = () => ({
+		store: openRecord(ctx),
+		backup: createBackup(ctx),
+		part: "ai-cortex",
+	});
+	const write = (target, name, entry) =>
+		writeEntry(ctx, open(), target, name, entry);
+	const restore = (target, name, prior) =>
+		restoreEntry(ctx, open(), target, name, prior);
+	const read = (target, name) => readEntry(ctx, target, name);
+	const items = () => openRecord(ctx).data.items;
+	return { s, ctx, open, write, restore, read, items };
+}
+
+const claudeFile = (s, mcpServers) =>
+	s.write(CLAUDE, JSON.stringify({ mcpServers }));
+const servers = (s) => s.json(CLAUDE).mcpServers;
+const argsOf = (s) => s.calls("claude").map((call) => call.args);
+const noToken = (value) => assert.ok(!JSON.stringify(value).includes(TOKEN));
+
+function thrown(work) {
+	let caught;
+	assert.throws(work, (error) => {
+		caught = error;
+		return true;
+	});
+	return caught.message;
+}
+
+test("sameEntry ignores defaults only", () => {
+	const full = { type: "stdio", command: "a", args: [], env: {} };
+	assert.ok(sameEntry({ command: "a" }, full));
+	assert.ok(
+		sameEntry(
+			{ command: "a", env: { B: "2", A: "1" } },
+			{ env: { A: "1", B: "2" }, command: "a" },
+		),
+	);
+	assert.ok(sameEntry(HTTP, { ...HTTP, headers: {} }));
+	assert.ok(sameEntry(HTTP, { serverUrl: HTTP.url }));
+	assert.ok(sameEntry({ entry: full, text: "" }, { command: "a" }));
+
+	const base = { command: "a", args: ["x"], env: { A: "1" } };
+	for (const [other, fields] of [
+		[{ ...base, args: ["y"] }, ["args"]],
+		[{ ...base, env: { A: "2" } }, ["env"]],
+		[{ ...base, command: "b", args: [] }, ["args", "command"]],
+		[{ ...base, cwd: "/tmp" }, ["cwd"]],
+		[{ ...base, headers: {} }, ["headers"]],
+	]) {
+		assert.ok(!sameEntry(base, other), fields.join());
+		assert.deepEqual(differingFields(base, other), fields);
+	}
+	assert.deepEqual(
+		differingFields(HTTP, { ...HTTP, url: "https://example.com/other" }),
+		["url"],
+	);
+	assert.ok(!sameEntry(HTTP, { url: HTTP.url }));
+	assert.deepEqual(differingFields(THEIRS, OURS), ["args", "command", "env"]);
+	assert.deepEqual(differingFields(OURS, full), ["args", "command"]);
+});
+
+test("claude entry is recorded before the command runs", () => {
+	const fresh = box();
+	fresh.write("claude", "ai-cortex", OURS);
+	const [first] = fresh.s.claude.recordAt(1).items;
+	assert.deepEqual(first, {
+		kind: "mcp",
+		target: "claude",
+		location: "ai-cortex",
+		part: "ai-cortex",
+		value: OURS,
+		prior: { present: false },
+		before: { present: false },
+		status: "pending",
+	});
+	assert.equal(fresh.items()[0].status, "done");
+	assert.deepEqual(servers(fresh.s)["ai-cortex"], OURS);
+
+	const { s, write, items } = box();
+	claudeFile(s, { "ai-cortex": THEIRS });
+	write("claude", "ai-cortex", OURS);
+	const prior = { present: true, value: THEIRS };
+	for (const call of [1, 2]) {
+		assert.deepEqual(s.claude.recordAt(call).items[0].prior, prior);
+		assert.equal(s.claude.recordAt(call).items[0].status, "pending");
+	}
+	assert.deepEqual(argsOf(s), [
+		["mcp", "remove", "-s", "user", "ai-cortex"],
+		["mcp", "add-json", "-s", "user", "ai-cortex", JSON.stringify(OURS)],
+	]);
+	assert.deepEqual(items()[0].prior, prior);
+	assert.ok(!("before" in items()[0]));
+	assert.deepEqual(
+		openRecord(s.context()).data.commands.map((command) => command.argv),
+		argsOf(s).map((args) => ["claude", ...args]),
+	);
+});
+
+test("claude restore sends the earlier entry on stdin", () => {
+	const { s, write, restore, items } = box();
+	claudeFile(s, { x: THEIRS });
+	write("claude", "x", OURS);
+	const [{ prior }] = items();
+	s.clearCalls();
+	restore("claude", "x", prior);
+	assert.deepEqual(servers(s).x, THEIRS);
+	assert.deepEqual(argsOf(s), [
+		["mcp", "remove", "-s", "user", "x"],
+		["mcp", "add-json", "-s", "user", "x", "-"],
+	]);
+	assert.equal(s.claude.recordAt(1).items[0].status, "removing");
+	assert.deepEqual(items(), []);
+	noToken(argsOf(s));
+	noToken(openRecord(s.context()).data.commands);
+});
+
+test("claude restore removes an entry where there was none", () => {
+	const { s, write, restore, items } = box();
+	claudeFile(s, { other: THEIRS });
+	write("claude", "x", OURS);
+	restore("claude", "x", { present: false });
+	assert.deepEqual(servers(s), { other: THEIRS });
+	assert.deepEqual(items(), []);
+});
+
+test("a refused claude command surfaces its message", () => {
+	const { s, write, restore, items } = box({ env: { CLAUDECODE: "1" } });
+	claudeFile(s, { x: THEIRS });
+	write("claude", "x", OURS);
+	const message = thrown(() =>
+		restore("claude", "x", { present: true, value: THEIRS }),
+	);
+	assert.match(message, /refused inside a Claude Code session/);
+	assert.match(message, /was put back/);
+	assert.match(message, /state\.json/);
+	noToken(message);
+	noToken(argsOf(s));
+	// Ours went back as an argument, which a session does not refuse.
+	assert.deepEqual(servers(s).x, OURS);
+	assert.equal(items()[0].status, "removing");
+	assert.deepEqual(items()[0].prior.value, THEIRS);
+});
+
+test("a failed replacement puts the earlier entry back", () => {
+	const { s, write, items } = box();
+	claudeFile(s, { x: THEIRS });
+	s.claude.fail(2, "boom: {json}");
+	const message = thrown(() => write("claude", "x", OURS));
+	assert.match(message, /boom: \{/);
+	assert.match(message, /was put back/);
+	assert.deepEqual(servers(s).x, THEIRS);
+	assert.equal(argsOf(s)[2].at(-1), "-");
+	noToken(argsOf(s));
+	assert.equal(items()[0].status, "pending");
+});
+
+test("a failed put-back says where the earlier entry is kept", () => {
+	const { s, write, items } = box();
+	claudeFile(s, { x: THEIRS });
+	s.claude.fail(2, "first failure");
+	// The put-back echoes what it was given, token and all.
+	s.claude.fail(3, "second failure on {json}");
+	const message = thrown(() => write("claude", "x", OURS));
+	assert.match(message, /first failure/);
+	assert.match(message, /second failure on/);
+	assert.match(message, /~\/\.creedify\/state\.json/);
+	assert.match(message, /claude mcp add-json -s user x -/);
+	assert.match(message, /outside the agent session/);
+	for (const value of [TOKEN, "old-tool --port", "7001", "serve"]) {
+		assert.ok(!message.includes(value), value);
+	}
+	assert.equal(servers(s).x, undefined);
+	const earlier = { present: true, value: THEIRS };
+	assert.deepEqual(items()[0].before, earlier);
+
+	// A later run keeps the entry until its own change is done.
+	s.clearCalls();
+	s.claude.fail(1, "still failing");
+	s.claude.fail(2, "unused");
+	assert.throws(() => write("claude", "x", OURS), /still failing/);
+	assert.deepEqual(items()[0].before, earlier);
+	assert.deepEqual(items()[0].prior, earlier);
+});
+
+test("a restore that finds nothing and fails still says where the entry is kept", () => {
+	const { s, write, restore, items } = box({ env: { CLAUDECODE: "1" } });
+	claudeFile(s, { x: THEIRS });
+	write("claude", "x", OURS);
+	claudeFile(s, {});
+	const message = thrown(() => restore("claude", "x", items()[0].prior));
+	assert.match(message, /refused inside a Claude Code session/);
+	assert.match(message, /state\.json \(this item's "prior"\)/);
+	assert.match(message, /claude mcp add-json -s user x -/);
+	noToken(message);
+});
+
+test("our own earlier entry is put back as an argument", () => {
+	const { s, write } = box({ env: { CLAUDECODE: "1" } });
+	write("claude", "x", OURS);
+	s.clearCalls();
+	s.claude.fail(2, "boom");
+	assert.throws(() => write("claude", "x", HTTP), /was put back/);
+	assert.deepEqual(servers(s).x, OURS);
+	assert.equal(argsOf(s)[2].at(-1), JSON.stringify(OURS));
+});
+
+test("a change claude did not store as asked is an error naming the fields", () => {
+	const { s, write, restore, items } = box();
+	claudeFile(s, { x: { ...THEIRS, timeout: 5 } });
+	write("claude", "x", OURS);
+	const [{ prior }] = items();
+	const message = thrown(() => restore("claude", "x", prior));
+	assert.match(message, /differs in: timeout/);
+	noToken(message);
+	assert.equal(items().length, 1);
+});
+
+test("readEntry returns the named entry only", () => {
+	const { s, read } = box();
+	assert.deepEqual(read("claude", "x"), { present: false });
+	s.write(
+		CLAUDE,
+		JSON.stringify({
+			oauthAccount: { token: TOKEN },
+			mcpServers: { x: OURS, other: THEIRS },
+			projects: { "/p": { mcpServers: { y: THEIRS } } },
+		}),
+	);
+	assert.deepEqual(read("claude", "x"), { present: true, value: OURS });
+	assert.deepEqual(read("claude", "y"), { present: false });
+	assert.deepEqual(read("claude", "constructor"), { present: false });
+
+	s.write(
+		CONFIG,
+		`[mcp_servers.x]\ncommand = "a"\n\n[mcp_servers.other.env]\nK = "${TOKEN}"\n`,
+	);
+	s.write(AGY, JSON.stringify({ mcpServers: { x: OURS, other: THEIRS } }));
+	for (const target of ["codex", "antigravity"]) {
+		const found = read(target, "x");
+		assert.equal(found.present, true);
+		noToken(found);
+		assert.ok(!JSON.stringify(found).includes("other"));
+	}
+});
+
+test("a file that cannot be understood is named and not quoted", () => {
+	const { s, read, write } = box();
+	for (const [rel, target, text] of [
+		[CLAUDE, "claude", `{"t": ${TOKEN}`],
+		[CLAUDE, "claude", `["${TOKEN}"]`],
+		[CLAUDE, "claude", `{"mcpServers": "${TOKEN}"}`],
+		[CLAUDE, "claude", `{"mcpServers": {"x": "${TOKEN}"}}`],
+		[AGY, "antigravity", `{"t": ${TOKEN}`],
+		[AGY, "antigravity", `{"mcpServers": ["${TOKEN}"]}`],
+		[CONFIG, "codex", `a = ${TOKEN}\n`],
+	]) {
+		s.write(rel, text);
+		for (const work of [
+			() => read(target, "x"),
+			() => write(target, "x", OURS),
+		]) {
+			const message = thrown(work);
+			assert.ok(message.includes(`~/${rel}`), message);
+			assert.ok(!message.includes("tk-"), message);
+		}
+		assert.equal(s.read(rel), text);
+	}
+	assert.equal(s.exists(STATE), false);
+	assert.deepEqual(s.calls("claude"), []);
+});
+
+test("a name that could not be a key or an argument is refused", () => {
+	const { s, write, restore } = box();
+	for (const name of ["x.y", "-x", "--help", 'a"b', "a b", ""]) {
+		for (const target of ["claude", "codex", "antigravity"]) {
+			assert.throws(() => write(target, name, OURS), McpError, name);
+			assert.throws(
+				() => restore(target, name, { present: false }),
+				McpError,
+				name,
+			);
+		}
+	}
+	assert.deepEqual(s.calls("claude"), []);
+	for (const rel of [STATE, CONFIG, AGY]) assert.equal(s.exists(rel), false);
+});
+
+const TOOLS = `[mcp_servers.x.tools.a]
+approval_mode = "approve"
+`;
+const EXISTING = `model = "m" # mine
+
+[mcp_servers.x] # my server
+# runs the old one
+command = "old-tool"
+args = [
+  "serve", # why
+]
+startup_timeout_sec = 20.0
+
+# its secret
+[mcp_servers.x.env]
+API_KEY = "${TOKEN}"
+
+${TOOLS}
+[profiles.p]
+model = "n"
+`;
+
+test("codex entry keeps nested tool tables", () => {
+	const { s, write, restore, read, items } = box();
+	s.write(CONFIG, EXISTING);
+	const before = read("codex", "x").value;
+	assert.deepEqual(before.entry, {
+		command: "old-tool",
+		args: ["serve"],
+		startup_timeout_sec: { tomlRaw: "20.0" },
+		env: { API_KEY: TOKEN },
+	});
+	assert.ok(before.text.startsWith("[mcp_servers.x] # my server\n"));
+	assert.ok(before.text.endsWith(`API_KEY = "${TOKEN}"\n`));
+
+	write("codex", "x", OURS);
+	assert.equal(
+		s.read(CONFIG),
+		`model = "m" # mine
+
+[mcp_servers.x]
+command = "ai-cortex"
+args = ["mcp"]
+
+${TOOLS}
+[profiles.p]
+model = "n"
+`,
+	);
+	assert.ok(sameEntry(read("codex", "x").value, OURS));
+	const [item] = items();
+	assert.deepEqual(item.value, OURS);
+	assert.deepEqual(item.prior, { present: true, value: before });
+	assert.equal(readdirSync(s.path(".creedify/backups")).length, 1);
+
+	restore("codex", "x", item.prior);
+	assert.equal(s.read(CONFIG), EXISTING);
+	assert.deepEqual(items(), []);
+});
+
+test("codex restores a file with mixed line endings byte for byte", () => {
+	const text = `a = 1\r\n\n[mcp_servers.x]\r\ncommand = 'old'\n  # inside\r\n[mcp_servers.x.env]\nA = "1"\r\n\r\n[other]\nb = 2`;
+	const { s, write, restore, items } = box();
+	s.write(CONFIG, text);
+	write("codex", "x", { ...OURS, env: { B: "2" } });
+	restore("codex", "x", items()[0].prior);
+	assert.equal(s.read(CONFIG), text);
+});
+
+test("codex keeps a file without a final newline as it was", () => {
+	for (const text of ['a = 1\n\n[mcp_servers.x]\ncommand = "old"', "a = 1"]) {
+		const { s, write, restore, items } = box();
+		s.write(CONFIG, text);
+		write("codex", "x", OURS);
+		assert.ok(!s.read(CONFIG).endsWith("\n"));
+		restore("codex", "x", items()[0].prior);
+		assert.equal(s.read(CONFIG), text);
+	}
+});
+
+test("codex reads inline tables and gathers tables that stood apart", () => {
+	const inline = `[mcp_servers.x]\nurl = "https://example.com/a"\nhttp_headers = { "X-Key" = "${TOKEN}" }\nenv_http_headers = {}\n`;
+	const { s, write, restore, read, items } = box();
+	s.write(CONFIG, inline);
+	assert.deepEqual(read("codex", "x").value.entry, {
+		type: "http",
+		url: "https://example.com/a",
+		http_headers: { "X-Key": TOKEN },
+	});
+	write("codex", "x", OURS);
+	restore("codex", "x", items()[0].prior);
+	assert.equal(s.read(CONFIG), inline);
+
+	const apart = `[mcp_servers.x]\ncommand = "old"\n\n${TOOLS}\n[mcp_servers.x.env]\nA = "1"\n`;
+	s.write(CONFIG, apart);
+	const value = read("codex", "x");
+	write("codex", "x", OURS);
+	restore("codex", "x", value);
+	assert.deepEqual(parsed(s.read(CONFIG)), parsed(apart));
+});
+
+test("codex changes transport without leaving a table that does not fit", () => {
+	const stdio = `[mcp_servers.x]\ncommand = "old"\n\n[mcp_servers.x.env]\nA = "1"\n\n${TOOLS}`;
+	const { s, write, restore, items } = box();
+	s.write(CONFIG, stdio);
+	write("codex", "x", HTTP);
+	assert.deepEqual(parsed(s.read(CONFIG)).mcp_servers.x, {
+		url: HTTP.url,
+		tools: { a: { approval_mode: "approve" } },
+	});
+	restore("codex", "x", items()[0].prior);
+	assert.equal(s.read(CONFIG), stdio);
+
+	const http = `[mcp_servers.x]\nurl = "${HTTP.url}"\n\n[mcp_servers.x.http_headers]\nA = "1"\n\n[mcp_servers.x.env_http_headers]\nB = "C"\n`;
+	s.write(CONFIG, http);
+	write("codex", "x", { ...OURS, env: { E: "1" } });
+	assert.deepEqual(parsed(s.read(CONFIG)).mcp_servers.x, {
+		...OURS,
+		env: { E: "1" },
+	});
+	restore("codex", "x", items()[0].prior);
+	assert.equal(s.read(CONFIG), http);
+});
+
+test("codex removes tool approvals added after our entry", () => {
+	const original = 'model = "m"\n\n[mcp_servers.x2]\ncommand = "keep"\n';
+	const { s, write, restore, items } = box();
+	s.write(CONFIG, original);
+	write("codex", "x", { ...OURS, env: { E: "1" } });
+	s.write(CONFIG, `${s.read(CONFIG)}\n${TOOLS}`);
+	restore("codex", "x", items()[0].prior);
+	assert.equal(s.read(CONFIG), original);
+});
+
+test("servers whose names share a prefix are left alone", () => {
+	const others = `[mcp_servers.x2]\ncommand = "two"\n\n[mcp_servers."x.y"]\ncommand = "dot"\n\n[mcp_servers."x.y".env]\nA = "1"\n`;
+	const { s, write, restore, read, items } = box();
+	s.write(CONFIG, others);
+	claudeFile(s, { x2: THEIRS, "x.y": THEIRS });
+	s.write(AGY, JSON.stringify({ mcpServers: { x2: OURS, "x.y": OURS } }));
+	for (const target of ["claude", "codex", "antigravity"]) {
+		assert.deepEqual(read(target, "x"), { present: false });
+		write(target, "x", OURS);
+		restore(target, "x", items()[0].prior);
+	}
+	assert.equal(s.read(CONFIG), others);
+	assert.deepEqual(servers(s), { x2: THEIRS, "x.y": THEIRS });
+	assert.deepEqual(s.json(AGY), { mcpServers: { x2: OURS, "x.y": OURS } });
+});
+
+test("codex refuses what it cannot change safely before writing", () => {
+	const { s, write, read } = box();
+	for (const [text, reason] of [
+		['mcp_servers.x.command = "a"\n', /dotted/],
+		['[mcp_servers]\nx = { command = "a" }\n', /inline table/],
+		['mcp_servers = { x = { command = "a" } }\n', /inline table/],
+		['[[mcp_servers.x]]\ncommand = "a"\n', /array/],
+		['[mcp_servers.x]\ncommand = "a"\nenv.A = "1"\n', /dotted/],
+		['[mcp_servers.x]\ncommand = "a"\ntools = {}\n', /tools/],
+		['[mcp_servers.x]\ncommand = "a"\nenv = "no"\n', /env/],
+		["[mcp_servers.x]\nenv = { A = 1 }\n", /env/],
+		["[mcp_servers.x.env]\nA = 1\n", /env/],
+		['[mcp_servers.x.env.A]\nB = "1"\n', /env/],
+	]) {
+		s.write(CONFIG, text);
+		for (const work of [
+			() => read("codex", "x"),
+			() => write("codex", "x", OURS),
+		]) {
+			assert.throws(work, (error) => {
+				assert.ok(error instanceof McpError);
+				assert.match(error.message, /MCP server x\b/);
+				assert.match(error.message, reason);
+				return true;
+			});
+		}
+		assert.equal(s.read(CONFIG), text);
+	}
+	// A table this module does not know stays, unless the transport it may belong to goes.
+	const unknown =
+		'[mcp_servers.x]\nurl = "https://example.com/a"\n\n[mcp_servers.x.oauth]\nid = "1"\n';
+	s.write(CONFIG, unknown);
+	assert.throws(() => write("codex", "x", OURS), /oauth/);
+	assert.equal(s.read(CONFIG), unknown);
+	assert.equal(s.exists(STATE), false);
+	write("codex", "x", HTTP);
+	assert.deepEqual(parsed(s.read(CONFIG)).mcp_servers.x.oauth, { id: "1" });
+});
+
+test("codex and antigravity entries round-trip when there was none", () => {
+	const toml = 'model = "m"\n# end\n';
+	const json = { theme: "dark", mcpServers: { other: OURS } };
+	const { s, write, restore, items } = box();
+	s.write(CONFIG, toml);
+	s.write(AGY, JSON.stringify(json));
+	for (const target of ["codex", "antigravity"]) {
+		write(target, "x", { ...OURS, env: { E: "1" } });
+		restore(target, "x", items()[0].prior);
+	}
+	assert.equal(s.read(CONFIG), toml);
+	assert.deepEqual(s.json(AGY), json);
+
+	const fresh = box();
+	for (const [target, rel] of [
+		["codex", CONFIG],
+		["antigravity", AGY],
+	]) {
+		fresh.write(target, "x", OURS);
+		assert.ok(fresh.s.exists(rel));
+		fresh.restore(target, "x", fresh.items()[0].prior);
+		assert.equal(fresh.s.exists(rel), false, rel);
+	}
+
+	const empty = box();
+	for (const [target, rel] of [
+		["codex", CONFIG],
+		["antigravity", AGY],
+	]) {
+		empty.s.write(rel, "");
+		empty.write(target, "x", OURS);
+		empty.restore(target, "x", empty.items()[0].prior);
+		assert.ok(empty.s.exists(rel), rel);
+	}
+});
+
+test("antigravity names an http address serverUrl", () => {
+	const { s, write, restore, read, items } = box();
+	const theirs = { url: "https://example.com/old", headers: { A: TOKEN } };
+	s.write(AGY, JSON.stringify({ mcpServers: { x: theirs } }));
+	write("antigravity", "x", HTTP);
+	assert.deepEqual(s.json(AGY).mcpServers.x, { serverUrl: HTTP.url });
+	assert.ok(sameEntry(read("antigravity", "x").value, HTTP));
+	restore("antigravity", "x", items()[0].prior);
+	assert.deepEqual(s.json(AGY).mcpServers.x, theirs);
+});
+
+test("claude takes an http entry", () => {
+	const { s, write, read } = box();
+	write("claude", "x", HTTP);
+	assert.deepEqual(servers(s).x, HTTP);
+	assert.ok(sameEntry(read("claude", "x").value, HTTP));
+});

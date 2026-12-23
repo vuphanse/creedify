@@ -24,6 +24,7 @@ import {
 	changeSettings,
 	RELEASES,
 	STAND_INS,
+	stateCopy,
 	versionOf,
 } from "./stubs/box.mjs";
 import { BUNDLE } from "./stubs/whisper.mjs";
@@ -168,6 +169,19 @@ export function sandbox({
 		clearCalls: () => writeFileSync(paths.calls, ""),
 		setVersion(cmd, version) {
 			changeSettings(root, (settings) => (settings.installed[cmd] = version));
+		},
+		claude: {
+			// `call` counts claude calls from 1, since the calls were last cleared.
+			fail(call, message) {
+				changeSettings(root, (settings) => {
+					(settings.claudeFailures ??= {})[call] = message;
+				});
+			},
+			// The record as it stood when that call was made; null when there was none.
+			recordAt(call) {
+				const copy = stateCopy(root, call);
+				return existsSync(copy) ? JSON.parse(readFileSync(copy, "utf8")) : null;
+			},
 		},
 		whisper: {
 			skills: Object.keys(BUNDLE),

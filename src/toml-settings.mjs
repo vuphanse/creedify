@@ -144,12 +144,15 @@ function readValue(text, at) {
 		return { end, value: strings ? items : undefined };
 	}
 	if (text[at] === "{") {
+		const pairs = [];
 		const end = readItems(text, at, "}", (from) => {
 			const key = readKey(text, from);
-			const value = skip(SPACE, text, expect(text, key.end, "="));
-			return readValue(text, value).end;
+			const start = skip(SPACE, text, expect(text, key.end, "="));
+			const item = readValue(text, start);
+			pairs.push([key.keys, item.value]);
+			return item.end;
 		});
-		return { end, inline: true };
+		return { end, inline: true, pairs };
 	}
 	const bare = matchAt(BARE_VALUE, text, at)[0].trimEnd();
 	const end = at + bare.length;
@@ -239,6 +242,8 @@ function readEntry(doc, start, at) {
 	define(doc, path, "value", at);
 	const entry = {
 		header: doc.headers.length - 1,
+		key: key.keys,
+		pairs: value.pairs,
 		start,
 		valueStart,
 		valueEnd: value.end,
@@ -531,4 +536,102 @@ export function replaceTable(text, path, body) {
 		next = trimNewline(next);
 	}
 	return checked(next + text.slice(bodyEnd));
+}
+
+// Every table at or below `path`, in file order, its path given from there. A table runs from its
+// header to its last key.
+export function tablesUnder(text, path) {
+	const doc = scan(text);
+	// One key further, so that `path` itself has to be a table too.
+	walkTo(doc, [...path, ""], true);
+	const tables = doc.headers.flatMap((header, index) => {
+		if (!isDeepStrictEqual(header.path.slice(0, path.length), path)) return [];
+		const entries = entriesOf(doc, index);
+		return [
+			{
+				index,
+				path: header.path.slice(path.length),
+				array: header.array,
+				start: header.start,
+				end: entries.at(-1)?.end ?? header.end,
+				entries: entries.map((entry) => ({
+					key: entry.key,
+					value: entry.value,
+					pairs: entry.pairs,
+					raw: text.slice(entry.valueStart, entry.valueEnd),
+				})),
+			},
+		];
+	});
+	return { eol: doc.eol, tables };
+}
+
+// New tables as text, from `{ path, pairs }` for each.
+export function tableBlock(tables, eol) {
+	return tables
+		.map(({ path, pairs }) =>
+			[
+				`[${shown(path)}]`,
+				...pairs.map(
+					([key, value]) =>
+						`${formatKey(key)} = ${formatValue(value, [...path, key])}`,
+				),
+			]
+				.map((line) => line + eol)
+				.join(""),
+		)
+		.join(eol);
+}
+
+// Ranges to remove for `tables`, each with the blank line above it, neighbours joined.
+function rangesOf(doc, tables) {
+	const ranges = [];
+	for (const { start, end } of tables) {
+		const from = withBlankAbove(doc, start);
+		if (ranges.at(-1)?.end >= from) ranges.at(-1).end = end;
+		else ranges.push({ start: from, end });
+	}
+	return ranges;
+}
+
+// Puts `block` where `tables` begin, or at the end when there are none. It takes the place of the
+// first of them and those that follow it directly, with all that lies between; the rest are
+// removed. A null block removes them all. `verbatim` leaves the block's final newline alone;
+// otherwise a file that ended without one still does.
+export function spliceTables(text, tables, block, { verbatim = false } = {}) {
+	const doc = scan(text);
+	const terminated = text.length <= doc.bom || endsWithNewline(text);
+	const trim = (out) => (terminated ? out : trimNewline(out));
+
+	if (!tables.length) {
+		if (block === null) return text;
+		const separator = text.length > doc.bom ? doc.eol : "";
+		const out = text + (terminated ? "" : doc.eol) + separator + block;
+		return checked(verbatim ? out : trim(out));
+	}
+
+	const [first] = tables;
+	let run = 0;
+	while (
+		block !== null &&
+		run < tables.length &&
+		tables[run].index === first.index + run
+	) {
+		run++;
+	}
+	const cuts = rangesOf(doc, tables.slice(run));
+	let at = run ? tables[run - 1].end : cuts[0].start;
+	const head = text.slice(0, run ? first.start : at);
+	let tail = "";
+	for (const { start, end } of cuts) {
+		tail += text.slice(at, start);
+		at = end;
+	}
+	tail += text.slice(at);
+
+	let middle = block ?? "";
+	if (middle && tail && !endsWithNewline(middle)) middle += doc.eol;
+	if (middle && !tail && !verbatim) middle = trim(middle);
+	const out = head + middle + tail;
+	return checked(cuts.at(-1)?.end === text.length ? trim(out) : out);
 }

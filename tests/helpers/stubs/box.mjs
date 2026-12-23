@@ -27,6 +27,10 @@ export function boxPaths(root) {
 	};
 }
 
+// Where the claude stand-in puts the record it saw, outside the home under test.
+export const stateCopy = (root, call) =>
+	join(root, `claude-state-${call}.json`);
+
 export function readSettings(root) {
 	return JSON.parse(readFileSync(boxPaths(root).settings, "utf8"));
 }
