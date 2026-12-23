@@ -111,7 +111,10 @@ test("interrupted runs are settled by comparing both values", async () => {
 	await runOk(made.s, ["--yes"]);
 	for (const kind of kinds) {
 		assert.equal(find(made.s, kind).status, "done", kind);
-		assert.equal(find(made.s, kind).before, undefined, kind);
+		// Claude Code's earlier entry is kept, as nothing else may hold it.
+		if (kind !== "mcp") {
+			assert.equal(find(made.s, kind).before, undefined, kind);
+		}
 	}
 
 	// The machine has the earlier value: the change is applied again, without a question.

@@ -28,6 +28,7 @@ import {
 	relative,
 	resolve,
 	sep,
+	parse,
 } from "node:path";
 import { realPath } from "./context.mjs";
 import {
@@ -311,10 +312,19 @@ export function createBackup(ctx) {
 			const backups = join(ownFolder(ctx), "backups");
 			return attempt(ctx, "write a backup under", backups, () => {
 				dir ??= makeDir();
-				const path = join(dir, rel);
-				mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-				writeFileSync(path, text, { mode: 0o600, flag: "wx" });
-				return path;
+				const { name, ext, dir: under } = parse(join(dir, rel));
+				mkdirSync(under, { recursive: true, mode: 0o700 });
+				// Two different things can go by one name in a run.
+				for (let count = 1; ; count++) {
+					const suffix = count > 1 ? `-${count}` : "";
+					const path = join(under, `${name}${suffix}${ext}`);
+					try {
+						writeFileSync(path, text, { mode: 0o600, flag: "wx" });
+						return path;
+					} catch (error) {
+						if (error.code !== "EEXIST") throw error;
+					}
+				}
 			});
 		},
 		file(path) {

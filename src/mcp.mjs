@@ -1,8 +1,14 @@
 // Reads, writes and puts back the one MCP server entry that goes by a given name, for each agent.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { attempt, homeRelative, readManaged, writeManaged } from "./files.mjs";
+import {
+	attempt,
+	homeRelative,
+	ownFolder,
+	readManaged,
+	writeManaged,
+} from "./files.mjs";
 import {
 	deleteAt,
 	getAt,
@@ -536,6 +542,8 @@ export function writeEntry(ctx, io, target, name, entry) {
 				);
 			}
 		}
+		const item = recordedItem(io.store, target, name);
+		const kept = keepEdited(io.backup, item, current, entry);
 		beginItem(io, target, name, entry, current);
 		changeClaude(ctx, io, name, {
 			from: { ...current, ours },
@@ -543,7 +551,8 @@ export function writeEntry(ctx, io, target, name, entry) {
 			earlier: recordedItem(io.store, target, name).before,
 			kept: "before",
 		});
-		return finish();
+		finish();
+		return { kept };
 	}
 
 	if (target === "codex") {
@@ -574,12 +583,57 @@ export function writeEntry(ctx, io, target, name, entry) {
 	throw new McpError(`no such target: ${target}`);
 }
 
-// Claude Code's user-level file is never copied, so an entry from before creedify whose item
-// leaves the record is saved on its own. Returns the file, which may hold a token.
-export function keepEntry(backup, name, entry) {
+// Saves an entry of which no copy of its file is kept: Claude Code's user-level file is never
+// copied, and another agent's copy can be gone. Returns the file, which may hold a token.
+export function keepEntry(backup, name, entry, target = "claude") {
 	checkName(name);
-	const text = `${JSON.stringify(entry, null, 2)}\n`;
-	return backup.write(join("claude-mcp", `${name}.json`), text);
+	const codex = target === "codex";
+	const text = codex ? entry.text : `${JSON.stringify(entry, null, 2)}\n`;
+	const file = `${name}.${codex ? "toml" : "json"}`;
+	return backup.write(join(`${target}-mcp`, file), text);
+}
+
+// Whether a backup still holds the Codex or Antigravity entry that `prior` describes.
+export function hasCopy(ctx, target, name, { value }) {
+	const file = target === "codex" ? codexFile(ctx) : agyFile(ctx);
+	const backups = join(ownFolder(ctx), "backups");
+	const holds = (run) => {
+		try {
+			const copy = join(backups, run, homeRelative(ctx, file));
+			const text = readFileSync(copy, "utf8");
+			if (target === "codex") return text.includes(value.text.trim());
+			const found = getAt(parseJson(text), ["mcpServers", name]);
+			return isDeepStrictEqual(found.value, value);
+		} catch {
+			return false;
+		}
+	};
+	try {
+		return readdirSync(backups).some(holds);
+	} catch {
+		return false;
+	}
+}
+
+// Whether a Claude Code entry is neither creedify's recorded value nor what was there before it,
+// so that the record would not hold it once a change is finished.
+export const isUnrecorded = ({ value, prior }, entry) =>
+	!sameEntry(entry, value) && !(prior.present && sameEntry(entry, prior.value));
+
+// Saves what the user made of creedify's entry, and what only a cut off change still holds,
+// before a change writes over either. `staying` is what the machine will hold. Returns the files.
+export function keepEdited(backup, item, current, staying) {
+	if (item?.kind !== "mcp" || item.target !== "claude") return [];
+	const held = [];
+	for (const state of [current, item.before]) {
+		if (!state?.present || !isUnrecorded(item, state.value)) continue;
+		// What creedify itself put back, less the fields that could not be stored.
+		if (item.missing && cameBack(state, item.prior)) continue;
+		if (staying !== undefined && sameEntry(state.value, staying)) continue;
+		if (held.some((entry) => sameEntry(state.value, entry))) continue;
+		held.push(state.value);
+	}
+	return held.map((entry) => keepEntry(backup, item.location, entry));
 }
 
 // Returns nothing when the item is done with. When Claude Code could not take back some fields, the
@@ -587,11 +641,14 @@ export function keepEntry(backup, name, entry) {
 export function restoreEntry(ctx, io, target, name, prior) {
 	checkName(name);
 	const key = itemKey(target, name);
+	let kept = [];
 
 	if (target === "claude") {
 		const current = readClaude(ctx, name);
-		io.store.startRemoval(key);
 		const item = recordedItem(io.store, target, name);
+		const staying = prior.present ? prior.value : undefined;
+		kept = keepEdited(io.backup, { ...item, prior }, current, staying);
+		io.store.startRemoval(key);
 		const lost =
 			reached(current, prior) ??
 			changeClaude(ctx, io, name, {
@@ -608,6 +665,7 @@ export function restoreEntry(ctx, io, target, name, prior) {
 			io.store.save();
 			return {
 				missing: lost,
+				kept,
 				note: `${name}: the entry from before creedify is back without ${lost.join(", ")}, which claude mcp add-json cannot store. The whole entry stays in ${SHOWN_STATE} (this item's "prior") until it is removed once more.`,
 			};
 		}
@@ -649,4 +707,5 @@ export function restoreEntry(ctx, io, target, name, prior) {
 	}
 
 	io.store.drop(key);
+	return kept.length ? { kept } : undefined;
 }

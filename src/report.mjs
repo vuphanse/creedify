@@ -348,6 +348,9 @@ export const blockEdited = (file) =>
 export const blockMissing = (file) =>
 	`${file}: the rules block is no longer there, so nothing was written; run ./install.sh to settle it`;
 
+export const keptEdited = (files) =>
+	`the entry that was there is saved in ${files.join(" and ")}`;
+
 export const broughtBack = "the next ./install.sh brings the corpus copy";
 
 export const backupGone = (path) =>
@@ -367,7 +370,7 @@ export const savedAt = (file) =>
 export const keptOnRecord = "creedify keeps it on record";
 
 // What the user had before creedify, for an item that leaves the record without it.
-function earlier({ item, at, where }) {
+function earlier({ item, at, where, uncopied }) {
 	const { prior, kind, location, target, value } = item;
 	if (!prior.present) return "";
 	if (kind === "skill") {
@@ -386,12 +389,20 @@ function earlier({ item, at, where }) {
 	if (
 		kind === "mcp" &&
 		target !== "claude" &&
+		!uncopied &&
 		differingFields(prior.value, value).length
 	) {
 		return `; your entry ${location} from before creedify is in the copy of ${where} that the install made under ~/.creedify/backups/`;
 	}
 	return "";
 }
+
+// Whether the reason an item is left would point to the copy of an entry in a backup.
+export const namesCopy = ({ kind, target, prior, value }) =>
+	kind === "mcp" &&
+	target !== "claude" &&
+	prior.present &&
+	differingFields(prior.value, value).length > 0;
 
 export function leftReason(change, state) {
 	const { item, seen, where } = change;

@@ -3,6 +3,7 @@ import { readdirSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
 	checkUnchanged,
+	findItem,
 	itemsOf,
 	letSignalsIn,
 	writeSkill,
@@ -27,13 +28,14 @@ import {
 	replaceHook,
 	setAt,
 } from "./json-settings.mjs";
-import { keepEntry, restoreEntry } from "./mcp.mjs";
+import { keepEdited, keepEntry, restoreEntry } from "./mcp.mjs";
 import { recordsWithout } from "./plan-block.mjs";
 import { blockText, reasonOf, sha } from "./plan.mjs";
 import { withBlockAgents } from "./record.mjs";
 import { removeBlock, writeBlock } from "./preferences/block.mjs";
 import {
 	doneText,
+	keptEdited,
 	keptOnRecord,
 	notAttempted,
 	savedAt,
@@ -192,10 +194,18 @@ function unmake(run, change, records) {
 			rewrite(run, change, false);
 		}
 		// Before the item is dropped, so that one that cannot be saved stays on record.
+		const { target, location, prior } = item;
 		const saved =
-			change.save && keepEntry(run.backup, item.location, item.prior.value);
+			change.save && keepEntry(run.backup, location, prior.value, target);
+		const staying = seen?.present ? seen.value : undefined;
+		const kept = keepEdited(
+			run.backup,
+			findItem(run.store, item),
+			null,
+			staying,
+		);
 		for (const each of itemsOf(change)) run.store.drop(each);
-		return { saved };
+		return { saved, kept };
 	}
 	if (FILE_KINDS.includes(item.kind)) return removeFromFile(run, change);
 	return REMOVALS[item.kind](run, change);
@@ -323,6 +333,9 @@ export async function applyRemoval(run, plan, { done, skipped, failed }) {
 		try {
 			const left = unmake(run, change, records);
 			if (left?.saved) restate(change, savedAt(run.ctx.tilde(left.saved)));
+			if (left?.kept?.length) {
+				notes.push(keptEdited(left.kept.map((file) => run.ctx.tilde(file))));
+			}
 			if (left?.missing) {
 				const { command } = plan.removal;
 				notes.push(left.note, `The next ${command} clears it.`);

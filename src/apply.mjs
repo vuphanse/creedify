@@ -17,7 +17,7 @@ import {
 	readManaged,
 	writeManaged,
 } from "./files.mjs";
-import { writeEntry } from "./mcp.mjs";
+import { writeEntry, keepEdited } from "./mcp.mjs";
 import {
 	applyOrder,
 	blockText,
@@ -27,25 +27,29 @@ import {
 	reasonOf,
 	sha,
 } from "./plan.mjs";
-import { doneText, whatOf } from "./report.mjs";
+import { doneText, keptEdited, whatOf } from "./report.mjs";
 import { putInPlace } from "./skills.mjs";
 import { InstallError, runInstall, stillLacking } from "./tools.mjs";
 
 // An adopted item is as the machine has it, so only the record changes.
-function adopt({ store }, change) {
+function adopt({ store, backup }, change) {
+	const { item: first, seen } = change;
+	const stays = seen?.present ? seen.value : undefined;
+	const kept = keepEdited(backup, findItem(store, first), null, stays);
 	for (const item of itemsOf(change)) {
 		const prior =
 			item.prior ?? (item.kind === "skill" ? { present: true } : change.seen);
 		store.begin({ ...item, prior, before: change.seen });
 		store.finish(item);
 	}
+	return { kept };
 }
 
 const WRITES = {
 	skill: writeSkill,
 	mcp({ ctx, store, backup }, { item, part }) {
 		const io = { store, backup, part };
-		writeEntry(ctx, io, item.target, item.location, item.value);
+		return writeEntry(ctx, io, item.target, item.location, item.value);
 	},
 	link({ ctx, store }, { at }) {
 		makeOwnFolder(ctx);
@@ -115,10 +119,10 @@ function make(run, planned) {
 	const kind = planned.item?.kind ?? "link";
 	const change = kind === "block" ? blockAtItsTurn(run, planned) : planned;
 	if (!change) return null;
-	if (change.op === "adopt") adopt(run, change);
-	else (WRITES[kind] ?? WRITES.file)(run, change);
+	const write = change.op === "adopt" ? adopt : (WRITES[kind] ?? WRITES.file);
+	const kept = write(run, change)?.kept;
 	forgetKept(run.store, change);
-	return change;
+	return { ...change, kept };
 }
 
 // An answer about a value is no longer of use once ours is in its place.
@@ -228,7 +232,12 @@ export async function applyPlan(ctx, store, plan) {
 			await letSignalsIn();
 			try {
 				const made = make(run, change);
-				if (made) done.push({ part: id, text: doneText(made) });
+				if (!made) continue;
+				let text = doneText(made);
+				if (made.kept?.length) {
+					text += `; ${keptEdited(made.kept.map((file) => ctx.tilde(file)))}`;
+				}
+				done.push({ part: id, text });
 			} catch (error) {
 				const reason = `${whatOf(change)}: ${reasonOf(error)}`;
 				failed.push({ part: id, reason });

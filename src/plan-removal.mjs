@@ -4,7 +4,7 @@ import { basename, isAbsolute, join, normalize } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { cachedCorpus } from "./corpus.mjs";
 import { guardPath, ownFolder } from "./files.mjs";
-import { cameBack, sameEntry } from "./mcp.mjs";
+import { cameBack, hasCopy, sameEntry } from "./mcp.mjs";
 import { blockText, recordsWithout, rulesOf } from "./plan-block.mjs";
 import {
 	ABSENT,
@@ -22,6 +22,7 @@ import {
 	broughtBack,
 	editedBlockReason,
 	leftReason,
+	namesCopy,
 	staysNote,
 	whatOf,
 	willBeSaved,
@@ -232,10 +233,14 @@ function planItem(ctx, out, change) {
 		out.changes.push({ ...change, op: "forget", note });
 		return;
 	}
-	const why = leftReason(change, state);
+	const { kind, target, location, prior } = change.item;
+	// A copy that is named must be there.
+	const uncopied =
+		namesCopy(change.item) && !hasCopy(ctx, target, location, prior);
+	const why = leftReason({ ...change, uncopied }, state);
 	const entry = { part: change.part, what: whatOf(change), why };
-	const { kind, target, prior } = change.item;
-	if (kind !== "mcp" || target !== "claude" || !prior.present) {
+	const claude = kind === "mcp" && target === "claude" && prior.present;
+	if (!claude && !uncopied) {
 		out.skipped.push(entry);
 		out.changes.push(quietly(change));
 		return;

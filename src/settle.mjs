@@ -1,4 +1,5 @@
 // Finds out how far a run that was cut off got, from what the machine holds now.
+import { isUnrecorded } from "./mcp.mjs";
 import { holder, readState } from "./plan-item.mjs";
 import { changeFor, isAt } from "./plan-removal.mjs";
 
@@ -18,11 +19,17 @@ export function settleInterrupted(ctx, store) {
 			continue;
 		}
 		change.seen = seen;
+		// A Claude Code entry that only `before` holds is kept until a run can save it.
+		const holdsEntry =
+			item.kind === "mcp" &&
+			item.target === "claude" &&
+			item.before?.present &&
+			isUnrecorded(item, item.before.value);
 		if (item.status === "removing" && isAt(ctx, change, item.prior)) {
-			gone.add(item);
+			if (!holdsEntry) gone.add(item);
 		} else if (seen.present && holder(ctx, change)(item.value)) {
 			item.status = "done";
-			delete item.before;
+			if (!holdsEntry) delete item.before;
 		}
 	}
 	store.data.items = store.data.items.filter((item) => !gone.has(item));
