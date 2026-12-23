@@ -347,7 +347,7 @@ process.stdout.write(String(first !== s.corpus.head()) + "\\n");
 
 test("run calls main in-process and returns what it printed", async () => {
 	const s = sandbox();
-	const r = await s.run(["--yes"]);
+	const r = await s.run(["remove", "--yes"]);
 	assert.equal(r.code, 2);
 	assert.match(r.out, /not available yet/);
 	assert.deepEqual(r.asked, []);
@@ -386,6 +386,12 @@ test("the scripted prompter answers what it was told and no more", async () => {
 	await assert.rejects(yes.checklist(list), /--yes/);
 	await assert.rejects(yes.confirm("Apply?"), /--yes/);
 	await assert.rejects(yes.choose(q), /--yes/);
+	// A test must see the prompt even when the code under test swallows the error.
+	assert.deepEqual(
+		yes.asked.map((entry) => entry.type),
+		["checklist", "confirm", "key"],
+	);
+	assert.match(yes.failure.message, /--yes/);
 });
 
 test("parts are copied for the sandbox and can be edited between runs", () => {

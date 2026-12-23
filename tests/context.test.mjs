@@ -13,7 +13,7 @@ import { basename, delimiter, dirname, join, sep } from "node:path";
 import { test } from "node:test";
 import { createContext } from "../src/context.mjs";
 import { detectTargets, TARGETS } from "../src/targets.mjs";
-import { moduleUrl, startModule } from "./helpers/module-child.mjs";
+import { appears, moduleUrl, startModule } from "./helpers/module-child.mjs";
 import { repoFilePath, repoRoot } from "./helpers/test-paths.mjs";
 
 const tempDir = () => realpathSync(mkdtempSync(join(tmpdir(), "x-")));
@@ -111,8 +111,9 @@ test("run passes input and extra environment, and never uses a shell", () => {
 test("run reports failure without throwing and takes large output", () => {
 	const ctx = context();
 	const missing = ctx.run(["no-such-command-here"]);
-	assert.notEqual(missing.code, 0);
-	assert.match(missing.stderr, /no-such-command-here/);
+	assert.equal(missing.code, 127);
+	assert.match(missing.problem, /cannot run no-such-command-here/);
+	assert.equal(missing.stderr, "");
 	const failed = ctx.run([
 		process.execPath,
 		"-e",
@@ -125,7 +126,12 @@ test("run reports failure without throwing and takes large output", () => {
 		`process.kill(process.pid, "SIGKILL")`,
 	]);
 	assert.notEqual(killed.code, 0);
-	assert.match(killed.stderr, /SIGKILL/);
+	assert.match(killed.problem, /stopped by SIGKILL/);
+	for (const argv of [[""], [], ["echo", "a\0b"], ["e\0cho"]]) {
+		const refused = ctx.run(argv);
+		assert.equal(refused.code, 127, JSON.stringify(argv));
+		assert.match(refused.problem, /cannot run/);
+	}
 	const large = ctx.run([
 		process.execPath,
 		"-e",
@@ -243,6 +249,32 @@ test("the temporary folder goes on a signal", async () => {
 		run.child.kill(signal);
 		assert.equal((await run.done).code, code, signal);
 		assert.ok(!existsSync(path), signal);
+	}
+});
+
+test("Ctrl-C while a command runs ends the run at once", async () => {
+	// The terminal signals the whole group. One command dies of it, the other exits as if it had.
+	for (const command of [
+		`: > "$1"; exec sleep 30`,
+		`trap 'exit 130' INT; : > "$1"; sleep 30`,
+	]) {
+		const folder = tempDir();
+		const ready = join(folder, "ready");
+		const after = join(folder, "after");
+		const argv = JSON.stringify(["/bin/sh", "-c", command, "sh", ready]);
+		const run = startModule(
+			owner(`
+import { writeFileSync } from "node:fs";
+ctx.run(${argv});
+writeFileSync(${JSON.stringify(after)}, "");`),
+			{ detached: true },
+		);
+		const path = await run.firstLine;
+		await appears(ready);
+		process.kill(-run.child.pid, "SIGINT");
+		assert.equal((await run.done).code, 130, command);
+		assert.ok(!existsSync(after), command);
+		assert.ok(!existsSync(path), command);
 	}
 });
 

@@ -162,12 +162,9 @@ const withoutTraces = (ctx) => ({
 
 // The variables that point git at a repo other than the one it is run for, as a hook sets them.
 function repoVariables(ctx, env, fail) {
-	const { code, stdout, stderr } = ctx.run(
-		["git", "rev-parse", "--local-env-vars"],
-		{ env },
-	);
-	if (code !== 0) fail(stderr);
-	return unset(stdout.split("\n").filter(Boolean));
+	const result = ctx.run(["git", "rev-parse", "--local-env-vars"], { env });
+	if (result.code !== 0) fail(result);
+	return unset(result.stdout.split("\n").filter(Boolean));
 }
 
 export function fetchCorpus(ctx) {
@@ -183,14 +180,18 @@ export function fetchCorpus(ctx) {
 		// Set but empty, it stands before core.askPass and SSH_ASKPASS, and runs nothing.
 		GIT_ASKPASS: "",
 	};
-	const failGit = (message) => fail(safeMessage(ctx, env, address, message));
+	// What we say about the command holds nothing private, so it is never filtered.
+	const failGit = ({ stderr, problem }) =>
+		fail(
+			[safeMessage(ctx, env, address, stderr), problem]
+				.filter(Boolean)
+				.join("\n"),
+		);
 	Object.assign(env, repoVariables(ctx, env, failGit));
 	const git = (...args) => {
-		const { code, stdout, stderr } = ctx.run(["git", ...NO_HOOKS, ...args], {
-			env,
-		});
-		if (code !== 0) failGit(stderr);
-		return stdout.trim();
+		const result = ctx.run(["git", ...NO_HOOKS, ...args], { env });
+		if (result.code !== 0) failGit(result);
+		return result.stdout.trim();
 	};
 
 	const dir = mkdtempSync(join(ctx.tmp(), "corpus-"));

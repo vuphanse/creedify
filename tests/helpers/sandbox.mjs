@@ -238,16 +238,25 @@ export function sandbox({
 		prompter(argv = [], answers = {}) {
 			const yes = argv.includes("--yes");
 			const asked = [];
+			// Kept, because installer code may catch what a prompt throws.
+			let failure = null;
+			const refuse = (problem) => {
+				failure = new Error(problem);
+				throw failure;
+			};
 			const ask = (entry, answer) => {
-				if (yes) throw new Error(`prompted under --yes: ${entry.type}`);
 				asked.push(entry);
+				if (yes) refuse(`prompted under --yes: ${entry.type}`);
 				if (answer === undefined) {
-					throw new Error(`no answer for the question ${entry.id}`);
+					refuse(`no answer for the question ${entry.id}`);
 				}
 				return answer;
 			};
 			return {
 				asked,
+				get failure() {
+					return failure;
+				},
 				checklist: async (list) =>
 					ask(
 						{ type: "checklist", ...list },
@@ -276,6 +285,7 @@ export function sandbox({
 			} finally {
 				ctx.cleanup();
 			}
+			if (prompter.failure) throw prompter.failure;
 			s.assertClean();
 			return { code, out: lines.join("\n"), asked: prompter.asked, plan };
 		},

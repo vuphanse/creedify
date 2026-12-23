@@ -146,7 +146,11 @@ const knownLines = (name) => [
 
 // Why the command failed, for an error message. The command may repeat a value of the entry in any
 // spelling or in part, so with `guarded` only known lines are given, and how to see the others.
-function reasonOf(name, action, { code, said }, guarded) {
+function reasonOf(name, action, { code, said, problem }, guarded) {
+	if (problem) {
+		const rest = said && reasonOf(name, action, { code, said }, guarded);
+		return [problem, rest].filter(Boolean).join("\n");
+	}
 	if (!guarded || !said) return said || `exit code ${code}`;
 	const lines = said
 		.split("\n")
@@ -170,12 +174,12 @@ function reasonOf(name, action, { code, said }, guarded) {
 // `failed` is null when the command did its work, else its exit code and what it said.
 function runClaude(ctx, io, args, input) {
 	const argv = ["claude", "mcp", ...args];
-	const { code, stdout, stderr } = ctx.run(argv, { input });
+	const { code, stdout, stderr, problem } = ctx.run(argv, { input });
 	if (code === 0) {
 		io.store.command(io.part, argv);
 		return { argv, failed: null };
 	}
-	return { argv, failed: { code, said: (stderr || stdout).trim() } };
+	return { argv, failed: { code, said: (stderr || stdout).trim(), problem } };
 }
 
 const removeClaude = (ctx, io, name) =>

@@ -189,6 +189,18 @@ test("a failure among our own entries alone shows the command's message as it is
 	}
 });
 
+test("that the command is missing is said beside an earlier entry too", () => {
+	const { s, ctx, write } = box();
+	claudeFile(s, { x: THEIRS });
+	ctx.env.PATH = "";
+	const message = thrown(() => write("claude", "x", OURS));
+	assert.match(
+		message,
+		/^claude mcp remove failed for x: cannot run claude: spawnSync claude ENOENT\n/,
+	);
+	noToken(message);
+});
+
 test("a session's refusal comes through for an ordinary entry", () => {
 	for (const entry of [
 		{ command: "npx", args: ["some-tool", "serve"] },

@@ -71,28 +71,35 @@ function isExecutableFile(path) {
 	}
 }
 
-function run([command, ...args], env, input) {
+// `problem` is our own word on what went wrong, apart from the command's output, which a caller
+// may have to hold back.
+function run(argv, env, input) {
+	const [command, ...args] = argv;
+	if (!command || argv.some((arg) => arg.includes("\0"))) {
+		const problem =
+			"cannot run a command with an empty name or a NUL character in it";
+		return { code: 127, stdout: "", stderr: "", problem };
+	}
 	const result = spawnSync(command, args, {
 		env,
 		input,
 		encoding: "utf8",
 		maxBuffer: MAX_OUTPUT,
 	});
+	// Ctrl-C reaches the command too, and our own handler cannot run until this stack unwinds,
+	// by which time the next change would be made. 130 is how a command says it was interrupted.
+	if (result.signal === "SIGINT" || result.status === SIGNAL_CODES.SIGINT) {
+		process.exit(SIGNAL_CODES.SIGINT);
+	}
 	const stdout = result.stdout ?? "";
 	const stderr = result.stderr ?? "";
 	if (result.error) {
-		return {
-			code: 127,
-			stdout,
-			stderr: `${stderr}cannot run ${command}: ${result.error.message}`,
-		};
+		const problem = `cannot run ${command}: ${result.error.message}`;
+		return { code: 127, stdout, stderr, problem };
 	}
 	if (result.signal) {
-		return {
-			code: 1,
-			stdout,
-			stderr: `${stderr}${command} was stopped by ${result.signal}`,
-		};
+		const problem = `${command} was stopped by ${result.signal}`;
+		return { code: 1, stdout, stderr, problem };
 	}
 	return { code: result.status, stdout, stderr };
 }
