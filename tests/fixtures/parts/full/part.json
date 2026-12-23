@@ -1,0 +1,94 @@
+{
+	"id": "full",
+	"label": "Every field",
+	"description": "A definition that uses every field.",
+	"recommended": true,
+	"targets": ["claude", "codex"],
+	"requires": ["base"],
+	"needs": [
+		{ "command": "npm", "hint": "Install Node from nodejs.org." },
+		{
+			"command": "claude",
+			"hint": "Install Claude Code.",
+			"target": "claude"
+		}
+	],
+	"cli": {
+		"command": "tool",
+		"package": "example-tool",
+		"version": ["tool", "--version"],
+		"install": ["npm", "install", "-g", "example-tool"],
+		"uninstall": ["npm", "uninstall", "-g", "example-tool"],
+		"minVersion": "1.2.0"
+	},
+	"skills": [
+		{ "from": "corpus", "name": "shaping-specs" },
+		{ "from": "part", "name": "own-skill", "targets": ["claude"] }
+	],
+	"skillCommand": {
+		"run": ["tool", "skill", "install", "--target", "{target}"],
+		"targetNames": { "claude": "claude-code" }
+	},
+	"settings": [
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["env", "EXAMPLE"],
+			"value": "on"
+		},
+		{
+			"target": "codex",
+			"file": "~/.codex/config.toml",
+			"path": ["features", "example"],
+			"value": false
+		}
+	],
+	"lists": [
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["permissions", "ask"],
+			"add": ["Bash(git tag:*)"]
+		}
+	],
+	"hooks": [
+		{
+			"event": "PreToolUse",
+			"matcher": "Edit|Write",
+			"hook": { "type": "command", "command": "tool check", "timeout": 10 }
+		}
+	],
+	"mcp": [
+		{
+			"target": "claude",
+			"name": "example",
+			"entry": {
+				"command": "tool",
+				"args": ["mcp"],
+				"env": { "EXAMPLE": "on" }
+			}
+		},
+		{
+			"target": "codex",
+			"name": "example",
+			"entry": { "type": "http", "url": "https://example.com/mcp" }
+		}
+	],
+	"rules": [
+		{
+			"id": "example-rule",
+			"category": "testing",
+			"scope": "global",
+			"appliesWhen": ["after-drafting-tests"],
+			"rule": "An example rule.",
+			"source": "shared-profile",
+			"createdAt": "2026-12-23T00:00:00.000Z",
+			"updatedAt": "2026-12-23T00:00:00.000Z"
+		}
+	],
+	"rendersRules": true,
+	"notes": [
+		{ "text": "Shown in the preview." },
+		{ "text": "Shown for Codex.", "target": "codex" }
+	]
+}
