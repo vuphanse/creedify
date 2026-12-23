@@ -200,6 +200,21 @@ test("protected files are refused", () => {
 		"~/.codex/Token-cache.json",
 		"~/.codex/Secrets/gateway.json",
 		"~/.codex/secret\u017f/a/gateway.json",
+		"~/.env",
+		"~/work/.env.local",
+		"~/work/.ENV.Production",
+		"~/work/.env.json",
+		"~/certs/server.pem",
+		"~/certs/Server.KEY",
+		"~/certs/client.p12",
+		"~/certs/client.pfx",
+		"~/.ssh/id_rsa",
+		"~/.ssh/ID_DSA",
+		"~/.ssh/id_ecdsa",
+		"~/.ssh/id_ed25519",
+		"~/.npmrc",
+		"~/.netrc",
+		"~/.pgpa\u017fs",
 	]) {
 		refused(
 			() => load({ settings: [setting({ file })] }),
@@ -241,7 +256,18 @@ test("the protected path check answers for absolute paths", () => {
 	]) {
 		assert.ok(isProtectedPath(ctx, path), path);
 	}
-	assert.ok(!isProtectedPath(ctx, "/elsewhere/settings.json"));
+	for (const name of [
+		"settings.json",
+		".env.example",
+		".env.sample",
+		".Env.Template",
+		".environment",
+		"monkey",
+		"id_rsa.pub",
+		"npmrc.md",
+	]) {
+		assert.ok(!isProtectedPath(ctx, `/elsewhere/${name}`), name);
+	}
 
 	const nested = box.context({ home: join(real, "secrets", "me") });
 	const inNested = (name) => join(nested.home, ".codex", name);

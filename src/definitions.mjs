@@ -42,19 +42,28 @@ export const CREDENTIAL_FILES = [
 const PROTECTED_NAMES = [
 	"auth.json",
 	".credentials.json",
+	"id_rsa",
+	"id_dsa",
+	"id_ecdsa",
+	"id_ed25519",
+	".npmrc",
+	".netrc",
+	".pgpass",
 	// Gemini CLI's token files.
 	"oauth_creds.json",
 	"mcp-oauth-tokens.json",
 	"a2a-oauth-tokens.json",
 ];
+const KEY_EXTENSIONS = [".pem", ".key", ".p12", ".pfx"];
+const ENV_EXAMPLES = [".env.example", ".env.sample", ".env.template"];
 // A list of exact names trails every agent release, so a telling name is enough.
 const PROTECTED_WORDS = ["credential", "oauth", "secret", "token"];
 const PROTECTED_FOLDER = "secrets";
 // Documents, styles and code are about tokens far more often than they hold one.
+// Not so .txt, a usual place for a bare token.
 const TEXT_EXTENSIONS = [
 	".md",
 	".mdx",
-	".txt",
 	".css",
 	".scss",
 	".html",
@@ -105,6 +114,13 @@ const foldName = (name) =>
 const foldedNames = (path) =>
 	resolve(path).split(sep).filter(Boolean).map(foldName);
 
+// Whether a folded file name is one that credentials are kept under, whatever its extension.
+const isCredentialName = (name) =>
+	PROTECTED_NAMES.includes(name) ||
+	KEY_EXTENSIONS.some((extension) => name.endsWith(extension)) ||
+	name === ".env" ||
+	(name.startsWith(".env.") && !ENV_EXAMPLES.includes(name));
+
 const hasProtectedWord = (name) =>
 	PROTECTED_WORDS.some((word) => name.includes(word));
 
@@ -116,7 +132,7 @@ export function mayHoldCredential(parts, { link }) {
 	if (folders.includes(PROTECTED_FOLDER)) return true;
 	if (link) return false;
 	return (
-		PROTECTED_NAMES.includes(name) ||
+		isCredentialName(name) ||
 		(hasProtectedWord(name) &&
 			!TEXT_EXTENSIONS.some((extension) => name.endsWith(extension)))
 	);
@@ -134,7 +150,7 @@ export function isProtectedPath(ctx, path) {
 	const folders = names.slice(home?.length ?? 0);
 	const name = folders.pop() ?? "";
 	return (
-		PROTECTED_NAMES.includes(name) ||
+		isCredentialName(name) ||
 		hasProtectedWord(name) ||
 		folders.includes(PROTECTED_FOLDER) ||
 		(home !== undefined && !folders.length && name === PROTECTED_HOME_FILE)

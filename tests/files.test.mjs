@@ -207,6 +207,23 @@ test("a folder holding what may be a token is not copied at all", () => {
 		"deep/OAuth.yaml",
 		"secrets/key.json",
 		"deep/Secrets/notes.md",
+		"token.txt",
+		"credentials.txt",
+		"deep/Client_Secret.TXT",
+		".env",
+		"deep/.ENV.Production",
+		".env.md",
+		"server.pem",
+		"deep/Server.KEY",
+		"client.p12",
+		"client.pfx",
+		"id_rsa",
+		"id_dsa",
+		"id_ecdsa",
+		"deep/ID_ED25519",
+		".npmrc",
+		".netrc",
+		".pgpass",
 	]) {
 		const { s, backup } = box();
 		s.write(".claude/skills/own/SKILL.md", "text");
@@ -237,18 +254,31 @@ test("a link under a secrets folder stops the copy, and one named for a token do
 	);
 });
 
-test("documents, styles and code are copied whatever their names say", () => {
+function assertCopied(names) {
 	const { s, backup } = box();
-	const names = [
-		"md mdx txt css scss html js mjs cjs ts tsx jsx py sh rb go rs",
-	]
-		.join("")
-		.split(" ")
-		.map((extension) => `token.${extension}`);
-	names.push("design-tokens.md", "token_utils.py", "OAUTH.MD");
 	for (const name of names) s.write(`.claude/skills/own/${name}`, "text");
 	const copy = backup.folder(s.path(".claude/skills/own"));
 	assert.deepEqual(readdirSync(copy).sort(), names.sort());
+}
+
+test("documents, styles and code are copied whatever their names say", () => {
+	const names = "md mdx css scss html js mjs cjs ts tsx jsx py sh rb go rs"
+		.split(" ")
+		.map((extension) => `token.${extension}`);
+	assertCopied([...names, "design-tokens.md", "token_utils.py", "OAUTH.MD"]);
+});
+
+test("example environment files, public keys and near names are copied", () => {
+	assertCopied([
+		"notes.txt",
+		".env.example",
+		".env.sample",
+		".Env.Template",
+		".environment",
+		"monkey",
+		"id_rsa.pub",
+		"npmrc.md",
+	]);
 });
 
 test("a symlinked settings file stays a link and its target is updated", () => {
