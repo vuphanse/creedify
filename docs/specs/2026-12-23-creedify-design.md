@@ -1,6 +1,6 @@
 # creedify — design
 
-Status: approved 2026-12-23
+Status: approved 2026-12-23. Revised the same day after a spec review: criteria 8, 9, 10, 12, 13, 16, 17 and 18, `--yes`, and the second-machine check.
 
 ## Goal and why
 
@@ -21,7 +21,7 @@ Why now:
 - The installer does not install desktop apps (Phingoo, the agents themselves) or runtimes (Node, Bun). It checks for them and says what is missing.
 - It does not sign anyone in, and never reads, copies or writes credential files (`auth.json`, keychains, tokens).
 - It installs nothing related to the superpowers plugin and does not remove the plugin.
-- It does not skip the dangerous-mode permission prompt (`skipDangerousModePermissionPrompt`) in any part.
+- It does not skip Claude Code's dangerous-mode permission prompt in any part. The setting's name is `skipDangerousMode` followed by `PermissionPrompt`, written in two pieces here because the search in criterion 13 covers this file too.
 - Moving documents out of an existing `~/.ai-pref-nsync/local-docs/` folder. The installer only warns about it.
 
 ## Design
@@ -47,9 +47,9 @@ The installer then:
 
 1. Detects which targets exist on the machine (Claude Code by `~/.claude`, Codex by `~/.codex`, Antigravity by `~/.gemini/config`). A target that is not detected is not shown.
 2. Shows two checkbox lists, everything ticked: targets, then parts.
-3. For each ticked part that needs a CLI, checks whether the CLI is installed. If it is, it reports the version found and uses it. If not, it asks before installing it.
+3. For each ticked part that needs a CLI, checks whether the CLI is installed. If it is, it reports the version found and uses it. If not, it asks before installing it. The version check only reads and is never recorded.
 4. Works out every change and shows a preview: skills to copy, files to modify with the keys to add or change, commands to run.
-5. Asks for confirmation, then applies the changes and writes the record.
+5. Asks for confirmation, then applies the changes and writes the record. If there is nothing to change, it says so and stops without writing anything.
 6. Prints what it did, what it skipped and why.
 
 Running `./install.sh` again is the update. It pulls nothing by itself: the user runs `git pull` in the clone first. The second run compares against the record and shows only what would change.
@@ -58,7 +58,7 @@ Running `./install.sh` again is the update. It pulls nothing by itself: the user
 
 `./install.sh --dry-run` stops after the preview.
 
-For scripts: `--parts <ids>`, `--targets <ids>` and `--yes` run it without prompts. `--extra-parts <dir>` adds part definitions from another folder (this is how a private parts folder plugs in).
+For scripts: `--parts <ids>`, `--targets <ids>` and `--yes` run it without prompts. `--yes` never overwrites something the user changed: it skips it and reports it (the full list is under "Settled after the builder check"). `--extra-parts <dir>` adds part definitions from another folder (this is how a private parts folder plugs in).
 
 ### Parts in creedify
 
@@ -74,7 +74,7 @@ For scripts: `--parts <ids>`, `--targets <ids>` and `--yes` run it without promp
 Rules for parts:
 
 - A tool's skills install only with that tool's part. Unticking `ai-whisper` installs none of its skills.
-- The `ai-whisper-*` skills come from the installed package through `whisper skill install --target <target>`, never from the `ai-skills` mirror, so they always match the CLI version. (My call.)
+- The `ai-whisper-*` skills come from the installed package through `whisper skill install --target <target>`, never from the `ai-skills` mirror, so they always match the CLI version. The command writes to a temporary folder and the installer copies from there. (My call.)
 - `writing-implementation-plans` is in `general-skills` and is also bundled by ai-whisper. When both parts are ticked, the ai-whisper part runs second and its copy is the one kept; the record notes ai-whisper as its source. (My call.)
 - The `ai-14all-*` skills in `ai-skills` are never installed.
 - CLI installs: ai-cortex and ai-whisper with `npm install -g`, shakespii with `bun add -g`. Always asked first. (My call.)
@@ -87,7 +87,7 @@ Rules for parts:
   - session start (startup, resume, clear, compact): `ai-cortex memory list-workflow-rules --format=hook`;
   - before Edit, Write and MultiEdit: `ai-cortex memory surface-hook`;
   - before compaction and at session end: `ai-cortex history capture`.
-- Claude Code `autoMemoryEnabled: false`, because ai-cortex does that job.
+- Claude Code `autoMemoryEnabled: false`, because ai-cortex does that job. If the user has it set to `true`, the conflict question applies. Keeping `true` does not stop the rest of the part.
 
 ### The working-setup part in detail
 
@@ -118,11 +118,13 @@ creedify takes over from `ai-pref-nsync`: the renderer, the memorize script, the
 
 ### How skills are installed
 
-- The installer fetches `ai-skills` at the latest commit of its default branch into `~/.creedify/cache/ai-skills` and records the commit. (My call.)
+- The installer fetches `ai-skills` at the latest commit of its default branch. A confirmed run keeps the copy in `~/.creedify/cache/ai-skills` and records the commit. (My call.)
 - It copies each selected skill folder into each ticked target's skills folder: `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/config/skills`.
-- A skill folder already at the destination that the record does not list is never replaced without asking. The question names the skill and offers: replace, skip.
-- A skill the record lists but whose files were changed by hand since install is treated the same way: the installer says it was edited and asks.
+- A skill folder already at the destination that the record does not list is never replaced without asking. The question names the skill and offers: replace, skip. With `--yes` it is skipped and reported.
+- A skill the record lists but whose files were changed by hand since install is treated the same way: the installer says it was edited and asks. With `--yes` it is skipped and reported, and its files stay as they are.
+- A skipped skill folder is not written to at any point of a run. The installer never overwrites one and then restores it.
 - An update replaces a recorded, unedited skill without asking and shows it in the preview.
+- These rules cover ai-whisper's bundled skills as well as the ones from the corpus.
 
 ### How settings files are changed
 
@@ -130,7 +132,7 @@ One rule for every file the installer modifies (`settings.json`, `config.toml`, 
 
 - merge, never replace: only the keys a part declares are added or changed;
 - show the change in the preview before writing;
-- back up the file to `~/.creedify/backups/<timestamp>/` before the first write of a run;
+- back up the file to `~/.creedify/backups/<timestamp>/` before the first write of a run. The one exception is Claude Code's user-level file, which is never copied (see "MCP entries" under "Settled after the builder check");
 - write what was added to the record, so `remove` takes out exactly that;
 - when a key already holds a different value, ask: keep theirs, use creedify's. With `--yes`, keep theirs and report it;
 - hooks and permission rules are lists: add entries that are missing, never reorder or drop existing ones, never add a duplicate.
@@ -159,7 +161,7 @@ A part is a folder with a definition file, read by the installer. creedify's own
 - which targets it applies to;
 - a CLI to check for, with the command that reports its version and the command that installs it;
 - skills to copy, from the fetched `ai-skills` corpus or from a folder beside the definition;
-- a command that installs skills (used by `ai-whisper`);
+- a command that writes skills (used by `ai-whisper`). The installer runs it with `HOME` set to a temporary folder and copies the result, so the command must take its destination from `HOME`;
 - settings to merge, per target, per file;
 - MCP entries, per target;
 - rules to add to the rendered block;
@@ -184,7 +186,7 @@ Paths in a definition may use `~`, which the installer expands. A definition hol
 | 11 | Where generated documents live | Keep `~/.ai-pref-nsync/local-docs`; a new path inside the clone; a folder outside the clone | Outside the clone, at `~/.creedify/local-docs/` | Author's choice. Private documents should not sit inside a public repo's checkout behind one gitignore line. |
 | 14 | Names | — | `creedify`, `~/.creedify/local-docs/` | Author's choice. `creedify` was free on the author's GitHub account, GitHub search, npm and Homebrew on 2026-12-23. Domains and trademarks were not checked. |
 | 16 | Phingoo part | In creedify; in a private parts folder | In creedify | The author confirmed the app is public at phingoo.app. Not installing the app is my call. |
-| 17 | Source of ai-whisper's skills | The `ai-skills` mirror; `whisper skill install` | `whisper skill install` | My call. One source, always matching the installed CLI. |
+| 17 | Source of ai-whisper's skills | The `ai-skills` mirror; `whisper skill install` | `whisper skill install`, run into a temporary folder | My call. One source, always matching the installed CLI. The command overwrites older copies without asking, so it never runs against the real home folder. |
 | 18 | Which `ai-skills` version is fetched | A pinned commit in creedify; the latest default-branch commit, recorded | Latest, recorded | My call. `master` is gated by the corpus lint, and a pin would need a creedify change for every skill edit. |
 | 19 | Update and removal | — | Re-running is the update; `remove` undoes what the record lists | My call. |
 | 20 | Antigravity coverage | Everything; skills and MCP only | Skills and MCP entries only, until rules and hooks are verified | My call. Where Antigravity reads global rules, and whether it has hooks, has not been checked. |
@@ -203,15 +205,15 @@ All tests run against a temporary home folder and never read or write the real o
 6. With `ai-whisper` unticked, no `ai-whisper-*` skill is installed by the run.
 7. With `shakespii` ticked and the CLI absent, the installer asks before installing it; answering no skips the part, reports it, and installs neither of its two skills.
 8. A skill folder already present and not in the record is not changed unless the user answers "replace"; with `--yes` it is skipped and reported.
-9. A recorded skill edited by hand since install is not overwritten without a question.
-10. Installing `ai-cortex` for Claude Code adds its hooks to `settings.json` and leaves every hook, permission rule and other key that was there before byte-for-byte equal in value. Running it a second time adds nothing.
+9. A recorded skill edited by hand since install, whether it came from the corpus or from ai-whisper's bundle, is not overwritten without a question. With `--yes` there is no prompt, every file in the edited folder stays byte-identical, and the report names the skill. For ai-whisper, criteria 8 and 9 are tested with `--yes` on a CLI upgrade, once with a stand-in `whisper` that succeeds and once with one that writes its whole bundle and then fails. Before the run there is an older edited skill and an older unrecorded one. In both cases neither is written to at any point: each file keeps its bytes, inode and modification time, and the run's backup folder holds no copy of them. The stand-in fails the test if its `HOME` is the home folder under test. After the failure, no file from the new bundle is in any skills folder, the report names the part, and the run exits non-zero.
+10. Installing `ai-cortex` for Claude Code adds its hooks to `settings.json`. Every hook, permission rule and key that was there before and that the part does not declare keeps an equal value. Running it a second time adds nothing. Tested separately, starting from `autoMemoryEnabled: true`: "use creedify's" sets it to `false` and records `true` as the earlier value; "keep theirs", and `--yes`, leave it `true` and the report says so.
 11. Installing `working-setup` when `settings.json` already has `effortLevel` set to another value asks which to keep; with `--yes` the existing value stays and the report says so.
-12. Before any file is modified, a copy of it exists under `~/.creedify/backups/<timestamp>/`.
-13. `skipDangerousModePermissionPrompt` appears in no file of the creedify repo and is never written by it.
+12. Before an existing file is modified, a copy of it exists under `~/.creedify/backups/<timestamp>/`, except Claude Code's user-level file (`~/.claude.json`), which is never copied. For that file, `state.json` holds the earlier MCP entry of the same name, or the fact that there was none, before the entry is added, changed or removed. Nothing else from the file is stored: the test puts a marker in its account data and in an unrelated MCP entry and finds neither anywhere under `~/.creedify/`.
+13. The setting that skips the dangerous-mode permission prompt (named in the non-goals) appears in no tracked file of the creedify repo, this spec and the tests included, and the installer never writes it.
 14. After installing `working-setup`, `CLAUDE.md` and `AGENTS.md` contain one marked block with the profile's rules, text outside the block is unchanged, and the local-docs rule names `~/.creedify/local-docs/`.
 15. The memorize script adds a rule to `~/.creedify/preferences.local.json` and the re-rendered block contains it.
-16. `state.json` lists every skill copied, every key added and every command run, with the `ai-skills` commit.
-17. A second run with nothing changed upstream shows an empty preview and writes nothing.
+16. `state.json` lists every skill copied, every key and MCP entry added or changed, and every command that changed the machine, with the `ai-skills` commit. It lists no read-only check.
+17. A second run with nothing changed upstream shows an empty preview and writes nothing: every file under the home folder, `state.json` included, is byte-identical, and there is no new backup folder. This is tested with `ai-cortex` and `ai-whisper` installed through stand-in CLIs: the second run calls their version commands, runs `whisper skill install` only against its temporary folder, and calls no command that changes anything on the machine.
 18. `remove` after a full install restores each modified settings file to a state equal to its pre-install content, removes the recorded skills, and leaves `local-docs/` and `preferences.local.json` in place.
 19. `--parts general-skills --targets claude --yes` completes with no prompt.
 20. With Antigravity ticked, skills and MCP entries are installed for it, no rules or settings are written for it, and the preview says so.
@@ -223,7 +225,7 @@ All tests run against a temporary home folder and never read or write the real o
 
 - creedify's test suite, run as its CI runs it, passes. It carries over the `ai-pref-nsync` tests for the renderer and memorize script and adds installer tests for criteria 1 to 23.
 - A manual `--dry-run` on a real machine: the preview lists only what the machine lacks and proposes no change to anything the superpowers plugin owns.
-- A real run on a second machine: every ticked agent lists the same skills afterwards, a new Claude Code session shows the rendered rules, and the ticked CLIs report versions.
+- A real run on a second machine: each ticked agent has the skills the ticked parts declare for it. For Claude Code and Codex that is the same set. For Antigravity it is that set without `personal-preferences`, unless `working-setup` was extended to it (see "Left to the builder"). Skills that were there before and that no ticked part declares are left out of the comparison and are still there; a declared skill that was skipped is named in the run's report. A new Claude Code session shows the rendered rules, and the ticked CLIs report versions.
 
 ## Left to the builder
 
@@ -231,8 +233,8 @@ All tests run against a temporary home folder and never read or write the real o
 - The definition file's syntax (JSON or another format) and field names.
 - The prompt library for the checkbox lists, or none.
 - How `config.toml` is edited so that existing comments and unrelated tables survive.
-- Whether each agent's own command for adding an MCP server is reliable enough to use, or the file is merged directly.
-- What `whisper skill install` does when a skill of the same name is already present, and how the installer records the result.
+- For Codex and Antigravity, whether the agent's own command for adding an MCP server is reliable enough to use, or the file is merged directly. For Claude Code the command is settled (see "MCP entries").
+- How `whisper skill install` is run with a temporary `HOME` when `whisper` is a version manager's shim that needs the real one (for example by running the package's entry file with Node directly).
 - How the corpus is fetched (git clone or archive download) and how a failed fetch is reported.
 - How a hand-edited skill is detected (for example a content hash in the record).
 - The repo layout, CI workflow, lint and format setup. The author's baseline applies: ESLint, Prettier, `.editorconfig`, tabs, double quotes, semicolons, trailing commas.
@@ -251,19 +253,26 @@ A reader who had not seen the conversation listed 25 things they would have to g
 
 **Selection on a later run.** The lists pre-tick what the record says is installed, plus any part that is new since the last run. Unticking an installed part removes it; the preview shows the removal like any other change.
 
-**`--yes` and missing CLIs.** `--yes` never installs a CLI: the part is skipped and reported. `--install-clis` together with `--yes` allows it. `--yes` without a terminal is fine; no `--yes` without a terminal is an error.
+**`--yes`.** It accepts the preview without asking. Every other question gets the answer that leaves the user's things alone, and the report names each one:
 
-**Order inside a run.** Questions (targets, parts, CLI installs, conflicts) are all asked before the preview. Nothing is installed or written until the preview is confirmed. `--dry-run` fetches the corpus into a temporary folder and writes nothing under the home folder.
+- a skill folder that is not in the record and differs, or a recorded skill edited by hand: skipped, and not written to at any point;
+- a key or MCP entry that already holds a different value: theirs is kept;
+- a missing CLI, or one below a part's minimum version: the part is skipped. `--install-clis` together with `--yes` allows the install or the upgrade;
+- an `ai-pref-nsync` preferences file that could be imported: not imported.
 
-**The record.** It is written after each action, not at the end. It stores, per item: the part, the target, what was added, the value or skill folder that was there before (a replaced skill folder is copied into the run's backup folder), and a content hash for skills. A failed action stops that part, the run goes on with the other parts and exits non-zero. There is no rollback: the record already lists what was done, so `remove` can undo it.
+`--yes` without a terminal is fine; no `--yes` without a terminal is an error.
+
+**Order inside a run.** Questions (targets, parts, CLI installs, conflicts) are all asked before the preview. Nothing is installed or written until the preview is confirmed. Every run, `--dry-run` included, fetches the corpus into a temporary folder outside the home folder; only a confirmed run moves it to the cache. A run with nothing to change and no new answer to remember asks for no confirmation and leaves the record, the backups and the cache as they are.
+
+**The record.** It is written as the run goes, not at the end: what was there before is stored before each change, and the item is marked done after it. If a run is cut off between the two, the next run or `remove` compares the machine with both values before touching that item. It stores, per item: the part, the target, what was added, the value or skill folder that was there before (a replaced skill folder is copied into the run's backup folder), and a content hash for skills. It also lists the commands that changed the machine: CLI installs and upgrades, and an agent's own command for adding or removing an MCP entry. Checks that only read (detected targets, CLI versions, existing MCP entries) are never listed, and neither is `whisper skill install`, which writes only to a temporary folder. The skills copied from its output are listed like any others. A failed action stops that part, the run goes on with the other parts and exits non-zero. There is no rollback: the record already lists what was done, so `remove` can undo it.
 
 **Items already there and identical.** A skill identical to the corpus copy, or a key that already holds creedify's value, raises no question. It is recorded as "was already there": updates apply to it, `remove` leaves it.
 
 **Settings on a later run.** A "keep theirs" answer is remembered until creedify's value for that key changes. A key whose current value equals the recorded one is updated without a question and shown in the preview. A recorded hook, permission rule or skill that creedify no longer declares is removed on update, if unedited, and shown in the preview.
 
-**`remove`.** `./install.sh remove [part ids]` previews and asks. It restores the prior value where creedify overwrote one, and leaves in place (with a report) anything the user changed after install. It removes the skills that `whisper skill install` created. It never uninstalls a CLI; it prints the command that would. A file creedify created and nobody else touched is deleted.
+**`remove`.** `./install.sh remove [part ids]` previews and asks. It restores the prior value where creedify overwrote one, and leaves in place (with a report) anything the user changed after install. It removes ai-whisper's skills like any other recorded skill. It never uninstalls a CLI; it prints the command that would. A file creedify created and nobody else touched is deleted.
 
-**"Equal" in criteria 10 and 18.** JSON files: equal when parsed. `config.toml`: comments and unrelated tables survive. Instruction files: exact bytes outside the marked block.
+**"Equal" in criteria 10 and 18.** JSON files: equal when parsed. Claude Code's user-level file: only its MCP entries are compared, because Claude Code rewrites the rest itself. `config.toml`: comments and unrelated tables survive. Instruction files: exact bytes outside the marked block.
 
 **Rules that need a tool.** The "ai-cortex before grep" rule is declared by the `ai-cortex` part, not by `working-setup`, and is rendered only when `working-setup` is also installed. A part can add rules to the block only when `working-setup` is installed; otherwise its rules are skipped with a message. Rules from `--extra-parts` are stored under `~/.creedify/` so a later render, memorize or plain creedify run keeps them; only `remove` drops them.
 
@@ -271,11 +280,17 @@ A reader who had not seen the conversation listed 25 things they would have to g
 
 **CLI versions.** A part may declare a minimum version. Below it, the installer warns and asks before upgrading. It never upgrades otherwise.
 
+**`whisper skill install`.** The command overwrites an older copy of a skill without asking, so it never runs against the real home folder. The installer runs it with `HOME` set to an empty temporary folder outside the home folder, once per ticked target, and treats what it wrote like the fetched corpus: the same comparison with the record, the same questions, and a copy of the approved skills only. (Checked on 2026-12-23 with the released CLI: it wrote only to the temporary folder, and all three targets got the same skills.)
+
+- When the CLI is already installed, this happens before the questions, on every run, `--dry-run` included.
+- When the CLI is installed or upgraded by the run itself, it happens right after that, when questions are no longer asked. The preview says that the skill list is known only then. A skill that would have needed a question is skipped and reported, and the next run asks.
+- If the command fails, nothing it wrote is used, even if the bundle looks complete. The part stops as for any failed action.
+
 **`writing-implementation-plans`.** While the `ai-whisper` part is recorded, `general-skills` does not touch this skill. If `ai-whisper` is removed and `general-skills` stays, the corpus copy is installed.
 
 **Antigravity.** It gets every skill a ticked part installs except `personal-preferences`, which is pointless there until rules render. `whisper skill install --target agy` covers the ai-whisper skills.
 
-**MCP entries.** User scope, for every target. Claude Code's user-level file also holds account data, so the installer never copies that whole file into backups: it uses the agent's own command and records the entry it added.
+**MCP entries.** User scope, for every target. Claude Code's user-level file (`~/.claude.json`) also holds account data, so it is exempt from the backup rule and never copied. The installer reads only the entry with the name it is about to write, records that entry or its absence, and then makes the change with Claude Code's own command. `remove` puts the earlier entry back, or removes the entry if there was none.
 
 **Phingoo.** The part installs the two skills and prints the phingoo.app notice whether or not the app is present. The builder checks whether the app registers its own MCP entry; if it does, the part adds none.
 
@@ -285,7 +300,7 @@ A reader who had not seen the conversation listed 25 things they would have to g
 
 **Command line.** Target ids are `claude`, `codex`, `antigravity`. An unknown id, a named target that is not detected, or no target at all is an error that changes nothing.
 
-**Checks the builder cannot do.** The real-machine runs under Verification are the author's sign-off. Criterion 13 is tested by a search that builds the key name from two strings.
+**Checks the builder cannot do.** The real-machine runs under Verification are the author's sign-off. Criterion 13 is tested by a search over every tracked file, with no file excluded. The test builds the key name from two strings, so it does not find itself.
 
 ## Outside this spec
 
