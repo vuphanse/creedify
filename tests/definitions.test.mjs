@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { test } from "node:test";
 import {
 	DefinitionError,
+	isProtectedPath,
 	loadParts,
 	PUBLIC_FIELDS,
 } from "../src/definitions.mjs";
@@ -179,6 +187,11 @@ test("protected files are refused", () => {
 		"~/.codex/auth.json",
 		"~/.claude/.credentials.json",
 		"~/elsewhere/AUTH.json",
+		"~/.claude/.credential\u017f.json",
+		"~/.gemini/oauth_creds.json",
+		"~/.gemini/mcp-oauth-tokens.json",
+		"~/.gemini/a2a-oauth-tokens.json",
+		"~/.gemini/A2A-OAuth-Tokens.json",
 	]) {
 		refused(
 			() => load({ settings: [setting({ file })] }),
@@ -187,6 +200,19 @@ test("protected files are refused", () => {
 		);
 		refused(() => load({ lists: [list({ file })] }), "lists[0].file", /never/);
 	}
+});
+
+test("the protected path check answers for absolute paths", () => {
+	const real = realpathSync(tempDir());
+	const link = join(tempDir(), "home");
+	symlinkSync(real, link);
+	const ctx = box.context({ home: link });
+	for (const home of [link, real]) {
+		assert.ok(isProtectedPath(ctx, join(home, ".claude.json")), home);
+		assert.ok(!isProtectedPath(ctx, join(home, "work", ".claude.json")), home);
+		assert.ok(!isProtectedPath(ctx, join(home, ".claude", "settings.json")));
+	}
+	assert.ok(isProtectedPath(ctx, "/elsewhere/Oauth_Creds.json"));
 });
 
 test("a definition that sets the forbidden key is refused", () => {
@@ -241,7 +267,8 @@ test("two parts declaring the same key, hook, list entry or MCP name are refused
 	refused(keys({ path: ["x", "y"] }, {}), "settings[0]", clash);
 	refused(keys({}, { path: ["x", "y"] }), "settings[0]", clash);
 	assert.doesNotThrow(keys({}, { path: ["y"] }));
-	assert.doesNotThrow(keys({}, { target: "codex" }));
+	refused(keys({}, { target: "codex" }), "settings[0]", clash);
+	refused(keys({}, { file: "~/.claude/Settings.json" }), "settings[0]", clash);
 	assert.doesNotThrow(keys({}, { file: "~/other.json" }));
 
 	const lists = (a, b) => two({ lists: [list(a)] }, { lists: [list(b)] });
@@ -252,6 +279,12 @@ test("two parts declaring the same key, hook, list entry or MCP name are refused
 		clash,
 	);
 	refused(lists({}, { path: ["permissions"] }), "lists[0].add[0]", clash);
+	refused(lists({}, { target: "codex" }), "lists[0].add[0]", clash);
+	refused(
+		lists({}, { file: "~/.claude/Settings.json" }),
+		"lists[0].add[0]",
+		clash,
+	);
 	assert.doesNotThrow(lists({}, { add: ["b"] }));
 	assert.doesNotThrow(lists({}, { path: ["permissions", "deny"] }));
 	refused(

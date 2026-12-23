@@ -1,4 +1,10 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+	existsSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	statSync,
+} from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { BEGIN, END } from "./preferences/block.mjs";
@@ -26,7 +32,14 @@ export const PUBLIC_FIELDS = [
 const TARGET_IDS = TARGETS.map((target) => target.id);
 const HOOKS_FILE = "~/.claude/settings.json";
 const PROTECTED_HOME_FILE = ".claude.json";
-const PROTECTED_NAMES = ["auth.json", ".credentials.json"];
+const PROTECTED_NAMES = [
+	"auth.json",
+	".credentials.json",
+	// Gemini CLI's token files.
+	"oauth_creds.json",
+	"mcp-oauth-tokens.json",
+	"a2a-oauth-tokens.json",
+];
 // Joined here so that no tracked file holds the name in one piece.
 const FORBIDDEN = ["skipDangerousMode", "PermissionPrompt"]
 	.join("")
@@ -52,6 +65,32 @@ class FieldError extends Error {
 
 function fail(field, problem) {
 	throw new FieldError(field, problem);
+}
+
+// macOS takes more than case variants for one name, "ſ" for "s" among them.
+// Lowercasing first is what turns "ẞ" into "ss".
+const foldName = (name) =>
+	name.normalize("NFKD").toLowerCase().toUpperCase().toLowerCase();
+
+function realFolder(path) {
+	try {
+		return realpathSync(path);
+	} catch {
+		return path;
+	}
+}
+
+// Whether an absolute path names a file that creedify never reads or writes.
+// Links are not followed here: a caller that opens the file passes where the path leads.
+export function isProtectedPath(ctx, path) {
+	const folded = foldName(resolve(path));
+	return (
+		PROTECTED_NAMES.includes(basename(folded)) ||
+		// A resolved path leads through the real home, which may differ from the one given.
+		[ctx.home, realFolder(ctx.home)].some(
+			(home) => folded === foldName(join(home, PROTECTED_HOME_FILE)),
+		)
+	);
 }
 
 const isObject = (value) =>
@@ -141,12 +180,7 @@ const homeFile = (ctx, extensions) => (value, at) => {
 	if (!inHome || inHome === ".." || inHome.startsWith(`..${sep}`)) {
 		fail(at, "leads outside the home folder");
 	}
-	// macOS file systems ignore case by default.
-	const name = inHome.toLowerCase();
-	if (
-		name === PROTECTED_HOME_FILE ||
-		PROTECTED_NAMES.includes(basename(name))
-	) {
+	if (isProtectedPath(ctx, path)) {
 		fail(at, "names a file that creedify never reads or writes");
 	}
 	if (!extensions.some((extension) => path.endsWith(extension))) {
@@ -474,10 +508,9 @@ function extraFolders(ctx, given) {
 // What a part writes, one claim per place. A "key" claim takes all that lies under its path.
 function claimsOf(part) {
 	return [
-		...part.settings.map(({ target, file, path }, i) => ({
+		...part.settings.map(({ file, path }, i) => ({
 			kind: "key",
 			field: `settings[${i}]`,
-			target,
 			file,
 			path,
 		})),
@@ -511,12 +544,12 @@ function clashes(a, b) {
 	if (a.kind === "mcp" || b.kind === "mcp") {
 		return a.kind === b.kind && a.target === b.target && a.entry === b.entry;
 	}
-	if (a.file !== b.file) return false;
+	// The place written is what counts, whichever target names it and however it is spelled.
+	if (foldName(a.file) !== foldName(b.file)) return false;
 	const shared = Math.min(a.path.length, b.path.length);
 	if (!a.path.slice(0, shared).every((key, i) => key === b.path[i])) {
 		return false;
 	}
-	if (a.kind === "key" && b.kind === "key") return a.target === b.target;
 	if (a.kind === "key" || b.kind === "key") return true;
 	if (a.path.length !== b.path.length) return true;
 	return a.kind === b.kind && isDeepStrictEqual(a.entry, b.entry);
