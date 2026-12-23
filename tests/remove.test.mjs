@@ -94,6 +94,22 @@ test("remove after a full install restores every settings file", async () => {
 	assert.match(r.out.split("\n").at(-1), /~\/\.creedify\/backups\/\S+/);
 });
 
+const UNTERMINATED = {
+	"a key of the user's": 'model = "o3"',
+	"an MCP server of the user's": '[mcp_servers.own]\ncommand = "own-server"',
+};
+for (const [what, config] of Object.entries(UNTERMINATED)) {
+	test(`remove gives back a config.toml that ends in ${what} without a newline`, async () => {
+		const s = realSandbox();
+		s.write(CONFIG, config);
+		await runOk(s, ["--yes"]);
+		const r = await remove(s);
+		assert.doesNotMatch(r.out, /changed after the preview/);
+		assert.equal(s.read(CONFIG), config);
+		assert.ok(!s.exists(STATE));
+	});
+}
+
 test("remove previews and asks, and --dry-run and no change nothing", async () => {
 	const { s } = await fullHome();
 	const before = s.snapshot();
@@ -187,6 +203,48 @@ test("remove of one part leaves the others", async () => {
 	for (const f of TEXT_FILES) assert.equal(s.read(f), before[f], f);
 	assert.deepEqual(s.skillFolders(), before.skillFolders);
 	assert.ok(!s.exists(STATE));
+});
+
+test("a part that fails is reported as it stands, with the command for it alone", async () => {
+	const { s } = await fullHome();
+	const block = s.read(INSTRUCTIONS.claude);
+	// Claude Code refuses to take the earlier entry back inside its own session.
+	s.env.CLAUDECODE = "1";
+	const r = await s.run(["remove", "ai-cortex", "--yes"]);
+	assert.equal(r.code, 1, r.out);
+	const report = r.out.slice(r.out.indexOf("\nDone:"));
+
+	// Nothing was written to the block, so nothing is said to have been.
+	assert.equal(s.read(INSTRUCTIONS.claude), block);
+	assert.doesNotMatch(r.out, /: updated: .*rules block/);
+
+	const failed = itemsOfPart(s, "ai-cortex").filter(
+		(item) => item.status === "removing",
+	);
+	assert.equal(failed.length, 1);
+	const unattempted = report
+		.split("\n")
+		.filter((line) => line.includes("not attempted"));
+	assert.equal(unattempted.length, itemsOfPart(s, "ai-cortex").length - 1);
+	for (const named of [
+		/ai-cortex memory surface-hook/,
+		/autoMemoryEnabled/,
+		/creedify-ai-cortex/,
+	]) {
+		assert.match(unattempted.join("\n"), named);
+	}
+
+	const commands = r.out.match(/\.\/install\.sh remove[^,\n]*?(?= in| again)/g);
+	assert.ok(commands?.length, report);
+	for (const command of commands) {
+		assert.equal(command, "./install.sh remove ai-cortex");
+	}
+
+	// With no ids given, the command takes none.
+	const { s: all } = await fullHome();
+	all.env.CLAUDECODE = "1";
+	const whole = await all.run(["remove", "--yes"]);
+	assert.match(whole.out, /\.\/install\.sh remove in a plain terminal/);
 });
 
 test("remove keeps what the user changed since", async () => {

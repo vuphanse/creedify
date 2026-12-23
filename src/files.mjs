@@ -306,6 +306,17 @@ export function createBackup(ctx) {
 		get dir() {
 			return dir;
 		},
+		// A new file of creedify's own among the copies, for what no file can be copied for.
+		write(rel, text) {
+			const backups = join(ownFolder(ctx), "backups");
+			return attempt(ctx, "write a backup under", backups, () => {
+				dir ??= makeDir();
+				const path = join(dir, rel);
+				mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+				writeFileSync(path, text, { mode: 0o600, flag: "wx" });
+				return path;
+			});
+		},
 		file(path) {
 			const real = guardPath(ctx, path);
 			return attempt(ctx, "back up", path, () =>

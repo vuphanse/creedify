@@ -22,6 +22,8 @@ import {
 	writeManaged,
 } from "./files.mjs";
 import {
+	addEntry,
+	addHook,
 	deleteAt,
 	getAt,
 	parseJson,
@@ -32,7 +34,7 @@ import {
 	replaceHook,
 	setAt,
 } from "./json-settings.mjs";
-import { restoreEntry, writeEntry } from "./mcp.mjs";
+import { keepEntry, restoreEntry, sameEntry, writeEntry } from "./mcp.mjs";
 import {
 	applyOrder,
 	blockText,
@@ -46,7 +48,14 @@ import {
 } from "./plan.mjs";
 import { removeBlock, writeBlock } from "./preferences/block.mjs";
 import { recordsWithout } from "./plan-block.mjs";
-import { doneText, stateStays, whatOf } from "./report.mjs";
+import {
+	doneText,
+	keptOnRecord,
+	notAttempted,
+	savedAt,
+	stateStays,
+	whatOf,
+} from "./report.mjs";
 import {
 	backupSkill,
 	installSkill,
@@ -181,9 +190,15 @@ function noteNewFolder({ ctx, store }, folder) {
 	store.save();
 }
 
-function checkUnchanged(ctx, planned) {
-	if (isDeepStrictEqual(readState(ctx, planned), planned.seen)) return;
-	const command = planned.removal ? "./install.sh remove" : "./install.sh";
+// A Codex entry is read with its text, whose final newline another change to the file can take.
+const sameState = ({ item }, a, b) =>
+	item?.kind === "mcp" && a.present && b.present
+		? sameEntry(a.value, b.value)
+		: isDeepStrictEqual(a, b);
+
+function checkUnchanged({ ctx, plan }, planned) {
+	if (sameState(planned, readState(ctx, planned), planned.seen)) return;
+	const command = planned.removal ? plan.removal.command : "./install.sh";
 	throw new PlanError(
 		`changed after the preview, so it was left as it is; run ${command} again`,
 	);
@@ -191,7 +206,7 @@ function checkUnchanged(ctx, planned) {
 
 // Returns the change as it was made, or null when there turned out to be nothing to make.
 function make(run, planned) {
-	checkUnchanged(run.ctx, planned);
+	checkUnchanged(run, planned);
 	const kind = planned.item?.kind ?? "link";
 	const change = kind === "block" ? blockAtItsTurn(run, planned) : planned;
 	if (!change) return null;
@@ -236,15 +251,17 @@ function undoText({ item, at, seen }, text) {
 			: deleteToml(text, at.path, []);
 	}
 	const doc = parseJson(text);
+	const found = item.kind === "hook" && { ...at.hook, hook: seen.value };
 	if (item.kind === "key") {
 		if (prior.present) setAt(doc, at.path, prior.value);
 		else deleteAt(doc, at.path, []);
-	} else if (item.kind === "list") removeEntry(doc, at.path, at.entry);
-	else {
-		const found = { ...at.hook, hook: seen.value };
-		if (prior.present) replaceHook(doc, found, prior.value);
-		else removeHook(doc, found);
-	}
+	} else if (item.kind === "list") {
+		// There before creedify, and lost by a change that stopped half way.
+		if (prior.present) addEntry(doc, at.path, at.entry);
+		else removeEntry(doc, at.path, at.entry);
+	} else if (!prior.present) removeHook(doc, found);
+	else if (seen.present) replaceHook(doc, found, prior.value);
+	else addHook(doc, { ...at.hook, hook: prior.value });
 	return printJson(doc);
 }
 
@@ -276,7 +293,8 @@ function tidyText(file, kind, text, containers) {
 function rewrite({ ctx, store, backup }, change, undo) {
 	const { item, at } = change;
 	const current = readManaged(ctx, at.file);
-	if (current === null) return;
+	// A file that is gone is made again only for what was there before.
+	if (current === null && !(undo && item.prior.present)) return;
 	const rels = [item, ...(change.also ?? [])].map(({ location }) =>
 		item.kind === "block" ? location : homeRelative(ctx, at.file),
 	);
@@ -284,7 +302,7 @@ function rewrite({ ctx, store, backup }, change, undo) {
 	const containers = entries.flatMap((entry) =>
 		Array.isArray(entry.containers) ? entry.containers : [],
 	);
-	const undone = undo ? undoText(change, current) : current;
+	const undone = undo ? undoText(change, current ?? "") : current;
 	const tidy = tidyText(at.file, item.kind, undone, containers);
 	const gone = tidy.empty && entries.some((entry) => entry.created);
 	if (!gone && tidy.text !== current) {
@@ -315,15 +333,14 @@ const REMOVALS = {
 		removeSkill(ctx, at.place, restore);
 		for (const each of itemsOf(change)) store.drop(each);
 	},
-	mcp({ ctx, store, backup }, { item }) {
+	mcp({ ctx, store, backup, plan }, { item }) {
 		const io = { store, backup, part: item.part };
 		const { target, location, prior } = item;
 		try {
 			return restoreEntry(ctx, io, target, location, prior);
 		} catch (error) {
 			if (error.name === "McpError" && target === "claude" && prior.present) {
-				error.message +=
-					"\nRun ./install.sh remove in a plain terminal, outside a Claude Code session.";
+				error.message += `\nRun ${plan.removal.command} in a plain terminal, outside a Claude Code session.`;
 			}
 			throw error;
 		}
@@ -338,26 +355,31 @@ function renderBlock({ ctx, store, backup }, change, records) {
 	const value = sha(body);
 	const items = itemsOf(change).map((item) => ({ ...item, value }));
 	for (const item of items) store.begin({ ...item, before: seen });
-	if (value !== seen.value) {
+	const wrote = value !== seen.value;
+	if (wrote) {
 		const { text } = writeBlock(readManaged(ctx, at.file), body);
 		writeManaged(ctx, store, backup, at.file, text);
 	}
 	for (const item of items) store.finish(item);
+	return { unwritten: !wrote };
 }
 
 // Returns what there is to say of the item beyond that it was done.
 function unmake(run, change, records) {
 	const { op, item, seen } = change;
 	// An item that only leaves the record may never have been compared with the machine.
-	if (seen !== undefined) checkUnchanged(run.ctx, change);
+	if (seen !== undefined) checkUnchanged(run, change);
 	if (op === "render") return renderBlock(run, change, records());
 	if (op === "forget") {
 		// Nothing of a block that another agent still reads is tidied away.
 		if (FILE_KINDS.includes(item.kind) && !change.quiet) {
 			rewrite(run, change, false);
 		}
+		// Before the item is dropped, so that one that cannot be saved stays on record.
+		const saved =
+			change.save && keepEntry(run.backup, item.location, item.prior.value);
 		for (const each of itemsOf(change)) run.store.drop(each);
-		return;
+		return { saved };
 	}
 	if (FILE_KINDS.includes(item.kind)) return removeFromFile(run, change);
 	return REMOVALS[item.kind](run, change);
@@ -413,7 +435,8 @@ function forgetAll(run, own, done, skipped, failed) {
 	if (!own.some((change) => change.op === "erase")) return;
 	if (store.data.items.length || failed.length) {
 		const what = "~/.creedify/state.json";
-		skipped.push({ part: "creedify", what, why: stateStays });
+		const why = stateStays(run.plan.removal.command);
+		skipped.push({ part: "creedify", what, why });
 		return;
 	}
 	for (const change of own) {
@@ -425,7 +448,7 @@ function forgetAll(run, own, done, skipped, failed) {
 				);
 				store.discard();
 			} else {
-				checkUnchanged(ctx, change);
+				checkUnchanged(run, change);
 				attempt(ctx, "delete", change.at.path, () =>
 					unlinkSync(change.at.path),
 				);
@@ -460,19 +483,35 @@ async function applyRemoval(run, plan, { done, skipped, failed }) {
 		// Written last, from the parts that are gone by then.
 		...changes.filter(isRender),
 	];
+	// Completes the line about an entry that was to be saved.
+	const restate = ({ save, why }, outcome) => {
+		if (!save) return;
+		skipped[skipped.indexOf(save)] = { ...save, why: `${why}; ${outcome}` };
+	};
 	for (const change of ordered) {
-		if (broken.has(change.part) && !isRender(change)) continue;
+		if (broken.has(change.part) && !isRender(change)) {
+			// A quiet one has its line already.
+			if (change.quiet) restate(change, keptOnRecord);
+			else {
+				const what = whatOf(change);
+				skipped.push({ part: change.part, what, why: notAttempted });
+			}
+			continue;
+		}
 		await letSignalsIn();
 		try {
 			const left = unmake(run, change, records);
+			if (left?.saved) restate(change, savedAt(run.ctx.tilde(left.saved)));
 			if (left?.missing) {
-				notes.push(left.note, "The next ./install.sh remove clears it.");
-			} else if (!change.quiet) {
+				const { command } = plan.removal;
+				notes.push(left.note, `The next ${command} clears it.`);
+			} else if (!change.quiet && !left?.unwritten) {
 				done.push({ part: change.part, text: doneText(change) });
 			}
 		} catch (error) {
 			const reason = `${whatOf(change)}: ${reasonOf(error)}`;
 			failed.push({ part: change.part, reason });
+			restate(change, keptOnRecord);
 			// A block that was not written keeps the rules, so their parts must stay on record.
 			const owners = isRender(change)
 				? plan.removal.parts.filter((id) => store.data.parts[id]?.rules.length)

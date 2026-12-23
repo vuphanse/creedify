@@ -28,6 +28,7 @@ import {
 	reportText,
 	staysNote,
 	whatOf,
+	willBeSaved,
 } from "./report.mjs";
 import { readSkill } from "./skills.mjs";
 import { TARGETS } from "./targets.mjs";
@@ -164,11 +165,9 @@ function halfRestored(change) {
 		return null;
 	}
 	if (missing && cameBack(seen, prior)) return "back";
-	// Between the two commands the entry is in neither state.
-	if (status === "removing" && !missing) {
-		return !seen.present || cameBack(seen, prior) ? "undo" : null;
-	}
-	return null;
+	return status === "removing" && !missing && cameBack(seen, prior)
+		? "undo"
+		: null;
 }
 
 // "undo": the machine holds what creedify recorded. "same": it already holds what was there
@@ -179,6 +178,11 @@ function classify(ctx, change) {
 	if (isAt(ctx, change, prior)) return "same";
 	const half = halfRestored(change);
 	if (half) return half;
+	// A run that stopped half way can have taken the old thing away without putting the new one
+	// there, which is not the user's doing. After `missing` was reported, the entry was back.
+	const lost =
+		status !== "done" && !seen.present && prior.present && !item.missing;
+	if (lost && !isUncopied(item, prior)) return "undo";
 	const ours =
 		(seen.present && holder(ctx, change)(item.value)) ||
 		(status !== "done" && before !== undefined && isAt(ctx, change, before));
@@ -233,8 +237,17 @@ function planItem(ctx, out, change) {
 		return;
 	}
 	const why = leftReason(change, state);
-	out.skipped.push({ part: change.part, what: whatOf(change), why });
-	out.changes.push(quietly(change));
+	const entry = { part: change.part, what: whatOf(change), why };
+	const { kind, target, prior } = change.item;
+	if (kind !== "mcp" || target !== "claude" || !prior.present) {
+		out.skipped.push(entry);
+		out.changes.push(quietly(change));
+		return;
+	}
+	// `save` is the line about the item, which is completed once it is known where that went.
+	const save = { ...entry, why: `${why}; ${willBeSaved}` };
+	out.skipped.push(save);
+	out.changes.push({ ...quietly(change), save, why });
 }
 
 // Runs `work` for one item, so that what is wrong with it leaves the others to be removed.
@@ -376,6 +389,10 @@ const recordedIds = ({ data }) => [
 	]),
 ];
 
+// What a report tells the user to run again, for the parts that were given by id.
+const removeCommand = (ids) =>
+	["./install.sh remove", ...(ids ?? [])].join(" ");
+
 // The plan that undoes what the record lists: all of it for null, which takes creedify's own
 // files too, otherwise the items that match both of what is given.
 export function planRemoval(ctx, store, choose) {
@@ -408,6 +425,8 @@ export function planRemoval(ctx, store, choose) {
 		.filter((id) => id !== "creedify")
 		.map((id) => ({ id, label: store.data.parts[id]?.label ?? id }));
 	const { held, ...found } = out;
+	// Without names, `remove` would take everything, so targets alone point back to the install.
+	const command = choose && !named ? "./install.sh" : removeCommand(named);
 	return {
 		...found,
 		questions: [],
@@ -415,7 +434,7 @@ export function planRemoval(ctx, store, choose) {
 		remember: [],
 		knownParts: store.data.knownParts,
 		parts: [],
-		removal: { parts, targets, groups, held },
+		removal: { parts, targets, groups, held, command },
 	};
 }
 
@@ -470,6 +489,8 @@ async function steps(command, ctx) {
 	const choose = chooseNamed(ctx, store, command.parts);
 	if (choose === undefined) return 0;
 	const plan = planRemoval(ctx, store, choose);
+	// Ids that cover everything installed are still the ones to give again.
+	plan.removal.command = removeCommand(command.parts);
 	ctx.onPlan?.(plan);
 
 	ctx.out(previewText(plan));

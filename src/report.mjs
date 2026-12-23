@@ -334,12 +334,22 @@ export const alreadyBack = ({ missing }) =>
 export const backupGone = (path) =>
 	`the backup of what you had (${path}) is gone, so nothing is put back`;
 
-export const stateStays =
-	"it stays, with what is left to remove; run ./install.sh remove again";
+export const stateStays = (command) =>
+	`it stays, with what is left to remove; run ${command} again`;
+
+export const notAttempted =
+	"not attempted, because another step of this part failed; it stays on record";
+
+// Said of a Claude Code entry from before creedify whose item leaves the record.
+export const willBeSaved =
+	"the entry you had before creedify will be saved in this run's backup folder";
+export const savedAt = (file) =>
+	`the entry you had before creedify is now in ${file}`;
+export const keptOnRecord = "creedify keeps it on record";
 
 // What the user had before creedify, for an item that leaves the record without it.
-function earlier({ item, at }) {
-	const { prior, kind, location, target } = item;
+function earlier({ item, at, where }) {
+	const { prior, kind, location, target, value } = item;
 	if (!prior.present) return "";
 	if (kind === "skill") {
 		if (prior.backup) {
@@ -352,10 +362,14 @@ function earlier({ item, at }) {
 	if (kind === "key") {
 		return `; before creedify it was ${theirs(at.path, prior.value)}`;
 	}
-	if (kind === "mcp") {
-		const held =
-			target === "claude" ? ", which only ~/.creedify/state.json held" : "";
-		return `; creedify stops keeping your entry ${location} from before it${held}`;
+	// The install copied the file before it replaced an entry. Claude Code's is never copied,
+	// so that entry is saved apart.
+	if (
+		kind === "mcp" &&
+		target !== "claude" &&
+		differingFields(prior.value, value).length
+	) {
+		return `; your entry ${location} from before creedify is in the copy of ${where} that the install made under ~/.creedify/backups/`;
 	}
 	return "";
 }

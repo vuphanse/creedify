@@ -8,6 +8,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { dirname } from "node:path";
 import { test } from "node:test";
 import { applyPlan } from "../src/apply.mjs";
 import { BEGIN, END, readBlock } from "../src/preferences/block.mjs";
@@ -380,7 +381,14 @@ test("a skill whose recorded backup lies elsewhere is not restored from there", 
 });
 
 test("an MCP entry that the user changed stays in Claude Code and Codex", async () => {
-	const { s } = await replacedEntry();
+	const s = sandbox();
+	s.write(".claude.json", JSON.stringify({ mcpServers: { fx: OWN_ENTRY } }));
+	s.write(CONFIG, '[mcp_servers.fx]\ncommand = "old-fx"\n');
+	await runOk(s, ["--parts", PARTS], {
+		...REPLACE_ENTRY,
+		"mcp:codex:fx": "ours",
+		targets: ["claude", "codex"],
+	});
 	const mine = { command: "newer-fx", args: [], env: { TOKEN: "mark-u" } };
 	editJson(s, ".claude.json", (file) => (file.mcpServers.fx = mine));
 	s.write(CONFIG, s.read(CONFIG).replace('["mcp"]', '["serve"]'));
@@ -394,11 +402,59 @@ test("an MCP entry that the user changed stays in Claude Code and Codex", async 
 		r.out,
 		/\.claude\.json.*differs in: .*command.*claude mcp remove/,
 	);
-	// The entry from before creedify leaves the record with the item, and that is said.
-	assert.match(r.out, /stops keeping your entry fx/);
+	// The record held the only copy of the Claude Code entry from before creedify.
+	const [kept, ...more] = keptEntries(s);
+	assert.deepEqual(more, []);
+	assert.deepEqual(JSON.parse(s.read(kept)), OWN_ENTRY);
+	assert.equal(lstatSync(s.path(kept)).mode & 0o777, 0o600);
+	assert.equal(lstatSync(dirname(s.path(kept))).mode & 0o777, 0o700);
+	assert.ok(r.out.includes(`the entry you had before creedify`), r.out);
+	assert.ok(r.out.includes(`~/${kept}`), r.out);
 	assert.match(r.out, /config\.toml.*differs in: args/);
+	// The install's copy of the file holds the entry that Codex had.
+	assert.match(
+		r.out,
+		/before creedify is in the copy of ~\/\.codex\/config\.toml that the install made/,
+	);
 	assert.doesNotMatch(r.out, /mark-/);
 	assert.ok(!s.exists(STATE));
+});
+
+const keptEntries = (s) =>
+	Object.keys(s.filesUnder(".creedify/backups")).filter((path) =>
+		path.endsWith("claude-mcp/fx.json"),
+	);
+
+test("the entry from before creedify is saved when the user deleted creedify's", async () => {
+	const { s } = await replacedEntry();
+	editJson(s, ".claude.json", (file) => delete file.mcpServers.fx);
+	const dry = await runOk(s, ["remove", "--dry-run"]);
+	assert.match(dry.out, /you deleted it.*will be saved/);
+	assert.deepEqual(keptEntries(s), []);
+
+	const r = await runOk(s, ["remove", "--yes"]);
+	const [kept] = keptEntries(s);
+	assert.deepEqual(JSON.parse(s.read(kept)), OWN_ENTRY);
+	assert.ok(r.out.includes(`~/${kept}`), r.out);
+	assert.doesNotMatch(r.out, /mark-/);
+	assert.equal(entry(s), undefined);
+	assert.ok(!s.exists(STATE));
+});
+
+test("an entry that cannot be saved stays on record", async () => {
+	const { s } = await replacedEntry();
+	editJson(s, ".claude.json", (file) => delete file.mcpServers.fx);
+	// No backup folder can be made where a file stands.
+	rmSync(s.path(".creedify/backups"), { recursive: true, force: true });
+	s.write(".creedify/backups", "in the way");
+	const r = await s.run(["remove", "--yes"]);
+	assert.equal(r.code, 1, r.out);
+	assert.match(r.out, /Failed:[\s\S]*MCP server fx/);
+	assert.doesNotMatch(r.out, /is now in ~/);
+	const item = state(s).items.find(
+		(i) => i.kind === "mcp" && i.target === "claude",
+	);
+	assert.deepEqual(item.prior.value, OWN_ENTRY);
 });
 
 test("what was there before an update comes back, for a hook too", async () => {
@@ -433,6 +489,81 @@ test("a change that an install left half made is undone too", async () => {
 	});
 	await runOk(s, ["remove", "--yes"]);
 	assert.ok(!s.exists(SETTINGS));
+});
+
+const REPLACE_ENTRY = { "mcp:claude:fx": "ours" };
+
+test("the only copy of an entry that a failed install lost is put back", async () => {
+	const s = sandbox();
+	s.write(".claude.json", JSON.stringify({ mcpServers: { fx: OWN_ENTRY } }));
+	// Adding creedify's entry fails, and so does putting the earlier one back.
+	s.claude.fail(2, "boom");
+	s.claude.fail(3, "boom");
+	const install = await s.run(
+		["--parts", "fx-mcp", "--targets", "claude"],
+		REPLACE_ENTRY,
+	);
+	assert.equal(install.code, 1, install.out);
+	assert.equal(entry(s), undefined);
+
+	const r = await runOk(s, ["remove", "--yes"]);
+	assert.doesNotMatch(r.out, /you deleted it/);
+	assert.deepEqual(entry(s), OWN_ENTRY);
+	assert.ok(!s.exists(STATE));
+});
+
+test("an entry lost between the two claude commands is put back", async () => {
+	const { s } = await replacedEntry();
+	// As a run leaves it that is killed after `mcp remove`: nothing there, the item pending.
+	editJson(s, ".claude.json", (file) => delete file.mcpServers.fx);
+	editState(s, (record) => {
+		const item = record.items.find(
+			(i) => i.kind === "mcp" && i.target === "claude",
+		);
+		Object.assign(item, { status: "pending", before: item.prior });
+	});
+	await runOk(s, ["remove", "--yes"]);
+	assert.deepEqual(entry(s), OWN_ENTRY);
+	assert.ok(!s.exists(STATE));
+});
+
+test("a skill lost between the two renames of its swap is put back", async () => {
+	const s = sandbox();
+	s.write(`${SPECS}/SKILL.md`, "mine\n");
+	await runOk(s, ["--parts", "fx-skills", "--targets", "claude"], {
+		"skill:claude:.claude/skills/shaping-specs": "replace",
+	});
+	rmSync(s.path(SPECS), { recursive: true });
+	editState(s, (record) => {
+		const item = record.items.find((i) => i.prior.backup);
+		Object.assign(item, {
+			status: "pending",
+			before: { present: true, value: "what was there" },
+		});
+	});
+	const r = await runOk(s, ["remove", "--yes"]);
+	assert.doesNotMatch(r.out, /you deleted it/);
+	assert.equal(s.read(`${SPECS}/SKILL.md`), "mine\n");
+	assert.ok(!s.exists(STATE));
+});
+
+test("a hook and a rule that a half-done change left out are put back", async () => {
+	const hook = { type: "command", command: "echo fx", timeout: 10 };
+	const s = sandbox();
+	const settings = {
+		hooks: { SessionStart: [{ matcher: "startup", hooks: [hook] }] },
+		permissions: { ask: ["Bash(git tag:*)"] },
+	};
+	s.write(SETTINGS, JSON.stringify(settings));
+	await runOk(s, ["--parts", "fx-settings", "--targets", "claude", "--yes"]);
+	rmSync(s.path(SETTINGS));
+	editState(s, (record) => {
+		for (const item of record.items) {
+			Object.assign(item, { status: "pending", before: item.prior });
+		}
+	});
+	await runOk(s, ["remove", "--yes"]);
+	assert.deepEqual(s.json(SETTINGS), settings);
 });
 
 test("a repo link that someone pointed elsewhere stays", async () => {

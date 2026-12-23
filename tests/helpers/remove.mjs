@@ -34,9 +34,10 @@ export function conflictingValues(s) {
 			"# my own settings\nmodel = 'my-model' # mine\n",
 		)
 		.replace("[features]\n", "[features]\njs_repl = true\n");
+	// No final newline, which what is added and taken out below must not give it.
 	s.write(
 		".codex/config.toml",
-		`${config}\n[mcp_servers.ai-cortex]\ncommand = 'old-cortex' # pinned\n`,
+		`${config}\n[mcp_servers.ai-cortex]\ncommand = 'old-cortex' # pinned`,
 	);
 	const claude = s.json(".claude.json");
 	claude.mcpServers["ai-cortex"] = { command: "old-cortex", args: [] };

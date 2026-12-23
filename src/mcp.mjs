@@ -1,5 +1,6 @@
 // Reads, writes and puts back the one MCP server entry that goes by a given name, for each agent.
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { attempt, homeRelative, readManaged, writeManaged } from "./files.mjs";
 import {
@@ -571,6 +572,14 @@ export function writeEntry(ctx, io, target, name, entry) {
 	}
 
 	throw new McpError(`no such target: ${target}`);
+}
+
+// Claude Code's user-level file is never copied, so an entry from before creedify whose item
+// leaves the record is saved on its own. Returns the file, which may hold a token.
+export function keepEntry(backup, name, entry) {
+	checkName(name);
+	const text = `${JSON.stringify(entry, null, 2)}\n`;
+	return backup.write(join("claude-mcp", `${name}.json`), text);
 }
 
 // Returns nothing when the item is done with. When Claude Code could not take back some fields, the
