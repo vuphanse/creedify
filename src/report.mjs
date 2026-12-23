@@ -102,9 +102,53 @@ function commandLine({ upgradeFrom, argv }) {
 	return `${what}, run: ${argv.join(" ")}`;
 }
 
+const ERASE = "delete the record, and the cached skills in ~/.creedify/cache";
+
+function putBackLine({ item, at, seen, restore, note }) {
+	const { prior } = item;
+	switch (item.kind) {
+		case "skill":
+			if (note) return `delete the skill; ${note}`;
+			if (restore.link !== undefined) return "put back your link";
+			return restore.present ? "put back your folder" : "delete the skill";
+		case "key":
+			return prior.present
+				? `${dotted(at.path)}: ${printed(item.value)} → ${theirs(at.path, prior.value)}`
+				: `${dotted(at.path)}: remove ${printed(item.value)}`;
+		case "list":
+			return `${dotted(at.path)}: remove ${printed(at.entry)}`;
+		case "hook": {
+			const command = printed(item.value.command);
+			if (!prior.present) return `hooks.${at.hook.event}: remove ${command}`;
+			const fields = differingKeys(prior.value, item.value).join(", ");
+			return `hooks.${at.hook.event}: put back your ${command} (${fields})`;
+		}
+		case "mcp": {
+			if (!prior.present) return `remove MCP server ${item.location}`;
+			const differs = seen.present
+				? ` (differs in: ${differingFields(seen.value, prior.value).join(", ")})`
+				: "";
+			return `put back your MCP server ${item.location}${differs}`;
+		}
+		default:
+			return "remove the rules block";
+	}
+}
+
+function removalLine(change) {
+	const { op, item, note } = change;
+	if (op === "erase") return ERASE;
+	if (!item) return "delete the link";
+	if (op === "render") return "update the rules block";
+	if (op === "remove") return putBackLine(change);
+	const name = subject(change);
+	return name === null ? note : `${name}: ${note}`;
+}
+
 // The line of one change, under its file unless the file is the change.
 function previewLine(change) {
 	const { op, item, at, seen } = change;
+	if (change.removal) return removalLine(change);
 	if (op === "command") return commandLine(change);
 	if (!item) return `link to ${change.shownLink}`;
 	if (item.kind === "skill") return skillLine(change);
@@ -138,9 +182,11 @@ function previewLine(change) {
 	}
 }
 
-function commandLines({ item, commands = [] }) {
+function commandLines({ item, commands = [], removal }) {
 	return commands.map((argv) => {
-		const shown = argv[2] === "add-json" ? shownEntry(item.value) : null;
+		// A removal hands the earlier entry over as input, so no argument stands for it.
+		const shown =
+			argv[2] === "add-json" && !removal ? shownEntry(item.value) : null;
 		return `run: ${[...argv.slice(0, shown ? -1 : undefined), shown].filter(Boolean).join(" ")}`;
 	});
 }
@@ -172,10 +218,19 @@ const entryLine = ({ part, what, why, reason }) =>
 const section = (title, lines) => (lines.length ? [title, ...lines] : []);
 
 export function previewText(plan) {
-	if (!plan.changes.length) return NOTHING;
-	const parts = [{ id: "creedify", label: "creedify itself" }, ...plan.parts];
-	const groups = parts.flatMap(({ id, label }) => {
-		const changes = plan.changes.filter((change) => change.part === id);
+	// Parts that are removed may have nothing left but their record.
+	if (!plan.changes.length && !plan.removal?.parts.length) return NOTHING;
+	const parts = new Map(
+		[
+			{ id: "creedify", label: "creedify itself" },
+			...plan.parts,
+			...(plan.removal?.groups ?? []),
+		].map((part) => [part.id, part.label]),
+	);
+	const groups = [...parts].flatMap(([id, label]) => {
+		const changes = plan.changes.filter(
+			(change) => change.part === id && !change.quiet,
+		);
 		return section(`${label} (${id})`, groupLines(changes));
 	});
 	const comments = plan.changes.some((change) => change.comments);
@@ -189,7 +244,7 @@ export function previewText(plan) {
 	];
 	return [
 		"Changes:",
-		...groups,
+		...(groups.length ? groups : ["  only creedify's record changes"]),
 		...section("Skipped:", plan.skipped.map(entryLine)),
 		...section("Cannot be done:", plan.failed.map(entryLine)),
 		...section(
@@ -201,8 +256,25 @@ export function previewText(plan) {
 
 const DONE = { install: "added", update: "updated", adopt: "already there" };
 
+function removedText(change) {
+	const { op, item, where, note } = change;
+	if (op === "erase") return `deleted ${where} and the cached skills`;
+	if (!item) return `deleted the link ${where}`;
+	if (op === "render") return `updated: ${whatOf(change)}`;
+	if (op === "forget") return `left as it is: ${whatOf(change)}: ${note}`;
+	if (item.kind !== "skill") {
+		const verb = item.prior.present ? "put back" : "removed";
+		return `${verb}: ${whatOf(change)}`;
+	}
+	if (note) return `deleted the skill ${where}; ${note}`;
+	return change.restore.present
+		? `put back your skill ${where}`
+		: `deleted the skill ${where}`;
+}
+
 export function doneText(change) {
 	const { op, item } = change;
+	if (change.removal) return removedText(change);
 	if (op === "command") {
 		const verb = change.upgradeFrom ? "upgraded" : "installed";
 		return `${verb} ${change.where}: ran ${change.argv.join(" ")}`;
@@ -225,6 +297,99 @@ export function reportText({ done, skipped, failed }) {
 	];
 	return lines.join("\n");
 }
+
+// The report of a removal. Its last line says where the files it changed are as they were.
+export function removalReport({ notes, uninstall, backup, ...result }) {
+	const commands = uninstall.map((argv) => `  ${argv.join(" ")}`);
+	return [
+		reportText(result),
+		...section(
+			"Notes:",
+			notes.map((note) => `  ${note}`),
+		),
+		...section(
+			"To uninstall the CLIs, run these yourself; creedify does not run them:",
+			commands,
+		),
+		...(backup
+			? [`What this run changed or deleted is as it was in ${backup}`]
+			: []),
+	]
+		.filter(Boolean)
+		.join("\n");
+}
+
+// --- What a removal leaves, and why ---
+
+export function staysNote({ prior, origin }) {
+	if (!prior.present) return "already gone";
+	return origin === "already-there"
+		? "it was there before creedify, so it stays"
+		: "it is already as it was before creedify";
+}
+
+export const alreadyBack = ({ missing }) =>
+	`your entry is back, without ${missing.join(", ")}; the kept copy of it is dropped`;
+
+export const backupGone = (path) =>
+	`the backup of what you had (${path}) is gone, so nothing is put back`;
+
+export const stateStays =
+	"it stays, with what is left to remove; run ./install.sh remove again";
+
+// What the user had before creedify, for an item that leaves the record without it.
+function earlier({ item, at }) {
+	const { prior, kind, location, target } = item;
+	if (!prior.present) return "";
+	if (kind === "skill") {
+		if (prior.backup) {
+			return `; your folder from before creedify is in ~/${prior.backup}`;
+		}
+		return prior.link === undefined
+			? ""
+			: `; before creedify it was a link to ${prior.link}`;
+	}
+	if (kind === "key") {
+		return `; before creedify it was ${theirs(at.path, prior.value)}`;
+	}
+	if (kind === "mcp") {
+		const held =
+			target === "claude" ? ", which only ~/.creedify/state.json held" : "";
+		return `; creedify stops keeping your entry ${location} from before it${held}`;
+	}
+	return "";
+}
+
+export function leftReason(change, state) {
+	const { item, seen, where } = change;
+	if (state === "deleted") {
+		return `you deleted it, so it stays deleted${earlier(change)}`;
+	}
+	const stays = (by) => `so it stays; ${by} if you do not want it`;
+	switch (item.kind) {
+		case "skill":
+			return `you edited it since creedify installed it, ${stays("delete the folder by hand")}${earlier(change)}`;
+		case "key":
+			return `you changed it since creedify set it, ${stays("delete it by hand")}${earlier(change)}`;
+		case "hook": {
+			const fields = differingKeys(seen.value, item.value).join(", ");
+			return `your hook differs from creedify's in: ${fields}, ${stays(`delete it from ${where} by hand`)}${earlier(change)}`;
+		}
+		case "mcp": {
+			const fields = differingFields(seen.value, item.value).join(", ");
+			const by =
+				item.target === "claude"
+					? `run ${`\`claude mcp remove -s user ${item.location}\``}`
+					: `delete it from ${where} by hand`;
+			return `it differs in: ${fields} from what creedify set, ${stays(by)}${earlier(change)}`;
+		}
+		default:
+			return "you edited the block, so it is left as it is; delete it by hand, from its BEGIN line to its END line";
+	}
+}
+
+export const editedBlockReason = (rules) =>
+	`you edited the block, so it is left as it is; take these rules out by hand: ${rules.map((rule) => rule.rule).join(" / ")}`;
 
 const option = (id, label) => ({ id, label });
 

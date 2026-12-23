@@ -473,19 +473,37 @@ function deleteEntry(doc, entry) {
 	return cut(doc, entry.start, end, kept);
 }
 
+// The text without the header of `table`, the same text when there is none, or null when the
+// table holds a key.
+function withoutEmptyTable(text, table) {
+	const doc = scan(text);
+	const index = headerOf(doc, table);
+	if (index === -1) return text;
+	if (entriesOf(doc, index).length) return null;
+	const header = doc.headers[index];
+	const kept = commentOf(doc, header);
+	const start = kept ? header.start : withBlankAbove(doc, header.start);
+	return cut(doc, start, header.end, kept);
+}
+
 export function deleteToml(text, path, containers) {
 	const doc = scan(text);
 	const entry = findEntry(doc, path, true);
 	let next = entry ? deleteEntry(doc, entry) : text;
 	for (const table of containers.toReversed()) {
-		const now = scan(next);
-		const index = headerOf(now, table);
-		if (index === -1) continue;
-		if (entriesOf(now, index).length) break;
-		const header = now.headers[index];
-		const kept = commentOf(now, header);
-		const start = kept ? header.start : withBlankAbove(now, header.start);
-		next = cut(now, start, header.end, kept);
+		const without = withoutEmptyTable(next, table);
+		if (without === null) break;
+		next = without;
+	}
+	return checked(next);
+}
+
+// Removes each of `tables` that holds no key. They are all that were ever made in a file, so one
+// that stays says nothing about the others.
+export function pruneToml(text, tables) {
+	let next = text;
+	for (const table of tables.toSorted((a, b) => b.length - a.length)) {
+		next = withoutEmptyTable(next, table) ?? next;
 	}
 	return checked(next);
 }

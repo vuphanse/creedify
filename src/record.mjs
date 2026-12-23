@@ -90,10 +90,11 @@ const seen = new WeakMap();
 function createStore(ctx, bytes) {
 	const data = bytes === null ? emptyRecord() : parseRecord(bytes);
 
+	// A damaged record can hold what is no item, which must not stop the others being removed.
 	const indexOf = ({ kind, target, location }) =>
 		data.items.findIndex(
 			(item) =>
-				item.kind === kind &&
+				item?.kind === kind &&
 				item.target === target &&
 				item.location === location,
 		);
@@ -156,6 +157,13 @@ function createStore(ctx, bytes) {
 				replaceFile(stateFile(ctx), text, 0o600),
 			);
 			seen.set(store, Buffer.from(text));
+		},
+		// Deletes the record, so that the next install starts fresh.
+		discard() {
+			attempt(ctx, "delete", stateFile(ctx), () =>
+				rmSync(stateFile(ctx), { force: true }),
+			);
+			seen.set(store, null);
 		},
 	};
 	seen.set(store, bytes);

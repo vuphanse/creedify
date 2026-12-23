@@ -159,6 +159,17 @@ function prune(doc, containers) {
 	}
 }
 
+// Deletes each of `containers` that is empty. Unlike the pruning after one deletion, these need
+// not lead to one another: they are all that were ever made in a file.
+export function pruneEmpty(doc, containers) {
+	for (const path of containers.toSorted((a, b) => b.length - a.length)) {
+		const value = lookup(doc, path);
+		if (value !== undefined && isEmpty(value)) {
+			delete lookup(doc, path.slice(0, -1))[path.at(-1)];
+		}
+	}
+}
+
 export function deleteAt(doc, path, containers) {
 	const holder = lookup(doc, path.slice(0, -1));
 	if (isObject(holder) && Object.hasOwn(holder, path.at(-1))) {

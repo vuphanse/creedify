@@ -1,16 +1,38 @@
-// Makes the changes of a settled plan. Each is recorded before it is made and marked after.
-import { symlinkSync } from "node:fs";
+// Makes the changes of a settled plan. Each is recorded before it is made and marked after; one
+// that is undone is marked before and dropped after.
+import {
+	lstatSync,
+	readdirSync,
+	rmdirSync,
+	rmSync,
+	symlinkSync,
+	unlinkSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import { stageBundle } from "./bundle.mjs";
 import {
+	attempt,
 	createBackup,
 	homeRelative,
 	makeOwnFolder,
+	ownFolder,
 	readManaged,
 	writeManaged,
 } from "./files.mjs";
-import { writeEntry } from "./mcp.mjs";
-import { stageBundle } from "./bundle.mjs";
+import {
+	deleteAt,
+	getAt,
+	parseJson,
+	printJson,
+	pruneEmpty,
+	removeEntry,
+	removeHook,
+	replaceHook,
+	setAt,
+} from "./json-settings.mjs";
+import { restoreEntry, writeEntry } from "./mcp.mjs";
 import {
 	applyOrder,
 	blockText,
@@ -22,8 +44,17 @@ import {
 	reasonOf,
 	sha,
 } from "./plan.mjs";
-import { doneText, whatOf } from "./report.mjs";
-import { backupSkill, installSkill, putInPlace } from "./skills.mjs";
+import { removeBlock, writeBlock } from "./preferences/block.mjs";
+import { recordsWithout } from "./plan-block.mjs";
+import { doneText, stateStays, whatOf } from "./report.mjs";
+import {
+	backupSkill,
+	installSkill,
+	putInPlace,
+	removeSkill,
+} from "./skills.mjs";
+import { TARGETS } from "./targets.mjs";
+import { deleteToml, pruneToml, setToml } from "./toml-settings.mjs";
 import { InstallError, runInstall, stillLacking } from "./tools.mjs";
 
 // A signal that arrived while a command ran is acted on only when the event loop turns, which
@@ -71,6 +102,7 @@ const WRITES = {
 			if (found && lacksCopy) found.prior = next;
 			store.begin({ ...item, prior: next, before: change.seen });
 		}
+		noteNewFolder({ ctx, store }, dirname(place));
 		installSkill(ctx, backup, from, place, { recorded });
 		for (const item of itemsOf(change)) store.finish(item);
 	},
@@ -140,13 +172,26 @@ function blockAtItsTurn({ ctx, store, plan }, change) {
 	return recorded ? null : { ...next, op: "adopt" };
 }
 
+// A skills folder that was not there is creedify's to take away once nothing is left in it.
+function noteNewFolder({ ctx, store }, folder) {
+	if (lstatSync(folder, { throwIfNoEntry: false })) return;
+	store.data.folders = [
+		...new Set([...(store.data.folders ?? []), homeRelative(ctx, folder)]),
+	];
+	store.save();
+}
+
+function checkUnchanged(ctx, planned) {
+	if (isDeepStrictEqual(readState(ctx, planned), planned.seen)) return;
+	const command = planned.removal ? "./install.sh remove" : "./install.sh";
+	throw new PlanError(
+		`changed after the preview, so it was left as it is; run ${command} again`,
+	);
+}
+
 // Returns the change as it was made, or null when there turned out to be nothing to make.
 function make(run, planned) {
-	if (!isDeepStrictEqual(readState(run.ctx, planned), planned.seen)) {
-		throw new PlanError(
-			"changed after the preview, so it was left as it is; run ./install.sh again",
-		);
-	}
+	checkUnchanged(run.ctx, planned);
 	const kind = planned.item?.kind ?? "link";
 	const change = kind === "block" ? blockAtItsTurn(run, planned) : planned;
 	if (!change) return null;
@@ -173,6 +218,273 @@ function forgetKept(store, change) {
 		store.data.kept = kept;
 		store.save();
 	}
+}
+
+// --- Removing ---
+
+const FILE_KINDS = ["key", "list", "hook", "block"];
+
+const isToml = (file) => file.endsWith(".toml");
+
+// The text of a settings or instruction file without one item of ours, or with what was there.
+function undoText({ item, at, seen }, text) {
+	const { prior } = item;
+	if (item.kind === "block") return removeBlock(text, item.separator ?? "");
+	if (item.kind === "key" && isToml(at.file)) {
+		return prior.present
+			? setToml(text, at.path, prior.value).text
+			: deleteToml(text, at.path, []);
+	}
+	const doc = parseJson(text);
+	if (item.kind === "key") {
+		if (prior.present) setAt(doc, at.path, prior.value);
+		else deleteAt(doc, at.path, []);
+	} else if (item.kind === "list") removeEntry(doc, at.path, at.entry);
+	else {
+		const found = { ...at.hook, hook: seen.value };
+		if (prior.present) replaceHook(doc, found, prior.value);
+		else removeHook(doc, found);
+	}
+	return printJson(doc);
+}
+
+// Drops the containers creedify made that hold nothing now, and says whether the file holds
+// nothing at all.
+function tidyText(file, kind, text, containers) {
+	if (kind === "block") {
+		return { text, containers, empty: !text.replace(/^\uFEFF/, "").trim() };
+	}
+	if (isToml(file)) {
+		const next = pruneToml(text, containers);
+		const empty = !next.replace(/^\uFEFF/, "").trim();
+		return { text: next, containers, empty };
+	}
+	const doc = parseJson(text);
+	const size = () => JSON.stringify(doc.data).length;
+	const before = size();
+	pruneEmpty(doc, containers);
+	return {
+		// Printing an unchanged document again could still lay it out anew.
+		text: size() === before ? text : printJson(doc),
+		containers: containers.filter((path) => getAt(doc, path).present),
+		empty: Object.keys(doc.data).length === 0,
+	};
+}
+
+// Takes what `change` names out of its file, then what creedify made around it, and deletes a
+// file of creedify's that is left with nothing.
+function rewrite({ ctx, store, backup }, change, undo) {
+	const { item, at } = change;
+	const current = readManaged(ctx, at.file);
+	if (current === null) return;
+	const rels = [item, ...(change.also ?? [])].map(({ location }) =>
+		item.kind === "block" ? location : homeRelative(ctx, at.file),
+	);
+	const entries = rels.flatMap((rel) => store.data.files[rel] ?? []);
+	const containers = entries.flatMap((entry) =>
+		Array.isArray(entry.containers) ? entry.containers : [],
+	);
+	const undone = undo ? undoText(change, current) : current;
+	const tidy = tidyText(at.file, item.kind, undone, containers);
+	const gone = tidy.empty && entries.some((entry) => entry.created);
+	if (!gone && tidy.text !== current) {
+		writeManaged(ctx, store, backup, at.file, tidy.text);
+	}
+	if (gone) writeManaged(ctx, store, backup, at.file, null);
+	const entry = store.data.files[rels[0]];
+	if (entry && tidy.containers.length !== entry.containers?.length) {
+		entry.containers = tidy.containers;
+		store.save();
+	}
+}
+
+function removeFromFile(run, change) {
+	for (const item of itemsOf(change)) run.store.startRemoval(item);
+	rewrite(run, change, true);
+	for (const item of itemsOf(change)) run.store.drop(item);
+}
+
+const REMOVALS = {
+	skill({ ctx, store, backup }, change) {
+		const { at, item, seen, restore } = change;
+		for (const each of itemsOf(change)) store.startRemoval(each);
+		if (seen.present && seen.link === undefined) {
+			const guarded = item.guarded ?? [];
+			backup.folder(at.place, { ships: (path) => guarded.includes(path) });
+		}
+		removeSkill(ctx, at.place, restore);
+		for (const each of itemsOf(change)) store.drop(each);
+	},
+	mcp({ ctx, store, backup }, { item }) {
+		const io = { store, backup, part: item.part };
+		const { target, location, prior } = item;
+		try {
+			return restoreEntry(ctx, io, target, location, prior);
+		} catch (error) {
+			if (error.name === "McpError" && target === "claude" && prior.present) {
+				error.message +=
+					"\nRun ./install.sh remove in a plain terminal, outside a Claude Code session.";
+			}
+			throw error;
+		}
+	},
+};
+
+function renderBlock({ ctx, store, backup }, change, records) {
+	const { at, seen } = change;
+	const order = store.data.knownParts;
+	const agents = itemsOf(change).map((item) => item.target);
+	const body = blockText(ctx, { order, records }, agents);
+	const value = sha(body);
+	const items = itemsOf(change).map((item) => ({ ...item, value }));
+	for (const item of items) store.begin({ ...item, before: seen });
+	if (value !== seen.value) {
+		const { text } = writeBlock(readManaged(ctx, at.file), body);
+		writeManaged(ctx, store, backup, at.file, text);
+	}
+	for (const item of items) store.finish(item);
+}
+
+// Returns what there is to say of the item beyond that it was done.
+function unmake(run, change, records) {
+	const { op, item, seen } = change;
+	// An item that only leaves the record may never have been compared with the machine.
+	if (seen !== undefined) checkUnchanged(run.ctx, change);
+	if (op === "render") return renderBlock(run, change, records());
+	if (op === "forget") {
+		// Nothing of a block that another agent still reads is tidied away.
+		if (FILE_KINDS.includes(item.kind) && !change.quiet) {
+			rewrite(run, change, false);
+		}
+		for (const each of itemsOf(change)) run.store.drop(each);
+		return;
+	}
+	if (FILE_KINDS.includes(item.kind)) return removeFromFile(run, change);
+	return REMOVALS[item.kind](run, change);
+}
+
+function dropNewFolders({ ctx, store }) {
+	const known = TARGETS.map((target) => target.skillsDir.slice("~/".length));
+	const made = Array.isArray(store.data.folders) ? store.data.folders : [];
+	const kept = made.filter((rel) => {
+		if (!known.includes(rel)) return true;
+		try {
+			const path = join(ctx.home, rel);
+			if (readdirSync(path).length) return true;
+			rmdirSync(path);
+			return false;
+		} catch (error) {
+			return error.code !== "ENOENT";
+		}
+	});
+	if (kept.length !== made.length) {
+		store.data.folders = kept;
+		store.save();
+	}
+}
+
+// The records of the parts that are gone, and the commands that would uninstall their CLIs.
+function dropParts(store, { parts, targets }, broken) {
+	const after = recordsWithout(store.data.parts, parts, targets);
+	const gone = [];
+	for (const id of parts) {
+		if (broken.has(id) || !after[id]) continue;
+		const left = store.data.items.some((item) => item?.part === id);
+		if (left || after[id].targets.length) {
+			store.data.parts[id] = after[id];
+		} else {
+			gone.push(after[id]);
+			delete store.data.parts[id];
+		}
+	}
+	store.save();
+	const used = Object.values(store.data.parts).map(({ uninstall }) =>
+		JSON.stringify(uninstall),
+	);
+	const commands = gone
+		.map(({ uninstall }) => JSON.stringify(uninstall))
+		.filter((command) => command !== "null" && !used.includes(command));
+	return [...new Set(commands)].map((command) => JSON.parse(command));
+}
+
+// Creedify's own link and record, which go only when nothing is left that they serve.
+function forgetAll(run, own, done, skipped, failed) {
+	const { ctx, store } = run;
+	if (!own.some((change) => change.op === "erase")) return;
+	if (store.data.items.length || failed.length) {
+		const what = "~/.creedify/state.json";
+		skipped.push({ part: "creedify", what, why: stateStays });
+		return;
+	}
+	for (const change of own) {
+		try {
+			if (change.op === "erase") {
+				const cache = join(ownFolder(ctx), "cache");
+				attempt(ctx, "delete", cache, () =>
+					rmSync(cache, { recursive: true, force: true }),
+				);
+				store.discard();
+			} else {
+				checkUnchanged(ctx, change);
+				attempt(ctx, "delete", change.at.path, () =>
+					unlinkSync(change.at.path),
+				);
+			}
+			done.push({ part: change.part, text: doneText(change) });
+		} catch (error) {
+			const reason = `${change.where}: ${reasonOf(error)}`;
+			failed.push({ part: change.part, reason });
+			return;
+		}
+	}
+}
+
+async function applyRemoval(run, plan, { done, skipped, failed }) {
+	const { store } = run;
+	const changes = plan.changes.filter((change) => change.removal);
+	const isOwn = (change) => !change.item;
+	const isRender = (change) => change.op === "render";
+	const notes = [];
+	// A failed action stops its part, and the others go on.
+	const broken = new Set();
+	// The parts whose records stay as they are.
+	const staying = () => new Set([...broken, ...plan.removal.held]);
+	const records = () =>
+		recordsWithout(
+			store.data.parts,
+			plan.removal.parts.filter((id) => !staying().has(id)),
+			plan.removal.targets,
+		);
+	const ordered = [
+		...changes.filter((change) => !isOwn(change) && !isRender(change)),
+		// Written last, from the parts that are gone by then.
+		...changes.filter(isRender),
+	];
+	for (const change of ordered) {
+		if (broken.has(change.part) && !isRender(change)) continue;
+		await letSignalsIn();
+		try {
+			const left = unmake(run, change, records);
+			if (left?.missing) {
+				notes.push(left.note, "The next ./install.sh remove clears it.");
+			} else if (!change.quiet) {
+				done.push({ part: change.part, text: doneText(change) });
+			}
+		} catch (error) {
+			const reason = `${whatOf(change)}: ${reasonOf(error)}`;
+			failed.push({ part: change.part, reason });
+			// A block that was not written keeps the rules, so their parts must stay on record.
+			const owners = isRender(change)
+				? plan.removal.parts.filter((id) => store.data.parts[id]?.rules.length)
+				: [change.part];
+			for (const id of owners) broken.add(id);
+		}
+	}
+	await letSignalsIn();
+	dropNewFolders(run);
+	const uninstall = dropParts(store, plan.removal, staying());
+	forgetAll(run, changes.filter(isOwn), done, skipped, failed);
+	return { notes, uninstall };
 }
 
 const sameItem = (a, b) =>
@@ -248,6 +560,11 @@ export async function applyPlan(ctx, store, plan) {
 		),
 	);
 	recordRun(store, plan);
+	// What is removed goes first, so that the install sees the places it frees.
+	const removed = plan.removal
+		? await applyRemoval(run, plan, { done, skipped, failed })
+		: { notes: [], uninstall: [] };
+	const changes = plan.changes.filter((change) => !change.removal);
 
 	const apply = async (id, changes) => {
 		for (const change of changes) {
@@ -269,8 +586,8 @@ export async function applyPlan(ctx, store, plan) {
 		store.save();
 	};
 	const isBlock = (change) => change.item?.kind === "block";
-	const blocks = plan.changes.filter(isBlock);
-	const others = plan.changes.filter(
+	const blocks = changes.filter(isBlock);
+	const others = changes.filter(
 		(change) => !isBlock(change) && change.op !== "command",
 	);
 	const of = (id, changes) => changes.filter((change) => change.part === id);
@@ -329,10 +646,12 @@ export async function applyPlan(ctx, store, plan) {
 	await letSignalsIn();
 
 	// A part that left nothing behind must not count as installed.
-	const present = new Set(store.data.items.map((item) => item.part));
+	const present = new Set(store.data.items.map((item) => item?.part));
 	for (const id of broken) {
 		if (!installed.has(id) && !present.has(id)) delete store.data.parts[id];
 	}
-	store.save();
-	return { done, skipped, failed };
+	// Saving would bring a deleted record back.
+	if (store.exists) store.save();
+	const backup = run.backup.dir && ctx.tilde(run.backup.dir);
+	return { done, skipped, failed, backup, ...removed };
 }

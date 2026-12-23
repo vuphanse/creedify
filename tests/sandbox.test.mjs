@@ -348,8 +348,8 @@ process.stdout.write(String(first !== s.corpus.head()) + "\\n");
 test("run calls main in-process and returns what it printed", async () => {
 	const s = sandbox();
 	const r = await s.run(["remove", "--yes"]);
-	assert.equal(r.code, 2);
-	assert.match(r.out, /not available yet/);
+	assert.equal(r.code, 0);
+	assert.match(r.out, /Nothing is installed/);
 	assert.deepEqual(r.asked, []);
 	assert.equal(r.plan, null);
 });

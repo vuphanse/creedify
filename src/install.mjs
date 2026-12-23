@@ -186,15 +186,10 @@ async function steps(command, ctx) {
 		for (const note of plan.notes) ctx.out(note);
 	}
 	if (nothing || command.dryRun) return exitCode(plan);
-	if (!command.yes) {
-		const text = plan.changes.length
-			? "Apply these changes?"
-			: "Remember these answers?";
-		if (!(await ctx.prompter.confirm(text))) {
-			ctx.out("Nothing was changed.");
-			return exitCode(plan);
-		}
-	}
+	const question = plan.changes.length
+		? "Apply these changes?"
+		: "Remember these answers?";
+	if (!(await confirmed(command, ctx, question))) return exitCode(plan);
 
 	const result = await withLock(ctx, async () => {
 		const locked = reopenRecord(ctx, store);
@@ -206,10 +201,19 @@ async function steps(command, ctx) {
 	return exitCode(result);
 }
 
-export async function install(command, ctx) {
+// The last word before anything changes, which --yes gives.
+export async function confirmed(command, ctx, text) {
+	if (command.yes || (await ctx.prompter.confirm(text))) return true;
+	ctx.out("Nothing was changed.");
+	return false;
+}
+
+// What every command that changes the machine does around its own steps. `verb` says what
+// --yes would do without asking.
+export async function runCommand(command, ctx, verb, work) {
 	if (!command.yes && !ctx.isTTY) {
 		ctx.out(
-			"creedify: there is no terminal to ask in; run it with --yes to install without questions",
+			`creedify: there is no terminal to ask in; run it with --yes to ${verb} without questions`,
 		);
 		return 2;
 	}
@@ -220,7 +224,7 @@ export async function install(command, ctx) {
 		);
 	}
 	try {
-		return await steps(command, ctx);
+		return await work(command, ctx);
 	} catch (error) {
 		if (error.name !== "SelectionError" && !REPORTED.includes(error.name)) {
 			throw error;
@@ -229,3 +233,6 @@ export async function install(command, ctx) {
 		return error.name === "SelectionError" ? error.code : 1;
 	}
 }
+
+export const install = (command, ctx) =>
+	runCommand(command, ctx, "install", steps);

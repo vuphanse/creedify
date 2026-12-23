@@ -70,10 +70,3 @@ test("main answers a wrong command line with the reason and 2", async () => {
 	assert.match(r.lines.join("\n"), /--nope/);
 	assert.match(r.lines.join("\n"), /Usage: \.\/install\.sh/);
 });
-
-test("main says an action it cannot do yet is not available", async () => {
-	const r = await runMain(["remove"]);
-	assert.equal(r.code, 2);
-	assert.equal(r.lines.length, 1);
-	assert.match(r.lines[0], /remove.*not available yet/i);
-});

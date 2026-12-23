@@ -174,6 +174,48 @@ export function sandbox({
 			);
 		},
 
+		// The bytes of every file under one folder of home, by path from home.
+		filesUnder(folder) {
+			const base = join(home, folder);
+			if (!existsSync(base)) return {};
+			return Object.fromEntries(
+				walk(base)
+					.filter((path) => lstatSync(path).isFile())
+					.map((path) => [relative(home, path), readFileSync(path, "utf8")]),
+			);
+		},
+		// What the skills folders hold, links and empty folders included.
+		skillFolders() {
+			return TARGETS.flatMap(({ skillsDir }) => {
+				const base = join(home, skillsDir.slice(2));
+				if (!existsSync(base)) return [];
+				return walk(base).map((path) => {
+					const stat = lstatSync(path);
+					const content = stat.isFile()
+						? readFileSync(path, "utf8")
+						: stat.isSymbolicLink()
+							? `-> ${readlinkSync(path)}`
+							: "folder";
+					return [relative(home, path), content];
+				});
+			});
+		},
+		// What can be read under home, to compare before an install and after its removal.
+		contents() {
+			const files = {};
+			for (const [rel, state] of Object.entries(s.snapshot())) {
+				if (!state.startsWith("file ") || state.endsWith(" unreadable")) {
+					continue;
+				}
+				files[rel] = s.read(rel);
+			}
+			return {
+				...files,
+				skillFolders: s.skillFolders(),
+				localDocs: s.filesUnder(".creedify/local-docs"),
+			};
+		},
+
 		calls(cmd) {
 			return readCalls(root).filter((call) => !cmd || call.cmd === cmd);
 		},

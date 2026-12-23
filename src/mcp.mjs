@@ -223,6 +223,9 @@ function reached(live, side) {
 	return missing?.every((field) => dropped.includes(field)) ? missing : null;
 }
 
+// Whether Claude Code's live entry is `prior` as far as the command could ever make it.
+export const cameBack = (live, prior) => reached(live, prior) !== null;
+
 // What the user can run when the entry to go back to is not in place.
 function byHand(name, entry, occupied) {
 	const dropped = claudeWouldDrop(entry);

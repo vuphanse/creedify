@@ -10,6 +10,27 @@ import {
 } from "./preferences/layers.mjs";
 import { TARGETS } from "./targets.mjs";
 
+// The records as they are once these parts are gone from these agents, or from all for null.
+export function recordsWithout(records, parts, targets) {
+	const left = { ...records };
+	for (const id of parts) {
+		if (!left[id]) continue;
+		const kept = targets
+			? left[id].targets.filter((target) => !targets.includes(target))
+			: [];
+		left[id] = { ...left[id], targets: kept };
+	}
+	return left;
+}
+
+// The rules that these parts gave a block which these agents read.
+export const rulesOf = (records, parts, targets) =>
+	parts.flatMap((id) =>
+		targets.some((target) => records[id]?.targets.includes(target))
+			? records[id].rules
+			: [],
+	);
+
 // The block for agents that read one instruction file, from the rules of the parts whose records
 // name one of them: in the order of the list, then those no longer listed.
 export function blockText(ctx, { order, records }, targets) {
