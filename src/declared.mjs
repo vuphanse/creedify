@@ -1,5 +1,6 @@
-// The items that a part's definition asks for, found without looking at the machine. Skills are
-// apart: which part supplies one is settled with them.
+// What a part's definition asks for, found without looking at the machine. Which of two parts
+// supplies a skill is settled elsewhere.
+import { basename } from "node:path";
 import { homeRelative } from "./files.mjs";
 import { matcherKey } from "./json-settings.mjs";
 import { TARGETS } from "./targets.mjs";
@@ -47,9 +48,27 @@ export function declaredItems(ctx, part, targets) {
 	return found;
 }
 
+// `staged` is what the part's CLI wrote in this run, if it has been run.
+function declaresSkill(part, { target, location, source }, staged) {
+	const name = basename(location);
+	if (
+		part.skills.some(
+			(skill) => skill.name === name && skill.targets.includes(target),
+		)
+	) {
+		return true;
+	}
+	if (!part.skillCommand) return false;
+	const listed = staged?.get(target);
+	// What a CLI writes is not known until it has been run.
+	return listed ? listed.has(name) : source === "bundle";
+}
+
 // Whether the definition of `part` asks for this item, the rules block included.
-export function declares(ctx, part, { kind, target, location }) {
+export function declares(ctx, part, item, staged) {
+	const { kind, target, location } = item;
 	if (!part.targets.includes(target)) return false;
+	if (kind === "skill") return declaresSkill(part, item, staged);
 	if (kind === "block") {
 		const { instructions } = TARGETS.find((t) => t.id === target);
 		return part.rendersRules && location === instructions.slice("~/".length);

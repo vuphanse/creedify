@@ -1,8 +1,12 @@
 // What making a change and undoing one both need.
+import { lstatSync } from "node:fs";
+import { dirname } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import { homeRelative } from "./files.mjs";
 import { sameEntry } from "./mcp.mjs";
 import { PlanError, readState } from "./plan.mjs";
+import { backupSkill, installSkill } from "./skills.mjs";
 
 // A signal that arrived while a command ran is acted on only when the event loop turns, which
 // this lets it do before anything else is changed.
@@ -20,6 +24,38 @@ export const findItem = (store, { kind, target, location }) =>
 	);
 
 export const itemsOf = ({ item, also = [] }) => [item, ...also];
+
+// A skills folder that was not there is creedify's to take away once nothing is left in it.
+function noteNewFolder({ ctx, store }, folder) {
+	if (lstatSync(folder, { throwIfNoEntry: false })) return;
+	store.data.folders = [
+		...new Set([...(store.data.folders ?? []), homeRelative(ctx, folder)]),
+	];
+	store.save();
+}
+
+// Copies a skill to its place and records each item of it.
+export function writeSkill({ ctx, store, backup }, change) {
+	const { from, place, recorded } = change.at;
+	const kept = backupSkill(ctx, backup, from, place, { recorded });
+	const backupPath = kept && homeRelative(ctx, kept);
+	let prior = { present: false };
+	if (change.seen.link !== undefined) prior = change.seen;
+	else if (backupPath) prior = { present: true, backup: backupPath };
+
+	for (const item of itemsOf(change)) {
+		const earlier = findItem(store, item)?.prior ?? item.prior;
+		// A folder that was already there was never copied, and is about to be replaced.
+		const lacksCopy = earlier?.present && !earlier.backup && !earlier.link;
+		const next = lacksCopy ? prior : (earlier ?? prior);
+		const found = findItem(store, item);
+		if (found && lacksCopy) found.prior = next;
+		store.begin({ ...item, prior: next, before: change.seen });
+	}
+	noteNewFolder({ ctx, store }, dirname(place));
+	installSkill(ctx, backup, from, place, { recorded });
+	for (const item of itemsOf(change)) store.finish(item);
+}
 
 // A Codex entry is read with its text, whose final newline another change to the file can take.
 const sameState = ({ item }, a, b) =>

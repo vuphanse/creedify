@@ -5,7 +5,7 @@ import { declaredItems, declares } from "./declared.mjs";
 import { ownFolder } from "./files.mjs";
 import { legacyNote, proposeBlock, recordsWithout } from "./plan-block.mjs";
 import { emptyOut, proposeItem, readState, reasonOf } from "./plan-item.mjs";
-import { planRemoval, unticked } from "./plan-removal.mjs";
+import { planRemoval, recordedHeir, unticked } from "./plan-removal.mjs";
 import {
 	proposeSkill,
 	rank,
@@ -89,6 +89,11 @@ function partRecord(store, part, targets) {
 		requires: part.requires,
 		uninstall: part.cli?.uninstall ?? null,
 		rules: part.rules,
+		// What a later run needs to know of a part whose definition it may not have.
+		extra: part.source === "extra",
+		corpusSkills: part.skills
+			.filter((skill) => skill.from === "corpus")
+			.map(({ name, targets }) => ({ name, targets })),
 	};
 }
 
@@ -246,6 +251,17 @@ function givenUp(ctx, store, goes) {
 	return new Set([...places].filter(([, all]) => all).map(([place]) => place));
 }
 
+// The items of these parts, on these agents, that their definitions no longer ask for.
+function undeclared(ctx, store, parts, targets, bundles) {
+	return new Set(
+		store.data.items.filter((item) => {
+			const part = parts.find(({ id }) => id === item?.part);
+			if (!part || !targets.includes(item.target)) return false;
+			return !declares(ctx, part, item, bundles.get(part.id)?.skills);
+		}),
+	);
+}
+
 // The record as it is once the items that go are gone.
 function recordAfter(store, { goes, drop }) {
 	const data = {
@@ -292,13 +308,19 @@ export function makePlan({
 		parts.filter((part) => selection.install.includes(part.id)),
 	);
 	const gone = unticked(store, selection.remove);
+	// A part whose needs or CLI fail it says nothing of what it declares.
+	const speaking = chosen.filter(
+		(part) => !unmet.has(part.id) && !bundles.get(part.id)?.error,
+	);
+	const dropped = undeclared(ctx, store, speaking, selection.targets, bundles);
+	const goes = (item) => gone.goes(item) || dropped.has(item);
 	const world = {
 		ctx,
-		store: recordAfter(store, gone),
+		store: recordAfter(store, { goes, drop: gone.drop }),
 		parts,
 		corpus,
 		bundles,
-		handled: givenUp(ctx, store, gone.goes),
+		handled: givenUp(ctx, store, goes),
 		// Filled with the remembered answers that the machine has made needless.
 		stale: new Set(),
 	};
@@ -322,11 +344,25 @@ export function makePlan({
 	} while (failed.size !== failures);
 	const { planned, records, notes, renderers, renders, sources } = result;
 	addInstalls(planned, installs);
+	// A part that failed keeps what it has.
+	const removed = (item) =>
+		gone.goes(item) || (dropped.has(item) && !failed.has(item.part));
+	const supplier = (change) => {
+		const found = sources.get(realPlace(ctx, change.at.place));
+		const id = found?.part.id;
+		if (!found || id === change.item.part || failed.has(id)) return null;
+		return { part: id, source: found.source, from: found.from };
+	};
+	const stays = (id) => !chosen.some((part) => part.id === id);
 	const removal =
-		Object.keys(gone.drop).length || store.data.items.some(gone.goes)
+		Object.keys(gone.drop).length || store.data.items.some(removed)
 			? planRemoval(ctx, store, {
-					...gone,
+					goes: removed,
+					drop: gone.drop,
 					renders,
+					heir: (change) =>
+						supplier(change) ??
+						recordedHeir(ctx, store, gone.drop, corpus.dir, change, stays),
 					command: "./install.sh",
 				})
 			: null;

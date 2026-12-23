@@ -264,6 +264,8 @@ test("a confirmed run records the parts and links the clone", async () => {
 		requires: ["fx-skills"],
 		uninstall: null,
 		rules: [],
+		extra: false,
+		corpusSkills: [],
 	});
 	assert.ok(items(s).every((item) => item.status === "done" && item.origin));
 	assert.deepEqual(

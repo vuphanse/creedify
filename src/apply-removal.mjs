@@ -1,7 +1,12 @@
 // Undoes the items that a plan removes. Each is marked before it is undone and dropped after.
 import { readdirSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { checkUnchanged, itemsOf, letSignalsIn } from "./apply-shared.mjs";
+import {
+	checkUnchanged,
+	itemsOf,
+	letSignalsIn,
+	writeSkill,
+} from "./apply-shared.mjs";
 import {
 	attempt,
 	homeRelative,
@@ -171,6 +176,15 @@ function unmake(run, change, records) {
 	// An item that only leaves the record may never have been compared with the machine.
 	if (seen !== undefined) checkUnchanged(run, change);
 	if (op === "render") return renderBlock(run, change, records());
+	if (op === "hand") {
+		if (seen.value !== item.value) return writeSkill(run, change);
+		// The same bytes: only the record changes.
+		for (const each of itemsOf(change)) {
+			run.store.begin({ ...each, before: seen });
+			run.store.finish(each);
+		}
+		return;
+	}
 	if (op === "forget") {
 		// Nothing of a block that another agent still reads is tidied away.
 		if (FILE_KINDS.includes(item.kind) && !change.quiet) {

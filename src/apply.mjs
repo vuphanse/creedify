@@ -1,6 +1,5 @@
 // Makes the changes of a settled plan. Each is recorded before it is made and marked after.
-import { lstatSync, symlinkSync } from "node:fs";
-import { dirname } from "node:path";
+import { symlinkSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { applyRemoval } from "./apply-removal.mjs";
 import {
@@ -8,6 +7,7 @@ import {
 	findItem,
 	itemsOf,
 	letSignalsIn,
+	writeSkill,
 } from "./apply-shared.mjs";
 import { stageBundle } from "./bundle.mjs";
 import {
@@ -28,7 +28,7 @@ import {
 	sha,
 } from "./plan.mjs";
 import { doneText, whatOf } from "./report.mjs";
-import { backupSkill, installSkill, putInPlace } from "./skills.mjs";
+import { putInPlace } from "./skills.mjs";
 import { InstallError, runInstall, stillLacking } from "./tools.mjs";
 
 // An adopted item is as the machine has it, so only the record changes.
@@ -42,27 +42,7 @@ function adopt({ store }, change) {
 }
 
 const WRITES = {
-	skill({ ctx, store, backup }, change) {
-		const { from, place, recorded } = change.at;
-		const kept = backupSkill(ctx, backup, from, place, { recorded });
-		const backupPath = kept && homeRelative(ctx, kept);
-		let prior = { present: false };
-		if (change.seen.link !== undefined) prior = change.seen;
-		else if (backupPath) prior = { present: true, backup: backupPath };
-
-		for (const item of itemsOf(change)) {
-			const earlier = findItem(store, item)?.prior ?? item.prior;
-			// A folder that was already there was never copied, and is about to be replaced.
-			const lacksCopy = earlier?.present && !earlier.backup && !earlier.link;
-			const next = lacksCopy ? prior : (earlier ?? prior);
-			const found = findItem(store, item);
-			if (found && lacksCopy) found.prior = next;
-			store.begin({ ...item, prior: next, before: change.seen });
-		}
-		noteNewFolder({ ctx, store }, dirname(place));
-		installSkill(ctx, backup, from, place, { recorded });
-		for (const item of itemsOf(change)) store.finish(item);
-	},
+	skill: writeSkill,
 	mcp({ ctx, store, backup }, { item, part }) {
 		const io = { store, backup, part };
 		writeEntry(ctx, io, item.target, item.location, item.value);
@@ -127,15 +107,6 @@ function blockAtItsTurn({ ctx, store, plan }, change) {
 		return found?.status === "done" && found.value === value;
 	});
 	return recorded ? null : { ...next, op: "adopt" };
-}
-
-// A skills folder that was not there is creedify's to take away once nothing is left in it.
-function noteNewFolder({ ctx, store }, folder) {
-	if (lstatSync(folder, { throwIfNoEntry: false })) return;
-	store.data.folders = [
-		...new Set([...(store.data.folders ?? []), homeRelative(ctx, folder)]),
-	];
-	store.save();
 }
 
 // Returns the change as it was made, or null when there turned out to be nothing to make.

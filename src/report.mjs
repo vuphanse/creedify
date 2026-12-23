@@ -107,10 +107,11 @@ const ERASE = "delete the record, and the cached skills in ~/.creedify/cache";
 function putBackLine({ item, at, seen, restore, note }) {
 	const { prior } = item;
 	switch (item.kind) {
-		case "skill":
-			if (note) return `delete the skill; ${note}`;
-			if (restore.link !== undefined) return "put back your link";
-			return restore.present ? "put back your folder" : "delete the skill";
+		case "skill": {
+			let line = restore.present ? "put back your folder" : "delete the skill";
+			if (restore.link !== undefined) line = "put back your link";
+			return note ? `${line}; ${note}` : line;
+		}
 		case "key":
 			return prior.present
 				? `${dotted(at.path)}: ${printed(item.value)} → ${theirs(at.path, prior.value)}`
@@ -140,6 +141,11 @@ function removalLine(change) {
 	if (op === "erase") return ERASE;
 	if (!item) return "delete the link";
 	if (op === "render") return "update the rules block";
+	if (op === "hand") {
+		return change.seen.value === item.value
+			? `${item.part} now supplies it; nothing is copied`
+			: `update to the copy of ${item.part}, which now supplies it`;
+	}
 	if (op === "remove") return putBackLine(change);
 	const name = subject(change);
 	return name === null ? note : `${name}: ${note}`;
@@ -263,14 +269,18 @@ function removedText(change) {
 	if (!item) return `deleted the link ${where}`;
 	if (op === "render") return `updated: ${whatOf(change)}`;
 	if (op === "forget") return `left as it is: ${whatOf(change)}: ${note}`;
+	if (op === "hand") {
+		const verb = change.seen.value === item.value ? "kept" : "updated";
+		return `${verb} the skill ${where}, which now belongs to ${item.part}`;
+	}
 	if (item.kind !== "skill") {
 		const verb = item.prior.present ? "put back" : "removed";
 		return `${verb}: ${whatOf(change)}`;
 	}
-	if (note) return `deleted the skill ${where}; ${note}`;
-	return change.restore.present
+	const line = change.restore.present
 		? `put back your skill ${where}`
 		: `deleted the skill ${where}`;
+	return note ? `${line}; ${note}` : line;
 }
 
 export function doneText(change) {
@@ -331,6 +341,8 @@ export function staysNote({ prior, origin }) {
 
 export const alreadyBack = ({ missing }) =>
 	`your entry is back, without ${missing.join(", ")}; the kept copy of it is dropped`;
+
+export const broughtBack = "the next ./install.sh brings the corpus copy";
 
 export const backupGone = (path) =>
 	`the backup of what you had (${path}) is gone, so nothing is put back`;

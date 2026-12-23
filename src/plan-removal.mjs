@@ -2,6 +2,7 @@
 import { lstatSync, readlinkSync } from "node:fs";
 import { basename, isAbsolute, join, normalize } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { cachedCorpus } from "./corpus.mjs";
 import { guardPath, ownFolder } from "./files.mjs";
 import { cameBack, sameEntry } from "./mcp.mjs";
 import { blockText, recordsWithout, rulesOf } from "./plan-block.mjs";
@@ -18,13 +19,14 @@ import { installedAgents, recordedIds } from "./record.mjs";
 import {
 	alreadyBack,
 	backupGone,
+	broughtBack,
 	editedBlockReason,
 	leftReason,
 	staysNote,
 	whatOf,
 	willBeSaved,
 } from "./report.mjs";
-import { readSkill } from "./skills.mjs";
+import { readSkill, readSource } from "./skills.mjs";
 import { TARGETS } from "./targets.mjs";
 
 const targetOf = (id) => TARGETS.find((target) => target.id === id);
@@ -273,12 +275,83 @@ function shared(ctx, out, changes, kind, keyOf) {
 	return [...groups.values()];
 }
 
+// The last part in the list that is installed on the agent, stays, and by its record declares
+// this skill of the corpus. With `missing` when the corpus at `corpusDir` cannot give it.
+export function recordedHeir(
+	ctx,
+	store,
+	drop,
+	corpusDir,
+	{ item },
+	eligible = () => true,
+) {
+	const { data } = store;
+	const { target, location } = item;
+	const name = basename(location);
+	const goes = (id) => id in drop && (drop[id]?.includes(target) ?? true);
+	const part = data.knownParts.findLast(
+		(id) =>
+			id !== item.part &&
+			eligible(id) &&
+			!goes(id) &&
+			installedAgents(data, id).includes(target) &&
+			data.parts[id]?.corpusSkills?.some(
+				(skill) => skill.name === name && skill.targets.includes(target),
+			),
+	);
+	if (!part) return null;
+	const from = corpusDir && join(corpusDir, "skills", name);
+	try {
+		readSource(ctx, from);
+	} catch {
+		return { part, missing: true };
+	}
+	return { part, source: "corpus", from };
+}
+
+// Gives a skill that another part also declares to that part, so that it is not deleted: the
+// part's copy takes its place, and what was there before creedify stays on record.
+function handOver(ctx, out, change, next) {
+	change.seen = readState(ctx, change);
+	const state = classify(ctx, change);
+	const { item } = change;
+	// A folder that was only ever recorded is still creedify's to hand on.
+	const adopted =
+		state === "same" &&
+		isUncopied(item, item.prior) &&
+		change.seen.present &&
+		holder(ctx, change)(item.value);
+	if (state !== "undo" && !adopted) return false;
+
+	const { hash, guarded } = readSource(ctx, next.from);
+	const itemOf = ({ kind, target, location }) => ({
+		kind,
+		target,
+		location,
+		part: next.part,
+		source: next.source,
+		value: hash,
+		guarded,
+	});
+	const handed = {
+		removal: true,
+		op: "hand",
+		part: next.part,
+		target: change.target,
+		item: itemOf(item),
+		also: change.also.map(itemOf),
+		where: change.where,
+		at: { ...change.at, from: next.from },
+	};
+	handed.seen = readState(ctx, handed);
+	out.changes.push(handed);
+	return true;
+}
+
 // Two agents' skills folders can be one. It is left to the agent that still has it, and put
 // back a single time when the last one goes.
-function planSkills(ctx, out, changes, goes) {
+function planSkills(ctx, out, changes, { goes, heir }) {
 	const keyOf = ({ at }) => realPlace(ctx, at.place);
-	// A skill that another installed part also declares is freed here; that part's copy comes
-	// with its next install.
 	for (const group of shared(ctx, out, changes, "skill", keyOf)) {
 		const going = group.filter(({ item }) => goes(item));
 		if (!going.length) continue;
@@ -287,9 +360,16 @@ function planSkills(ctx, out, changes, goes) {
 			continue;
 		}
 		const [first] = going;
-		guarded(out, first.item, () =>
-			planItem(ctx, out, { ...first, also: alsoOf(going) }),
-		);
+		guarded(out, first.item, () => {
+			const change = { ...first, also: alsoOf(going) };
+			const next = heir(change);
+			if (next && !next.missing && handOver(ctx, out, change, next)) return;
+			planItem(ctx, out, change);
+			const planned = out.changes.at(-1);
+			if (next?.missing && planned?.op === "remove") {
+				planned.note = [planned.note, broughtBack].filter(Boolean).join("; ");
+			}
+		});
 	}
 }
 
@@ -423,6 +503,9 @@ export function planRemoval(ctx, store, choose) {
 			(named ?? recordedIds(store)).map((id) => [id, targets]),
 		),
 		renders = new Set(),
+		// Without the corpus of a run, only the cached one can give a skill to another part.
+		heir = (change) =>
+			recordedHeir(ctx, store, drop, cachedCorpus(ctx), change),
 		// Without names, `remove` would take everything, so targets alone point to the install.
 		command = choose && !named ? "./install.sh" : removeCommand(named),
 	} = choose ?? {};
@@ -441,7 +524,7 @@ export function planRemoval(ctx, store, choose) {
 		if (["skill", "block"].includes(change.item.kind)) continue;
 		guarded(out, change.item, () => planItem(ctx, out, change));
 	}
-	planSkills(ctx, out, located, goes);
+	planSkills(ctx, out, located, { goes, heir });
 	planBlocks(ctx, out, store, located, { drop, goes, renders });
 	if (!choose) planOwn(ctx, out, store);
 

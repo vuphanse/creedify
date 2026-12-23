@@ -378,18 +378,17 @@ test("an agent that a definition drops loses the part's rules once", async () =>
 	assert.deepEqual(rulesIn(s, CODEX_BLOCK), ["from-skills"]);
 	s.editPart("fx-skills", (part) => (part.targets = ["claude"]));
 	const claudeBlock = under(s.snapshot(), BLOCK);
-	const skills = under(s.snapshot(), ".codex/skills");
 	const r = await s.run(run);
 	assert.equal(r.code, 0, r.out);
 	assert.match(r.out, /AGENTS\.md: update the rules block/);
 	assert.equal(rulesIn(s, CODEX_BLOCK), null);
 	assert.deepEqual(partTargets(s, "fx-skills"), ["claude"]);
 	assert.deepEqual(under(s.snapshot(), BLOCK), claudeBlock);
-	// What else the part has on that agent stays, and stays recorded.
-	assert.deepEqual(under(s.snapshot(), ".codex/skills"), skills);
+	// What else the part put there is no longer declared, so it goes too.
+	assert.ok(!s.exists(".codex/skills/shaping-specs"));
 	assert.equal(
 		items(s, "skill").filter((item) => item.target === "codex").length,
-		2,
+		0,
 	);
 	const unchanged = await s.run(run);
 	assert.match(unchanged.out, /^Nothing to change\.$/m);
