@@ -226,18 +226,21 @@ export function readManaged(ctx, path) {
 	return text;
 }
 
-function refuseCredentials(ctx, path, parts = [basename(path)]) {
+function refuseCredentials(ctx, path, ships, parts = [basename(path)]) {
 	const stat = lstatSync(path);
 	if (stat.isDirectory()) {
 		for (const name of readdirSync(path)) {
-			refuseCredentials(ctx, join(path, name), [...parts, name]);
+			refuseCredentials(ctx, join(path, name), ships, [...parts, name]);
 		}
 		return;
 	}
 	const link = stat.isSymbolicLink();
+	const inside = parts.slice(1).join("/");
+	const shipped = inside !== "" && ships(inside);
 	const secret =
-		mayHoldCredential(parts, { link }) ||
-		(!link && sameAsCredential(ctx, path));
+		(!shipped && mayHoldCredential(parts, { link })) ||
+		// A shipped path is let past by name only, so where it leads still counts, a link included.
+		((shipped || !link) && sameAsCredential(ctx, path));
 	if (secret) {
 		throw new ProtectedFileError(
 			`${shown(ctx, path)} may hold a credential, which creedify never copies`,
@@ -307,7 +310,9 @@ export function createBackup(ctx) {
 				),
 			);
 		},
-		folder(path) {
+		// `ships` says whether the skill itself has a file at a path, given from the folder with
+		// forward slashes. The name of such a file is no reason to refuse it.
+		folder(path, { ships = () => false } = {}) {
 			const given = resolve(path);
 			return attempt(ctx, "back up", path, () =>
 				keep(
@@ -316,7 +321,7 @@ export function createBackup(ctx) {
 					join(follow(ctx, dirname(given)), basename(given)),
 					() => {
 						if (!present(given)) return null;
-						refuseCredentials(ctx, given);
+						refuseCredentials(ctx, given, ships);
 						return given;
 					},
 					(from, to) =>

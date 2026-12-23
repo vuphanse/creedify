@@ -8,6 +8,7 @@ import {
 	readdirSync,
 	readFileSync,
 	readlinkSync,
+	rmSync,
 	statSync,
 	symlinkSync,
 	writeFileSync,
@@ -179,13 +180,15 @@ test("a folder that is itself a link is kept as a link", () => {
 });
 
 test("a folder holding a credential file is not copied at all", () => {
+	const secondNameOf = (secret) => (s) => {
+		s.write(secret, "marker");
+		linkSync(s.path(secret), s.path(".claude/skills/own/x.md"));
+	};
 	for (const plant of [
 		(s) => s.write(".claude/skills/own/auth.json", "marker"),
 		(s) => s.write(".claude/skills/own/deep/.Credentials.JSON", "marker"),
-		(s) => {
-			s.write(".claude.json", "marker");
-			linkSync(s.path(".claude.json"), s.path(".claude/skills/own/x.md"));
-		},
+		secondNameOf(".claude.json"),
+		secondNameOf(".netrc"),
 	]) {
 		const { s, backup } = box();
 		s.write(".claude/skills/own/SKILL.md", "text");
@@ -279,6 +282,81 @@ test("example environment files, public keys and near names are copied", () => {
 		"id_rsa.pub",
 		"npmrc.md",
 	]);
+});
+
+const SHIPPED_ENV = "evals/fixtures/envconf/.env";
+
+// A skill that itself ships files which the name rules refuse.
+function skillBox() {
+	const { s, backup } = box();
+	const files = ["SKILL.md", SHIPPED_ENV, "secrets/sample.json"];
+	for (const name of files) s.write(`.claude/skills/own/${name}`, name);
+	return {
+		s,
+		backup,
+		files,
+		skill: s.path(".claude/skills/own"),
+		ships: (path) => files.includes(path),
+	};
+}
+
+test("files that a skill ships are copied whatever their names say", () => {
+	const { backup, files, skill, ships } = skillBox();
+	assert.throws(() => backup.folder(skill), ProtectedFileError);
+	const copy = backup.folder(skill, { ships });
+	for (const name of files) {
+		assert.equal(readFileSync(join(copy, name), "utf8"), name);
+	}
+	assert.equal(backup.folder(skill), copy);
+	assert.equal(backup.folder(skill, { ships: () => false }), copy);
+});
+
+test("a file that a skill does not ship is refused beside those it does", () => {
+	for (const extra of [
+		".env",
+		"evals/fixtures/.env",
+		`${SHIPPED_ENV}.local`,
+		"secrets/mine.json",
+	]) {
+		const { s, backup, skill, ships } = skillBox();
+		s.write(`.claude/skills/own/${extra}`, "marker");
+		assert.throws(
+			() => backup.folder(skill, { ships }),
+			(error) =>
+				error instanceof ProtectedFileError &&
+				error.message.startsWith(`~/.claude/skills/own/${extra} `),
+			extra,
+		);
+		assert.equal(backup.dir, null);
+	}
+});
+
+test("a shipped path that leads to a known credential file is refused", () => {
+	for (const link of [linkSync, symlinkSync]) {
+		for (const secret of [".claude.json", ".netrc"]) {
+			const { s, backup, skill, ships } = skillBox();
+			s.write(secret, "marker");
+			rmSync(join(skill, SHIPPED_ENV));
+			link(s.path(secret), join(skill, SHIPPED_ENV));
+			assert.throws(
+				() => backup.folder(skill, { ships }),
+				(error) =>
+					error instanceof ProtectedFileError &&
+					error.message.startsWith(`~/.claude/skills/own/${SHIPPED_ENV} `),
+				`${link.name} ${secret}`,
+			);
+			assert.equal(backup.dir, null);
+		}
+	}
+});
+
+test("the folder's own path is never taken for a shipped file", () => {
+	const { s, backup } = box();
+	const path = s.write(".claude/skills/token", "marker");
+	assert.throws(
+		() => backup.folder(path, { ships: () => true }),
+		ProtectedFileError,
+	);
 });
 
 test("a symlinked settings file stays a link and its target is updated", () => {
@@ -416,6 +494,13 @@ test("a second name of any known credential file is refused", () => {
 		".gemini/mcp-oauth-tokens.json",
 		".gemini/a2a-oauth-tokens.json",
 		".gemini/gemini-credentials.json",
+		".npmrc",
+		".netrc",
+		".pgpass",
+		".ssh/id_rsa",
+		".ssh/id_dsa",
+		".ssh/id_ecdsa",
+		".ssh/id_ed25519",
 	].entries()) {
 		s.write(secret, "marker");
 		const other = s.path(`second-${i}.json`);

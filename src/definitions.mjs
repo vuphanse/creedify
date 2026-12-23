@@ -27,7 +27,7 @@ export const PUBLIC_FIELDS = [
 const TARGET_IDS = TARGETS.map((target) => target.id);
 const HOOKS_FILE = "~/.claude/settings.json";
 const PROTECTED_HOME_FILE = ".claude.json";
-// Where the agents keep these, relative to home, so that a second name of one can be told.
+// Where these are kept, relative to home, so that a second name of one can be told.
 export const CREDENTIAL_FILES = [
 	PROTECTED_HOME_FILE,
 	".claude/.credentials.json",
@@ -38,6 +38,13 @@ export const CREDENTIAL_FILES = [
 	".gemini/mcp-oauth-tokens.json",
 	".gemini/a2a-oauth-tokens.json",
 	".gemini/gemini-credentials.json",
+	".npmrc",
+	".netrc",
+	".pgpass",
+	".ssh/id_rsa",
+	".ssh/id_dsa",
+	".ssh/id_ecdsa",
+	".ssh/id_ed25519",
 ];
 const PROTECTED_NAMES = [
 	"auth.json",
