@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs, {
 	chmodSync,
 	existsSync,
+	linkSync,
 	lstatSync,
 	mkdirSync,
 	readdirSync,
@@ -28,6 +29,7 @@ import {
 	hashFolder,
 	installSkill,
 	readSkill,
+	readSource,
 	removeSkill,
 } from "../src/skills.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
@@ -289,22 +291,121 @@ test("a skill shipping an .env file can be updated", () => {
 	);
 });
 
-test("an .env file the new copy drops is kept only from an unedited skill", () => {
+test("an .env file the new copy drops is kept only when the record names it", () => {
 	const { s, ctx, to, source, backup } = box();
-	build(to, { ...VERSION_1, "evals/.env": ENV_TEXT });
+	build(to, WITH_ENV);
 	const from = source();
 	const before = s.snapshot(["skills"]);
 	assert.throws(
-		() => installSkill(ctx, backup, from, to, { recordedHash: "other" }),
+		() =>
+			installSkill(ctx, backup, from, to, {
+				recorded: { hash: hashFolder(to), guarded: [] },
+			}),
 		ProtectedFileError,
 	);
 	assert.deepEqual(s.snapshot(["skills"]), before);
 	assert.equal(backup.dir, null);
 
-	installSkill(ctx, backup, from, to, { recordedHash: hashFolder(to) });
+	installSkill(ctx, backup, from, to, {
+		recorded: { hash: "other", guarded: ["evals/.env"] },
+	});
 	assert.ok(!existsSync(join(to, "evals")));
 	assert.ok(existsSync(join(backup.dir, SKILL, "evals/.env")));
 });
+
+const WITH_ENV = { ...VERSION_1, "evals/.env": ENV_TEXT };
+
+// Runs `work` and gives every path it opened to read.
+function opened(work) {
+	const paths = [];
+	const note = (real, path, ...rest) => {
+		paths.push(String(path));
+		return real(path, ...rest);
+	};
+	withFs("readFileSync", note, () => withFs("openSync", note, work));
+	return paths;
+}
+
+test("a shipped .env file reads as unedited, also once the new copy drops it", () => {
+	const { ctx, to, source, backup } = box();
+	const first = source(WITH_ENV);
+	const recorded = readSource(ctx, first);
+	assert.deepEqual(recorded, {
+		hash: hashFolder(first),
+		guarded: ["evals/.env"],
+	});
+	installSkill(ctx, backup, first, to);
+	const second = source({ ...VERSION_1, "SKILL.md": "two\n" });
+	for (const known of [
+		{ from: first },
+		{ from: first, recorded },
+		{ from: second, recorded },
+		{ recorded },
+	]) {
+		assert.equal(readSkill(ctx, to, known).hash, recorded.hash);
+	}
+
+	// Replacing an edited skill still keeps the file that was shipped to it.
+	writeFileSync(join(to, "SKILL.md"), "mine\n");
+	installSkill(ctx, backup, second, to, { recorded });
+	assert.equal(hashFolder(to), hashFolder(second));
+	assert.ok(existsSync(join(backup.dir, SKILL, "evals/.env")));
+});
+
+test("an edit to a shipped .env file is noticed", () => {
+	const { ctx, to, source, backup } = box();
+	const first = source(WITH_ENV);
+	const recorded = readSource(ctx, first);
+	installSkill(ctx, backup, first, to);
+	writeFileSync(join(to, "evals/.env"), "FIXTURE=2\n");
+	for (const from of [first, source()]) {
+		assert.notEqual(readSkill(ctx, to, { from, recorded }).hash, recorded.hash);
+	}
+});
+
+test(
+	"a credential file of the user's is never opened and counts as an edit",
+	{ skip: asRoot },
+	() => {
+		const { s, ctx, to, source, backup } = box();
+		const auth = s.write(".codex/auth.json", "{}");
+		const cases = {
+			".env": (path) => writeFileSync(path, "OWN=1\n"),
+			"auth.json": (path) => writeFileSync(path, "{}"),
+			"plain.txt": (path) => linkSync(auth, path),
+			// The record lets a shipped name past, never the file that the name leads to.
+			"evals/.env": (path) => {
+				rmSync(path);
+				linkSync(auth, path);
+			},
+		};
+		const from = source(WITH_ENV);
+		const recorded = readSource(ctx, from);
+		for (const [name, make] of Object.entries(cases)) {
+			rmSync(to, { recursive: true, force: true });
+			installSkill(ctx, backup, from, to);
+			const file = join(to, name);
+			make(file);
+			chmodSync(file, 0o000);
+			try {
+				const paths = opened(() => {
+					const found = readSkill(ctx, to, { from, recorded });
+					assert.notEqual(found.hash, recorded.hash, name);
+					assert.throws(
+						() => installSkill(ctx, backup, from, to, { recorded }),
+						ProtectedFileError,
+						name,
+					);
+				});
+				assert.ok(paths.includes(join(to, "SKILL.md")), name);
+				assert.ok(!paths.includes(file), name);
+				assert.ok(!paths.includes(auth), name);
+			} finally {
+				chmodSync(file, 0o600);
+			}
+		}
+	},
+);
 
 test("backupSkill returns the copy that installSkill then relies on", () => {
 	const { ctx, to, source, backup } = box();

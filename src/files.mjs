@@ -226,6 +226,16 @@ export function readManaged(ctx, path) {
 	return text;
 }
 
+// Whether an entry of a skill folder may hold a credential, so that it is neither copied nor
+// opened. `parts` is as for mayHoldCredential; `shipped` says the skill itself has this file.
+export function mayBeCredential(ctx, path, parts, { link, shipped }) {
+	return Boolean(
+		(!shipped && mayHoldCredential(parts, { link })) ||
+		// A shipped path is let past by name only, so where it leads still counts, a link included.
+		((shipped || !link) && sameAsCredential(ctx, path)),
+	);
+}
+
 function refuseCredentials(ctx, path, ships, parts = [basename(path)]) {
 	const stat = lstatSync(path);
 	if (stat.isDirectory()) {
@@ -237,11 +247,7 @@ function refuseCredentials(ctx, path, ships, parts = [basename(path)]) {
 	const link = stat.isSymbolicLink();
 	const inside = parts.slice(1).join("/");
 	const shipped = inside !== "" && ships(inside);
-	const secret =
-		(!shipped && mayHoldCredential(parts, { link })) ||
-		// A shipped path is let past by name only, so where it leads still counts, a link included.
-		((shipped || !link) && sameAsCredential(ctx, path));
-	if (secret) {
+	if (mayBeCredential(ctx, path, parts, { link, shipped })) {
 		throw new ProtectedFileError(
 			`${shown(ctx, path)} may hold a credential, which creedify never copies`,
 		);

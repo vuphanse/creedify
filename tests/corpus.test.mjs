@@ -15,6 +15,7 @@ import {
 	keepCorpus,
 } from "../src/corpus.mjs";
 import { scratchRepo } from "./helpers/git-env.mjs";
+import { startModule } from "./helpers/module-child.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
 
 const CACHE = ".creedify/cache/ai-skills";
@@ -121,45 +122,114 @@ test("the public repo is fetched unless the address is overridden", () => {
 
 test("a password in the address is never printed", () => {
 	const { ctx } = box();
+	const HIDDEN = "the address in CREEDIFY_SKILLS_REPO";
 	for (const [address, shown] of [
-		[
-			"https://user:s3cr3t-pw@127.0.0.1:1/x.git",
-			"https://***@127.0.0.1:1/x.git",
-		],
-		["https://s3cr3t-pw@127.0.0.1:1/x.git", "https://***@127.0.0.1:1/x.git"],
-		[
-			"https://user:s3cr3t@pw@127.0.0.1:1/x.git",
-			"https://***@127.0.0.1:1/x.git",
-		],
-		["https://user:s3cr3t/pw@127.0.0.1:1/x.git", "https://***@127.0.0.1:1"],
-		// A name alone is no secret over ssh, and hiding it would garble the rest.
-		["ssh://git@127.0.0.1:1/x.git", "ssh://***@127.0.0.1:1/x.git"],
+		["https://user:s3cr3t-pw@127.0.0.1:1/x.git", "https://127.0.0.1:1/x.git"],
+		["https://s3cr3t-pw@127.0.0.1:1/x.git", "https://127.0.0.1:1/x.git"],
+		["https://user:s3cr3t@pw@127.0.0.1:1/x.git", "https://127.0.0.1:1/x.git"],
+		["https://user:s3cr3t/pw@127.0.0.1:1/x.git", HIDDEN],
+		["ssh://git@127.0.0.1:1/x.git", "ssh://127.0.0.1:1/x.git"],
+		["s3cr3t@127.0.0.1:x.git", HIDDEN],
 	]) {
 		ctx.env.CREEDIFY_SKILLS_REPO = address;
 		const message = fetchFails(ctx);
-		assert.ok(message.includes(shown), message);
+		assert.ok(message.includes(`from ${shown}: `), message);
 		assert.doesNotMatch(message, /s3cr3t|pw@/);
 	}
 });
 
-test("a password in git's own message is never printed", () => {
-	const { ctx } = box();
-	ctx.env.CREEDIFY_SKILLS_REPO = "https://user:s3cr%40t@example.com/x.git";
+// Makes the clone fail with `stderr`, whatever the address.
+function cloneSays(ctx, stderr) {
 	const run = ctx.run.bind(ctx);
 	ctx.run = (argv, options) =>
 		argv.includes("clone")
-			? {
-					code: 128,
-					stdout: "",
-					stderr:
-						"fatal: https://user:s3cr%40t@example.com/x.git\n" +
-						"remote: token s3cr%40t (s3cr@t) for user:s3cr%40t\n" +
-						"fatal: http://other:hidden@example.com/ too\n",
-				}
+			? { code: 128, stdout: "", stderr }
 			: run(argv, options);
+}
+
+test("a secret anywhere in the address is in neither creedify's text nor git's", () => {
+	for (const [address, shown, repeated] of [
+		[
+			"https://example.com/x.git?private_token=s3cr3t",
+			"https://example.com/x.git",
+			"private_token=s3cr3t",
+		],
+		[
+			"https://user:s3cr3t\n@example.com/x.git",
+			"https://example.com/x.git",
+			"s3cr3t",
+		],
+		[
+			"https:/s3cr3t@example.com/x.git",
+			"the address in CREEDIFY_SKILLS_REPO",
+			"s3cr3t",
+		],
+		[
+			"https://s3cr3t:x-oauth-basic@example.com",
+			"https://example.com/",
+			"s3cr3t",
+		],
+		[
+			"https://user:s3cr%40t@example.com/x.git#s3cr-fragment",
+			"https://example.com/x.git",
+			"s3cr@t",
+		],
+	]) {
+		const { ctx } = box();
+		ctx.env.CREEDIFY_SKILLS_REPO = address;
+		cloneSays(
+			ctx,
+			`fatal: unable to access '${address}'\n` +
+				`remote: no such token ${repeated}\n` +
+				"fatal: a plain line\n",
+		);
+		const message = fetchFails(ctx);
+		assert.doesNotMatch(message, /s3cr/);
+		assert.ok(message.includes(`from ${shown}: `), message);
+		assert.ok(message.includes(`unable to access '${shown}'`), message);
+		assert.match(message, /fatal: a plain line/);
+	}
+});
+
+test("a git message that only repeats secrets is left out and said to be", () => {
+	const { ctx } = box();
+	ctx.env.CREEDIFY_SKILLS_REPO = "https://s3cr3t@example.com/x.git";
+	cloneSays(ctx, "remote: s3cr3t is wrong\n");
 	const message = fetchFails(ctx);
-	assert.doesNotMatch(message, /s3cr|hidden/);
-	assert.match(message, /remote: token \*\*\*/);
+	assert.doesNotMatch(message, /s3cr|is wrong/);
+	assert.match(message, /git's message is left out/);
+});
+
+test("git never asks an askpass program for a password", async () => {
+	const server = startModule(`
+		import { createServer } from "node:http";
+		const server = createServer((request, response) => {
+			response.writeHead(401, { "WWW-Authenticate": 'Basic realm="x"' });
+			response.end();
+		});
+		server.listen(0, "127.0.0.1", () => console.log(server.address().port));
+	`);
+	try {
+		const port = await server.firstLine;
+		for (const source of ["GIT_ASKPASS", "SSH_ASKPASS", "core.askPass"]) {
+			const { s, ctx } = box({ GIT_TERMINAL_PROMPT: "1" });
+			const marker = join(s.root, "asked");
+			const askpass = s.write(
+				"askpass",
+				`#!/bin/sh\n: > '${marker}'\necho x\n`,
+				0o755,
+			);
+			if (source === "core.askPass") {
+				s.write(".gitconfig", `[core]\n\taskPass = ${askpass}\n`);
+			} else ctx.env[source] = askpass;
+			ctx.env.CREEDIFY_SKILLS_REPO = `http://127.0.0.1:${port}/x.git`;
+			assert.match(fetchFails(ctx), /could not read Username/, source);
+			assert.ok(!existsSync(marker), source);
+		}
+	} finally {
+		server.child.kill();
+		await server.done;
+	}
 });
 
 test("an inherited git setup does not redirect the fetch", () => {
@@ -182,7 +252,6 @@ test("an inherited git setup does not redirect the fetch", () => {
 	assert.equal(commit, s.corpus.head());
 	assert.ok(existsSync(join(dir, "skills")));
 	assert.deepEqual(scratch.contents(), before);
-	assert.equal(seen[0].GIT_TERMINAL_PROMPT, "0");
 	assert.equal(seen[0].GIT_SSH_COMMAND, "ssh -v");
 });
 

@@ -11,8 +11,9 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
-import { attempt, FileError, homeRelative } from "./files.mjs";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { mayHoldCredential } from "./definitions.mjs";
+import { attempt, FileError, homeRelative, mayBeCredential } from "./files.mjs";
 
 // Finder adds it to any folder it shows.
 const IGNORED = ".DS_Store";
@@ -36,7 +37,9 @@ function entries(folder, inside = "") {
 
 const ownerMayRun = (stat) => (stat.mode & 0o100) !== 0;
 
-export function hashFolder(dir) {
+// A file that `withheld` names goes in by its path alone and is never opened. Without it every
+// file is read, which is only right for a folder that creedify fetched.
+export function hashFolder(dir, { withheld = () => false } = {}) {
 	const hash = createHash("sha256");
 	// Each field carries its length, so that no two folders can feed in the same bytes.
 	const add = (field) => {
@@ -51,6 +54,8 @@ export function hashFolder(dir) {
 		if (stat.isSymbolicLink()) {
 			add("link");
 			add(readlinkSync(path, { encoding: "buffer" }));
+		} else if (stat.isFile() && withheld(rel, path)) {
+			add("withheld");
 		} else if (stat.isFile()) {
 			add(ownerMayRun(stat) ? "program" : "file");
 			add(readFileSync(path));
@@ -64,7 +69,23 @@ export function hashFolder(dir) {
 
 const statOf = (path) => lstatSync(path, { throwIfNoEntry: false });
 
-export function readSkill(ctx, path) {
+const filesOf = (found) =>
+	found.filter(({ stat }) => stat.isFile()).map(({ rel }) => rel);
+
+// The paths the skill has a file at: in the copy about to be installed, or in the recorded one.
+const shippedPaths = (found, recorded) =>
+	new Set([...filesOf(found), ...(recorded?.guarded ?? [])]);
+
+// `from` is the source about to be installed, `recorded` what readSource gave for the copy that
+// is installed. Between them they say which credential-like names are the skill's own.
+export function readSkill(ctx, path, { from, recorded } = {}) {
+	const found = from === undefined ? [] : sourceEntries(ctx, from);
+	const shipped = shippedPaths(found, recorded);
+	const withheld = (rel, file) =>
+		mayBeCredential(ctx, file, [basename(path), ...rel.split("/")], {
+			link: false,
+			shipped: shipped.has(rel),
+		});
 	return attempt(ctx, "read", path, () => {
 		const stat = statOf(path);
 		if (!stat) return { state: "absent" };
@@ -72,10 +93,22 @@ export function readSkill(ctx, path) {
 			return { state: "link", to: readlinkSync(path) };
 		}
 		if (stat.isDirectory()) {
-			return { state: "folder", hash: hashFolder(path) };
+			return { state: "folder", hash: hashFolder(path, { withheld }) };
 		}
 		throw new FileError(`${ctx.tilde(path)}: not a skill folder or a link`);
 	});
+}
+
+const sourceHash = (ctx, from) =>
+	attempt(ctx, "read", from, () => hashFolder(from));
+
+// What the record keeps of a skill installed from `from`: its hash, and the files in it whose
+// names would otherwise mark them as credentials.
+export function readSource(ctx, from) {
+	const guarded = filesOf(sourceEntries(ctx, from)).filter((rel) =>
+		mayHoldCredential([basename(from), ...rel.split("/")], { link: false }),
+	);
+	return { hash: sourceHash(ctx, from), guarded };
 }
 
 // A skill sits in a skills folder inside home, so anything shallower is a mistake.
@@ -159,39 +192,34 @@ export function putInPlace(ctx, to, build) {
 	if (old) discard(ctx, old);
 }
 
-function keepOld(ctx, backup, found, to, current, recordedHash) {
-	const shipped = new Set(
-		found.filter(({ stat }) => stat.isFile()).map(({ rel }) => rel),
-	);
-	// An unedited skill holds only what it was installed with.
-	const unedited = current.hash === recordedHash;
-	return backup.folder(to, { ships: (path) => unedited || shipped.has(path) });
+function keepOld(ctx, backup, found, to, recorded) {
+	const shipped = shippedPaths(found, recorded);
+	return backup.folder(to, { ships: (path) => shipped.has(path) });
 }
 
 // What installing `from` over `to` starts from.
-function compare(ctx, from, to) {
+function compare(ctx, from, to, recorded) {
 	const place = skillPlace(ctx, to);
 	const found = sourceEntries(ctx, from);
-	const current = readSkill(ctx, place);
+	const current = readSkill(ctx, place, { from, recorded });
 	const same =
-		current.state === "folder" &&
-		current.hash === attempt(ctx, "read", from, () => hashFolder(from));
+		current.state === "folder" && current.hash === sourceHash(ctx, from);
 	return { place, found, current, same };
 }
 
 // Backs up the folder that installing `from` would replace and gives where it went, or null
 // when there is none to replace. A caller that has to record that first calls this.
-export function backupSkill(ctx, backup, from, to, { recordedHash } = {}) {
-	const { place, found, current, same } = compare(ctx, from, to);
+export function backupSkill(ctx, backup, from, to, { recorded } = {}) {
+	const { place, found, current, same } = compare(ctx, from, to, recorded);
 	if (current.state !== "folder" || same) return null;
-	return keepOld(ctx, backup, found, place, current, recordedHash);
+	return keepOld(ctx, backup, found, place, recorded);
 }
 
-export function installSkill(ctx, backup, from, to, { recordedHash } = {}) {
-	const { place, found, current, same } = compare(ctx, from, to);
+export function installSkill(ctx, backup, from, to, { recorded } = {}) {
+	const { place, found, current, same } = compare(ctx, from, to, recorded);
 	if (same) return;
 	if (current.state === "folder") {
-		keepOld(ctx, backup, found, place, current, recordedHash);
+		keepOld(ctx, backup, found, place, recorded);
 	}
 	attempt(ctx, "install", place, () =>
 		putInPlace(ctx, place, (made) => copyEntries(found, made)),

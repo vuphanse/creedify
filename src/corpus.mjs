@@ -21,24 +21,75 @@ export class FetchError extends Error {
 	name = "FetchError";
 }
 
-// Hides whatever stands before the host, in the address and wherever git repeats a part of it.
-function redactor(address) {
-	const [, scheme, userinfo = ""] = /^([^:/]+):\/\/(.*)@/.exec(address) ?? [];
-	const colon = userinfo.indexOf(":");
-	const password = userinfo.slice(colon + 1);
-	// A name on its own is a token over http, but over ssh only the name of an account.
-	const secrets =
-		colon !== -1 || /^https?$/i.test(scheme) ? [userinfo, password] : [];
-	try {
-		if (secrets.length) secrets.push(decodeURIComponent(password));
-	} catch {
-		// Not percent-encoded, so there is no second spelling.
+// What an address is called when no part of it is known to be safe to show.
+const UNSHOWN = "the address in CREEDIFY_SKILLS_REPO";
+const PLAIN_ADDRESSES = [/^[^:@?#\p{Cc}]*$/u, /^git@[\w.-]+:[^:@?#\p{Cc}]*$/u];
+
+// Only what is known to hold no secret: the scheme, host, port and path, or a plain path.
+function shownAddress(address) {
+	if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(address)) {
+		return PLAIN_ADDRESSES.some((plain) => plain.test(address))
+			? address
+			: UNSHOWN;
 	}
-	return (text) =>
-		secrets
-			.filter(Boolean)
-			.reduce((shown, secret) => shown.replaceAll(secret, "***"), text)
-			.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s'"]*@/gi, "$1***@");
+	try {
+		const { protocol, host, pathname } = new URL(address);
+		// An "@" in the path means that a name or password was not read as one.
+		if (!pathname.includes("@")) return `${protocol}//${host}${pathname}`;
+	} catch {
+		// Not an address that can be taken apart.
+	}
+	return UNSHOWN;
+}
+
+function decoded(part) {
+	try {
+		return decodeURIComponent(part);
+	} catch {
+		return part;
+	}
+}
+
+// The user name, password, query and fragment, as written and percent-decoded.
+function privateParts(address, shown) {
+	const rest = address.replace(/^[a-z][a-z0-9+.-]*:\/+/i, "");
+	// Where the address cannot be taken apart, all that precedes the last "@" may be private.
+	const authority = shown === UNSHOWN ? rest : rest.split(/[/?#]/)[0];
+	const userinfo = authority.slice(0, Math.max(authority.lastIndexOf("@"), 0));
+	const [user, ...password] = userinfo.split(":");
+	const extra = /[?#].*/s.exec(rest)?.[0] ?? "";
+	const pairs = extra.split(/[?#&]/);
+	const parts = [
+		userinfo,
+		user,
+		password.join(":"),
+		...pairs,
+		...pairs.map((pair) => pair.slice(pair.indexOf("=") + 1)),
+	];
+	return (
+		parts
+			// Git prints line by line, and takes a password apart at an "@", so pieces count too.
+			.flatMap((part) => [
+				part,
+				...part.split(shown === UNSHOWN ? /[\s@/]+/ : /[\s@]+/),
+			])
+			.flatMap((part) => [part, decoded(part)])
+			// The account that git hosts give everyone.
+			.filter((part) => part && part !== "git")
+	);
+}
+
+// Git's message without any line that still holds something private from the address.
+function safeMessage(address, shown, message) {
+	const parts = privateParts(address, shown);
+	const kept = message
+		.replaceAll(address, shown)
+		.split("\n")
+		.filter((line) => !parts.some((part) => line.includes(part)))
+		.join("\n")
+		.trim();
+	if (kept || !message.trim()) return kept;
+	return "git's message is left out, since it repeats parts of the address";
 }
 
 // The variables that point git at a repo other than the one it is run for, as a hook sets them.
@@ -59,18 +110,22 @@ function repoVariables(ctx, fail) {
 
 export function fetchCorpus(ctx) {
 	const address = ctx.env.CREEDIFY_SKILLS_REPO || DEFAULT_REPO;
-	const redact = redactor(address);
+	const shown = shownAddress(address);
 	const fail = (problem) => {
-		throw new FetchError(
-			`cannot fetch the skills from ${redact(address)}: ${redact(problem.trim())}`,
-		);
+		throw new FetchError(`cannot fetch the skills from ${shown}: ${problem}`);
 	};
-	const env = { ...repoVariables(ctx, fail), GIT_TERMINAL_PROMPT: "0" };
+	const failGit = (message) => fail(safeMessage(address, shown, message));
+	const env = {
+		...repoVariables(ctx, failGit),
+		GIT_TERMINAL_PROMPT: "0",
+		// Set but empty, it stands before core.askPass and SSH_ASKPASS, and runs nothing.
+		GIT_ASKPASS: "",
+	};
 	const git = (...args) => {
 		const { code, stdout, stderr } = ctx.run(["git", ...NO_HOOKS, ...args], {
 			env,
 		});
-		if (code !== 0) fail(stderr);
+		if (code !== 0) failGit(stderr);
 		return stdout.trim();
 	};
 
