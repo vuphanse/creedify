@@ -16,6 +16,17 @@ const STORED = {
 	sse: REMOTE,
 	ws: REMOTE,
 };
+const STORED_IN_OAUTH = [
+	"clientId",
+	"callbackPort",
+	"authServerMetadataUrl",
+	"scopes",
+];
+
+const pick = (object, fields) =>
+	Object.fromEntries(
+		Object.entries(object).filter(([field]) => fields.includes(field)),
+	);
 
 // Null for an entry the command would not take.
 function stored(entry) {
@@ -23,9 +34,8 @@ function stored(entry) {
 	const type = given === "streamable-http" ? "http" : given;
 	if (!Object.hasOwn(STORED, type)) return null;
 	if (!(type === "stdio" ? entry.command : entry.url)) return null;
-	const kept = Object.fromEntries(
-		Object.entries(entry).filter(([field]) => STORED[type].includes(field)),
-	);
+	const kept = pick(entry, STORED[type]);
+	if (kept.oauth) kept.oauth = pick(kept.oauth, STORED_IN_OAUTH);
 	if (entry.type !== undefined) kept.type = type;
 	if (type === "stdio") kept.args ??= [];
 	return kept;
@@ -74,7 +84,7 @@ export default function claude(args, root) {
 	const failure = readSettings(root).claudeFailures?.[call];
 	if (failure) {
 		// "{json}" in the message stands for what was received, as a command might echo it.
-		fail(failure.message.replace("{json}", given || ""));
+		fail(failure.message.replace("{json}", given || ""), failure.code);
 		if (failure.breaks) writeFileSync(file, "{");
 		if (!failure.applies) return;
 	}

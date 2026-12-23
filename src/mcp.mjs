@@ -77,14 +77,28 @@ const CLAUDE_KEEPS = {
 	sse: REMOTE,
 	ws: REMOTE,
 };
+const CLAUDE_KEEPS_IN_OAUTH = [
+	"clientId",
+	"callbackPort",
+	"authServerMetadataUrl",
+	"scopes",
+];
 
-// The fields of an entry that the command could not put back: `type` when it takes no such entry.
+const inOauth = (key) => `oauth.${key}`;
+
+// The fields of an entry that the command could not put back: `type` when it takes no such entry,
+// and `oauth.<key>` for one inside an `oauth` that it does keep.
 export function claudeWouldDrop(entry) {
 	const type = canonicalType(entry.type ?? "stdio");
 	if (!Object.hasOwn(CLAUDE_KEEPS, type)) return ["type"];
-	return Object.keys(entry)
-		.filter((field) => !CLAUDE_KEEPS[type].includes(field))
-		.sort();
+	const keeps = CLAUDE_KEEPS[type];
+	const without = (object, kept) =>
+		Object.keys(object).filter((field) => !kept.includes(field));
+	const nested =
+		keeps.includes("oauth") && isObject(entry.oauth)
+			? without(entry.oauth, CLAUDE_KEEPS_IN_OAUTH).map(inOauth)
+			: [];
+	return [...without(entry, keeps), ...nested].sort();
 }
 
 // The file also holds account data: nothing from it but the named entry may leave this function,
@@ -119,54 +133,49 @@ function readClaude(ctx, name) {
 	return present(servers[name]);
 }
 
-// Fields that say what kind of server it is or how it is run, never anything private.
-const OPEN_FIELDS = ["type", "command", "timeout", "alwaysLoad"];
+const removeByHand = (name) => `\`claude mcp remove -s user ${name}\``;
+const addByHand = (name) => `\`claude mcp add-json -s user ${name} -\``;
 
-const scalarsIn = (value) =>
-	value !== null && typeof value === "object"
-		? Object.values(value).flatMap(scalarsIn)
-		: [String(value)];
+// The only lines of the command's that may stand beside an entry that is not ours. Each is matched
+// whole, so that a value on the same line keeps it out.
+const knownLines = (name) => [
+	"Reading the JSON from stdin is refused inside a Claude Code session, because its permission prompt would not show the server. Run the command outside the session.",
+	`MCP server ${name} already exists in user config`,
+	`No MCP server named "${name}" in user scope`,
+];
 
-const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-
-// Leaves out every line of a command's message that shares a word with an earlier entry, because
-// the command may repeat a value in any spelling or only in part.
-function safeMessage(message, entries) {
-	const secret = new Set(
-		entries
-			.flatMap((entry) =>
-				Object.entries(entry)
-					.filter(([field]) => !OPEN_FIELDS.includes(field))
-					.flatMap(([, value]) => scalarsIn(value)),
-			)
-			.flatMap((value) => {
-				// The escaped spelling too: in it, "\n" joins the next word.
-				const words = wordsOf(`${value} ${JSON.stringify(value).slice(1, -1)}`);
-				// A very short word is too common to tell anything, unless it is the whole value.
-				return value.length <= 2
-					? words
-					: words.filter((word) => word.length > 2);
-			}),
-	);
-	const kept = message
-		.split(/\r?\n/)
-		.filter((line) => !wordsOf(line).some((word) => secret.has(word)))
-		.join("\n")
-		.trim();
-	return (
-		kept ||
-		"the command's message was left out because it repeats part of the entry"
-	);
+// Why the command failed, for an error message. The command may repeat a value of the entry in any
+// spelling or in part, so with `guarded` only known lines are given, and how to see the others.
+function reasonOf(name, action, { code, said }, guarded) {
+	if (!guarded || !said) return said || `exit code ${code}`;
+	const lines = said
+		.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean);
+	const known = knownLines(name).filter((line) => lines.includes(line));
+	if (lines.every((line) => known.includes(line))) return known.join("\n");
+	const what = known.length
+		? "The rest of the command's own message"
+		: "The command's own message";
+	const toSeeIt =
+		action === "remove"
+			? `${removeByHand(name)} outside the agent session`
+			: `${addByHand(name)} outside the agent session with the entry as input`;
+	return [
+		...known,
+		`exit code ${code}. ${what} was left out, because it may repeat the entry. To see it, run ${toSeeIt}`,
+	].join("\n");
 }
 
-// `failed` is null when the command did its work, else what it said.
+// `failed` is null when the command did its work, else its exit code and what it said.
 function runClaude(ctx, io, args, input) {
 	const argv = ["claude", "mcp", ...args];
 	const { code, stdout, stderr } = ctx.run(argv, { input });
-	const failed =
-		code === 0 ? null : (stderr || stdout).trim() || `exit code ${code}`;
-	if (failed === null) io.store.command(io.part, argv);
-	return { argv, failed };
+	if (code === 0) {
+		io.store.command(io.part, argv);
+		return { argv, failed: null };
+	}
+	return { argv, failed: { code, said: (stderr || stdout).trim() } };
 }
 
 const removeClaude = (ctx, io, name) =>
@@ -184,10 +193,22 @@ function addClaude(ctx, io, name, { value, ours }) {
 	);
 }
 
-// The fields the live entry lacks when it is otherwise `wanted`, else null.
+const spreadOauth = ({ oauth, ...entry }) => ({
+	...entry,
+	...Object.fromEntries(
+		Object.entries(oauth).map(([key, value]) => [inOauth(key), value]),
+	),
+});
+
+// The fields the live entry lacks when it is otherwise `wanted`, else null. They are named as
+// `claudeWouldDrop` names them.
 function missingFrom(live, wanted) {
-	const differs = differingFields(live, wanted);
-	return differs.every((field) => !Object.hasOwn(live, field)) ? differs : null;
+	const [has, needs] =
+		isObject(live.oauth) && isObject(wanted.oauth)
+			? [live, wanted].map(spreadOauth)
+			: [live, wanted];
+	const differs = differingFields(has, needs);
+	return differs.every((field) => !Object.hasOwn(has, field)) ? differs : null;
 }
 
 // Null unless what is live is `side`, but for fields that no command could store.
@@ -204,13 +225,11 @@ function byHand(name, entry, occupied) {
 	if (dropped.includes("type")) {
 		return "claude mcp add-json cannot store it, so copy it into mcpServers in ~/.claude.json by hand";
 	}
-	const first = occupied
-		? `\`claude mcp remove -s user ${name}\` and then `
-		: "";
+	const first = occupied ? `${removeByHand(name)} and then ` : "";
 	const without = dropped.length
 		? `, which stores it without ${dropped.join(", ")}`
 		: "";
-	return `outside the agent session, run ${first}\`claude mcp add-json -s user ${name} -\` and give it that entry as input${without}`;
+	return `outside the agent session, run ${first}${addByHand(name)} and give it that entry as input${without}`;
 }
 
 function look(ctx, name) {
@@ -225,9 +244,7 @@ function look(ctx, name) {
 // `to` that could not be stored. `earlier` is what the user would want back and `kept` the field of
 // the recorded item that holds it. After a failure, what is in the file decides what happens.
 function changeClaude(ctx, io, name, { from, to, earlier, kept }) {
-	const theirs = [from, to]
-		.filter((side) => side.present && !side.ours)
-		.map((side) => side.value);
+	const guarded = [from, to].some((side) => side.present && !side.ours);
 	const place = earlier.present
 		? `the entry from before ${kept === "before" ? "this change" : "creedify"} is kept in ${SHOWN_STATE} (this item's "${kept}")`
 		: null;
@@ -243,7 +260,7 @@ function changeClaude(ctx, io, name, { from, to, earlier, kept }) {
 	}
 	let now = look(ctx, name);
 	let problem = ran.failed
-		? `claude mcp ${action} failed for ${name}: ${safeMessage(ran.failed, theirs)}`
+		? `claude mcp ${action} failed for ${name}: ${reasonOf(name, action, ran.failed, guarded)}`
 		: null;
 	if (now.error) fail(problem, now.error.message, place);
 
@@ -265,12 +282,16 @@ function changeClaude(ctx, io, name, { from, to, earlier, kept }) {
 	}
 
 	const stillThere = action === "remove" && now.present;
-	let why = null;
+	let notBack = "putting the earlier entry back failed too";
 	if (from.present && !now.present) {
-		const again = addClaude(ctx, io, name, from).failed;
-		why = again && safeMessage(again, theirs);
+		const { failed } = addClaude(ctx, io, name, from);
+		if (failed) {
+			notBack += `: ${reasonOf(name, "add-json", failed, guarded)}`;
+		}
 		now = look(ctx, name);
-		if (now.error) fail(problem, why, now.error.message, place);
+		if (now.error) {
+			fail(problem, failed && notBack, now.error.message, place);
+		}
 	}
 
 	const back =
@@ -285,9 +306,7 @@ function changeClaude(ctx, io, name, { from, to, earlier, kept }) {
 	}
 	fail(
 		problem,
-		from.present &&
-			!now.present &&
-			`putting the earlier entry back failed too${why ? `: ${why}` : ""}`,
+		from.present && !now.present && notBack,
 		place,
 		place && byHand(name, earlier.value, now.present),
 	);

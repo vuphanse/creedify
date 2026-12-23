@@ -186,8 +186,14 @@ test("a failed replacement puts the earlier entry back", () => {
 	claudeFile(s, { x: THEIRS });
 	s.claude.fail(2, "boom\n{json}");
 	const message = thrown(() => write("claude", "x", OURS));
-	assert.match(message, /boom/);
-	assert.match(message, /was put back/);
+	assert.equal(
+		message,
+		[
+			"claude mcp add-json failed for x: exit code 1. The command's own message was left out, because it may repeat the entry. To see it, run `claude mcp add-json -s user x -` outside the agent session with the entry as input",
+			"what was there before was put back",
+			`the entry from before this change is kept in ~/${STATE} (this item's "before")`,
+		].join("\n"),
+	);
 	assert.deepEqual(servers(s).x, THEIRS);
 	assert.equal(argsOf(s)[2].at(-1), "-");
 	noToken(argsOf(s));
@@ -199,16 +205,19 @@ test("a failed put-back says where the earlier entry is kept", () => {
 	claudeFile(s, { x: THEIRS });
 	s.claude.fail(2, "first failure");
 	// The put-back echoes what it was given, token and all.
-	s.claude.fail(3, "second failure on\n{json}");
+	s.claude.fail(3, "second failure on\n{json}", { code: 7 });
 	const message = thrown(() => write("claude", "x", OURS));
-	assert.match(message, /first failure/);
-	assert.match(message, /second failure on/);
+	assert.match(message, /^claude mcp add-json failed for x: exit code 1\./);
+	assert.match(
+		message,
+		/\nputting the earlier entry back failed too: exit code 7\./,
+	);
 	assert.match(message, /~\/\.creedify\/state\.json/);
-	assert.match(message, /claude mcp add-json -s user x -/);
-	assert.match(message, /outside the agent session/);
-	for (const value of [TOKEN, "old-tool --port", "7001", "serve"]) {
-		assert.ok(!message.includes(value), value);
-	}
+	assert.match(
+		message,
+		/\noutside the agent session, run `claude mcp add-json -s user x -` and give it that entry as input$/,
+	);
+	assert.doesNotMatch(message, /first failure|second failure/);
 	assert.equal(servers(s).x, undefined);
 	const earlier = { present: true, value: THEIRS };
 	assert.deepEqual(items()[0].before, earlier);
@@ -235,6 +244,10 @@ test("a restore that finds nothing and fails still says where the entry is kept"
 	assert.match(message, /state\.json \(this item's "prior"\)/);
 	assert.match(message, /claude mcp add-json -s user x -/);
 	noToken(message);
+
+	const partly = thrown(() => restore("claude", "x", found(WITH_SECRET)));
+	assert.match(partly, /, which stores it without oauth\.clientSecret$/);
+	noToken(partly);
 });
 
 test("our own earlier entry is put back as an argument", () => {
@@ -248,8 +261,14 @@ test("our own earlier entry is put back as an argument", () => {
 });
 
 const found = (value) => ({ present: true, value });
-// Claude Code does not store `cwd`, so no command can bring this one back whole.
+const withOauth = (oauth) => ({ ...HTTP, oauth });
+// Claude Code does not store `cwd` or `clientSecret`, so no command can bring these back whole.
 const WITH_CWD = { ...THEIRS, cwd: "/w" };
+const WITH_SECRET = withOauth({ clientId: "c", clientSecret: TOKEN });
+const PARTLY_STORED = [
+	[WITH_CWD, THEIRS, "cwd"],
+	[WITH_SECRET, withOauth({ clientId: "c" }), "oauth.clientSecret"],
+];
 
 test("claude refuses to replace an entry it could not put back", () => {
 	assert.deepEqual(claudeWouldDrop({ ...THEIRS, timeout: 5 }), []);
@@ -260,13 +279,14 @@ test("claude refuses to replace an entry it could not put back", () => {
 	for (const [entry, fields] of [
 		[{ ...WITH_CWD, discoveryCache: {} }, "cwd, discoveryCache"],
 		[{ ...HTTP, args: [] }, "args"],
-		[{ type: "ws", url: "wss://example.com", oauth: {} }, "oauth"],
+		[{ ...WITH_SECRET, type: "ws" }, "oauth"],
+		[{ ...WITH_SECRET, cwd: "/w" }, "cwd, oauth.clientSecret"],
 		[{ type: "sdk", name: TOKEN }, "type"],
 		[{ ...OURS, cwd: "/w" }, "cwd"],
 	]) {
 		claudeFile(s, { x: entry });
 		const message = thrown(() => write("claude", "x", OURS));
-		assert.ok(message.includes(`: ${fields}`), message);
+		assert.ok(message.endsWith(`: ${fields}`), message);
 		noToken(message);
 		assert.deepEqual(servers(s).x, entry);
 	}
@@ -281,7 +301,12 @@ test("claude keeps the fields it is known to keep through a replacement", () => 
 			...HTTP,
 			type: "streamable-http",
 			headersHelper: "helper",
-			oauth: { clientId: "c" },
+			oauth: {
+				clientId: "c",
+				callbackPort: 7002,
+				authServerMetadataUrl: "https://example.com/meta",
+				scopes: "read",
+			},
 			discoveryCache: {},
 		},
 		{ type: "sse", url: "https://example.com/sse", timeout: 5 },
@@ -296,34 +321,37 @@ test("claude keeps the fields it is known to keep through a replacement", () => 
 });
 
 test("a restore that cannot bring a field back says so once, then lets the item go", () => {
-	const { s, write, restore, items } = box();
-	write("claude", "x", OURS);
-	s.clearCalls();
-	const result = restore("claude", "x", found(WITH_CWD));
-	assert.deepEqual(result.missing, ["cwd"]);
-	assert.match(result.note, /without cwd/);
-	assert.match(result.note, /~\/\.creedify\/state\.json/);
-	noToken(result);
-	assert.deepEqual(servers(s).x, THEIRS);
-	assert.equal(items().length, 1);
+	for (const [whole, stored, field] of PARTLY_STORED) {
+		const { s, write, restore, items } = box();
+		write("claude", "x", OURS);
+		const result = restore("claude", "x", found(whole));
+		assert.deepEqual(result.missing, [field]);
+		assert.ok(result.note.includes(`is back without ${field}, which`));
+		assert.match(result.note, /~\/\.creedify\/state\.json/);
+		noToken(result);
+		assert.deepEqual(servers(s).x, stored);
+		assert.equal(items().length, 1);
 
-	s.clearCalls();
-	assert.equal(restore("claude", "x", found(WITH_CWD)), undefined);
-	assert.deepEqual(s.calls("claude"), []);
-	assert.deepEqual(servers(s).x, THEIRS);
-	assert.deepEqual(items(), []);
+		s.clearCalls();
+		assert.equal(restore("claude", "x", found(whole)), undefined);
+		assert.deepEqual(s.calls("claude"), []);
+		assert.deepEqual(servers(s).x, stored);
+		assert.deepEqual(items(), []);
+	}
 });
 
 test("an entry already back but for a dropped field is not touched again", () => {
-	const { s, write, restore, items } = box({ env: { CLAUDECODE: "1" } });
-	write("claude", "x", OURS);
-	s.clearCalls();
-	claudeFile(s, { x: THEIRS });
-	assert.deepEqual(restore("claude", "x", found(WITH_CWD)).missing, ["cwd"]);
-	restore("claude", "x", found(WITH_CWD));
-	assert.deepEqual(s.calls("claude"), []);
-	assert.deepEqual(servers(s).x, THEIRS);
-	assert.deepEqual(items(), []);
+	for (const [whole, stored, field] of PARTLY_STORED) {
+		const { s, write, restore, items } = box({ env: { CLAUDECODE: "1" } });
+		write("claude", "x", OURS);
+		s.clearCalls();
+		claudeFile(s, { x: stored });
+		assert.deepEqual(restore("claude", "x", found(whole)).missing, [field]);
+		restore("claude", "x", found(whole));
+		assert.deepEqual(s.calls("claude"), []);
+		assert.deepEqual(servers(s).x, stored);
+		assert.deepEqual(items(), []);
+	}
 });
 
 test("a field claude could have kept is put back, not passed over", () => {
@@ -332,6 +360,13 @@ test("a field claude could have kept is put back, not passed over", () => {
 	const prior = { ...OURS, env: THEIRS.env };
 	restore("claude", "x", found(prior));
 	assert.deepEqual(servers(s).x, prior);
+
+	for (const oauth of [{}, { clientId: "other" }]) {
+		write("claude", "x", OURS);
+		claudeFile(s, { x: withOauth(oauth) });
+		restore("claude", "x", found(WITH_SECRET));
+		assert.deepEqual(servers(s).x, withOauth({ clientId: "c" }));
+	}
 });
 
 test("a command that fails but did its work is judged by what is there", () => {
@@ -361,7 +396,7 @@ test("a put-back that claude reports as failed but did is reported as done", () 
 	s.claude.fail(3, "again", { applies: true });
 	const message = thrown(() => write("claude", "x", OURS));
 	assert.match(message, /was put back/);
-	assert.doesNotMatch(message, /add-json -s user x -|failed too/);
+	assert.doesNotMatch(message, /give it that entry|failed too/);
 });
 
 test("a failed remove that left the entry there changes nothing more", () => {
@@ -369,86 +404,228 @@ test("a failed remove that left the entry there changes nothing more", () => {
 	claudeFile(s, { x: THEIRS });
 	s.claude.fail(1, "boom");
 	const message = thrown(() => write("claude", "x", OURS));
-	assert.match(message, /remove failed.*boom/);
-	assert.doesNotMatch(message, /add-json/);
+	assert.equal(
+		message,
+		[
+			"claude mcp remove failed for x: exit code 1. The command's own message was left out, because it may repeat the entry. To see it, run `claude mcp remove -s user x` outside the agent session",
+			"what was there before is still there",
+			`the entry from before this change is kept in ~/${STATE} (this item's "before")`,
+		].join("\n"),
+	);
 	assert.equal(s.calls("claude").length, 1);
 });
 
 test("a put-back that loses a field names it and gives no advice", () => {
-	const { s, write, restore } = box();
-	write("claude", "x", OURS);
-	claudeFile(s, { x: { ...OURS, cwd: "/w" } });
-	s.clearCalls();
-	s.claude.fail(2, "boom");
-	const message = thrown(() => restore("claude", "x", found(THEIRS)));
-	assert.match(message, /was put back without cwd/);
-	assert.doesNotMatch(message, /failed too|add-json -s/);
+	for (const [whole, , field] of PARTLY_STORED) {
+		const { s, write, restore } = box();
+		write("claude", "x", OURS);
+		claudeFile(s, { x: whole });
+		s.clearCalls();
+		s.claude.fail(2, "boom");
+		const message = thrown(() => restore("claude", "x", found(THEIRS)));
+		assert.ok(message.includes(`was put back without ${field}\n`), message);
+		assert.doesNotMatch(message, /failed too|give it that entry/);
+	}
 });
 
 test("a file that cannot be read after a failure hides neither", () => {
-	for (const call of [1, 2]) {
+	for (const [call, step] of [
+		[1, "claude mcp remove failed for x"],
+		[2, "claude mcp add-json failed for x"],
+		[3, "putting the earlier entry back failed too"],
+	]) {
 		const { s, write } = box();
 		claudeFile(s, { x: THEIRS });
+		s.claude.fail(2, "boom");
 		s.claude.fail(call, "boom", { breaks: true });
 		const message = thrown(() => write("claude", "x", OURS));
-		assert.match(message, /boom/);
+		assert.ok(message.includes(`${step}: exit code 1.`), message);
 		assert.match(message, /~\/\.claude\.json: is not valid JSON/);
 		assert.match(message, /state\.json \(this item's "before"\)/);
 		noToken(message);
 	}
 });
 
-test("no line of a command's message repeats part of the earlier entry", () => {
-	const earlier = {
-		command: "old-tool",
-		args: ["--Mode", "ab", "line1\nHIDDENWORD"],
-		env: { PIN: 483920, ON: true, KEY: TOKEN },
-		timeout: 77,
-	};
-	const { s, write } = box();
-	claudeFile(s, { x: earlier });
-	const lines = [
-		'"PIN":483920',
-		"url https://example.com/?key=secret",
-		"sent 123 alone",
-		"mode was bad",
-		"flag TRUE",
-		"ab was refused",
-		JSON.stringify(earlier.args[2]),
-		"kept: 77 cab and able",
-	];
-	s.claude.fail(2, lines.join("\n"));
-	const message = thrown(() => write("claude", "x", OURS));
-	assert.match(message, /kept: 77 cab and able/);
-	for (const line of lines.slice(0, -1)) {
-		assert.ok(!message.includes(line), line);
-	}
+// Short runs, symbols and a number too: nothing in them tells that they are private.
+const VALUES = [
+	"x9$Kq!2v^",
+	"p@ss!w0$d",
+	"12-34-56",
+	"!@#$%^&*",
+	"a1-b2-c3",
+	"cmdSECRET99",
+	48.85,
+];
+const PLAIN = VALUES.map((_, i) => `plain${i}`);
 
-	const header = box();
-	header.s.write(
-		CLAUDE,
-		JSON.stringify({
-			mcpServers: {
-				x: {
-					type: "http",
-					url: "https://Example.com/mcp?key=UrlKey99",
-					headers: { Authorization: "Bearer HdrKey42" },
-				},
-			},
-		}),
+const named = (values) =>
+	Object.fromEntries(values.map((value, i) => [`K${i}`, value]));
+// For each kind of entry, how each field that can hold a value would hold them all.
+const STDIO_FIELDS = {
+	command: (values) => `sh -c TOKEN=${values.join(" TOKEN=")}`,
+	args: (values) => values,
+	env: named,
+	timeout: (values) => values.at(-1),
+};
+const HTTP_FIELDS = {
+	url: (values) => `https://example.com/mcp?k=${values.join("&k=")}`,
+	headers: (values) => ({
+		...named(values),
+		Authorization: `Bearer ${values.join()}`,
+	}),
+	headersHelper: (values) => `helper ${values.join(" ")}`,
+	oauth: (values) => ({ clientId: values.join(), scopes: values.join(" ") }),
+};
+const fill = (fields, values) =>
+	Object.fromEntries(
+		Object.entries(fields).map(([field, make]) => [field, make(values)]),
 	);
-	header.s.claude.fail(
-		2,
-		"GET https://example.com/mcp?key=urlkey99\nbad token hdrkey42",
+
+const echoOf = (values) =>
+	[
+		...values.flatMap((value) => [
+			String(value),
+			`bad: ${value}`,
+			`invalid token ${value}`,
+			`bad query k=${value}`,
+			`Invalid configuration: env.${value}: expected string`,
+		]),
+		"{json}",
+	].join("\n");
+
+// Each puts `entry` in the way of a change of x, and returns that change.
+const CHANGES = {
+	write({ s, write }, entry) {
+		claudeFile(s, { x: entry });
+		return () => write("claude", "x", OURS);
+	},
+	restore({ write, restore }, entry) {
+		write("claude", "x", OURS);
+		return () => restore("claude", "x", found(entry));
+	},
+	"removal of an edited entry"({ s, write, restore }, entry) {
+		write("claude", "x", OURS);
+		claudeFile(s, { x: entry });
+		return () => restore("claude", "x", { present: false });
+	},
+};
+
+// The error when the given claude calls (1 removes, 2 adds, 3 puts back) fail and repeat `values`.
+function errorText(change, calls, entry, values) {
+	const b = box();
+	const work = CHANGES[change](b, entry);
+	b.s.clearCalls();
+	for (const call of calls) b.s.claude.fail(call, echoOf(values));
+	const text = thrown(work);
+	assert.equal(b.s.calls("claude").length, calls.at(-1));
+	return text;
+}
+const plainText = (change, calls) =>
+	errorText(change, calls, fill(STDIO_FIELDS, PLAIN), PLAIN);
+
+for (const [change, calls, step] of [
+	["write", [1], "remove"],
+	["write", [2, 3], "add-json"],
+	["restore", [1], "remove"],
+	["restore", [2, 3], "add-json"],
+	["removal of an edited entry", [1], "remove"],
+]) {
+	test(`the error of a failed ${step} on ${change} is the same whatever the entry holds`, () => {
+		const plain = plainText(change, calls);
+		for (const entry of [
+			fill(STDIO_FIELDS, VALUES),
+			{ type: "http", ...fill(HTTP_FIELDS, VALUES) },
+		]) {
+			assert.equal(errorText(change, calls, entry, VALUES), plain);
+		}
+		assert.ok(
+			plain.startsWith(`claude mcp ${step} failed for x: exit code 1. `),
+			plain,
+		);
+		assert.equal(/failed too: exit code 1\. /.test(plain), calls.length > 1);
+	});
+}
+
+test("no field of an entry is taken to be free of private values", () => {
+	const plain = plainText("write", [1]);
+	const shown = [];
+	for (const [base, fields] of [
+		[{ command: "npx" }, STDIO_FIELDS],
+		[HTTP, HTTP_FIELDS],
+	]) {
+		for (const [field, make] of Object.entries(fields)) {
+			const entry = { ...base, [field]: make(VALUES) };
+			if (errorText("write", [1], entry, VALUES) !== plain) shown.push(field);
+		}
+	}
+	assert.deepEqual(shown, []);
+});
+
+const KNOWN = [
+	"Reading the JSON from stdin is refused inside a Claude Code session, because its permission prompt would not show the server. Run the command outside the session.",
+	"MCP server x already exists in user config",
+	'No MCP server named "x" in user scope',
+];
+
+test("a known message is shown only when its line holds nothing else", () => {
+	const textFor = (said) => {
+		const { s, write } = box();
+		claudeFile(s, { x: THEIRS });
+		s.claude.fail(1, said);
+		return thrown(() => write("claude", "x", OURS)).split("\n");
+	};
+	const leftOut = textFor("boom");
+	assert.equal(textFor("")[0], "claude mcp remove failed for x: exit code 1");
+	for (const known of KNOWN) {
+		const [first, ...rest] = textFor(known);
+		assert.equal(first, `claude mcp remove failed for x: ${known}`);
+		assert.deepEqual(rest, leftOut.slice(1));
+
+		const mixed = textFor(`bad ${TOKEN}\n${known}\n${TOKEN}`);
+		assert.equal(mixed[0], first);
+		assert.match(
+			mixed[1],
+			/^exit code 1\. The rest of the command's own message was left out/,
+		);
+		noToken(mixed);
+	}
+	const spoiled = [
+		...KNOWN.flatMap((known) => [
+			`${known} ${TOKEN}`,
+			`${TOKEN} ${known}`,
+			known.replace(" in", ` ${TOKEN} in`),
+		]),
+		...KNOWN.slice(1).map((known) => known.replace("x", TOKEN)),
+	];
+	assert.deepEqual(textFor(spoiled.join("\n")), leftOut);
+});
+
+test("a failure among our own entries alone shows the command's message as it is", () => {
+	const said = 'Invalid configuration: command "ai-cortex"\nsecond line';
+	const fresh = box();
+	fresh.s.claude.fail(1, said);
+	assert.equal(
+		thrown(() => fresh.write("claude", "x", OURS)),
+		`claude mcp add-json failed for x: ${said}`,
 	);
-	const hidden = thrown(() => header.write("claude", "x", OURS));
-	assert.doesNotMatch(hidden, /urlkey99|hdrkey42/i);
-	assert.match(hidden, /message was left out because it repeats part of/);
+
+	for (const change of [
+		({ write }) => write("claude", "x", HTTP),
+		({ restore }) => restore("claude", "x", { present: false }),
+	]) {
+		const b = box();
+		b.write("claude", "x", OURS);
+		b.s.clearCalls();
+		b.s.claude.fail(1, said);
+		const message = thrown(() => change(b));
+		assert.ok(message.startsWith(`claude mcp remove failed for x: ${said}\n`));
+	}
 });
 
 test("a session's refusal comes through for an ordinary entry", () => {
 	for (const entry of [
 		{ command: "npx", args: ["some-tool", "serve"] },
+		{ command: "npx", args: ["-y", "@modelcontextprotocol/server-github"] },
 		{ ...HTTP, headers: { Authorization: `Bearer ${TOKEN}` } },
 	]) {
 		const { s, write, restore, items } = box({ env: { CLAUDECODE: "1" } });
