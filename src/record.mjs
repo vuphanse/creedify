@@ -178,12 +178,6 @@ export function reopenRecord(ctx, planned) {
 	return createStore(ctx, bytes);
 }
 
-// The process id in the file, or null when it holds none.
-function holderOf(path) {
-	const text = readOptional(path)?.toString("utf8") ?? "";
-	return /^[1-9]\d*$/.test(text) ? Number(text) : null;
-}
-
 function isAlive(pid) {
 	try {
 		process.kill(pid, 0);
@@ -211,16 +205,28 @@ function create(path) {
 }
 
 function release(path) {
-	if (holderOf(path) === process.pid) unlinkSync(path);
+	if (readOptional(path)?.toString("utf8") === String(process.pid)) {
+		unlinkSync(path);
+	}
 }
 
-function refuseIfAlive(path, shownPath) {
-	const holder = holderOf(path);
-	if (holder !== null && isAlive(holder)) {
-		throw new LockError(
-			`another creedify run (process ${holder}) holds ${shownPath}; if there is none, delete that file`,
-		);
-	}
+// "gone" covers a file that changed while it was being judged: a holder may have released it and
+// exited in between. A process that was found gone cannot touch it again, so "stale" stays true.
+function judge(path) {
+	const bytes = readOptional(path);
+	if (bytes === null) return { state: "gone" };
+	const text = bytes.toString("utf8");
+	const holder = /^[1-9]\d*$/.test(text) ? Number(text) : null;
+	if (holder !== null && isAlive(holder)) return { state: "alive", holder };
+	const same = readOptional(path)?.equals(bytes) ?? false;
+	return { state: same ? "stale" : "gone" };
+}
+
+function refuseIfAlive({ state, holder }, shownPath) {
+	if (state !== "alive") return;
+	throw new LockError(
+		`another creedify run (process ${holder}) holds ${shownPath}; if there is none, delete that file`,
+	);
 }
 
 // Takes the lock, or takes it over from a process that is gone, and returns its release.
@@ -228,16 +234,22 @@ function takeLock(ctx) {
 	const path = join(makeOwnFolder(ctx), "lock");
 	const guard = `${path}.takeover`;
 	while (!create(path)) {
-		refuseIfAlive(path, ctx.tilde(path));
+		const found = judge(path);
+		refuseIfAlive(found, ctx.tilde(path));
+		if (found.state === "gone") continue;
 		// Only the guard's holder removes a stale lock, or two runs could each remove the other's new one.
 		if (!create(guard)) {
-			refuseIfAlive(guard, ctx.tilde(guard));
-			rmSync(guard, { force: true });
+			const other = judge(guard);
+			refuseIfAlive(other, ctx.tilde(guard));
+			if (other.state === "stale") {
+				throw new LockError(
+					`a creedify run stopped while taking over a lock; delete ${ctx.tilde(guard)} and run again`,
+				);
+			}
 			continue;
 		}
 		try {
-			refuseIfAlive(path, ctx.tilde(path));
-			if (readOptional(path) !== null) unlinkSync(path);
+			if (judge(path).state === "stale") rmSync(path, { force: true });
 		} finally {
 			release(guard);
 		}

@@ -111,6 +111,17 @@ test("two names for one file both keep its original", () => {
 	assert.equal(kept(".codex/AGENTS.md"), "original");
 });
 
+test("two names for one folder both keep its original", () => {
+	const { s, backup, linkTo } = box();
+	s.write(".claude/skills/own/SKILL.md", "original");
+	linkTo(".claude/skills", ".codex/skills");
+	backup.folder(s.path(".claude/skills/own"));
+	writeFileSync(s.path(".claude/skills/own/SKILL.md"), "creedify's");
+	const second = backup.folder(s.path(".codex/skills/own"));
+	assert.equal(second, join(backup.dir, ".codex/skills/own"));
+	assert.equal(readFileSync(join(second, "SKILL.md"), "utf8"), "original");
+});
+
 test("backups sit under the run's time, and a second run in the same millisecond gets its own", () => {
 	const now = () => new Date("2026-01-02T03:04:05.006Z");
 	const { s, ctx, backup } = box({ now });
@@ -186,6 +197,58 @@ test("a folder holding a credential file is not copied at all", () => {
 		assert.equal(backup.dir, null);
 		assert.ok(!existsSync(s.path(".creedify")));
 	}
+});
+
+test("a folder holding what may be a token is not copied at all", () => {
+	for (const inside of [
+		"credentials.json",
+		"token.json",
+		"client_secret.json",
+		"deep/OAuth.yaml",
+		"secrets/key.json",
+		"deep/Secrets/notes.md",
+	]) {
+		const { s, backup } = box();
+		s.write(".claude/skills/own/SKILL.md", "text");
+		s.write(`.claude/skills/own/${inside}`, "marker");
+		assert.throws(
+			() => backup.folder(s.path(".claude/skills/own")),
+			(error) =>
+				error instanceof ProtectedFileError &&
+				error.message.startsWith(`~/.claude/skills/own/${inside} `) &&
+				!error.message.includes(s.home),
+			inside,
+		);
+		assert.equal(backup.dir, null);
+		assert.ok(!existsSync(s.path(".creedify")));
+	}
+});
+
+test("a link under a secrets folder stops the copy, and one named for a token does not", () => {
+	const { s, backup } = box();
+	s.write(".claude/skills/a/SKILL.md", "text");
+	symlinkSync("gone", s.path(".claude/skills/a/token.json"));
+	assert.ok(backup.folder(s.path(".claude/skills/a")));
+	mkdirSync(s.path(".claude/skills/b/secrets"), { recursive: true });
+	symlinkSync("gone", s.path(".claude/skills/b/secrets/k"));
+	assert.throws(
+		() => backup.folder(s.path(".claude/skills/b")),
+		ProtectedFileError,
+	);
+});
+
+test("documents, styles and code are copied whatever their names say", () => {
+	const { s, backup } = box();
+	const names = [
+		"md mdx txt css scss html js mjs cjs ts tsx jsx py sh rb go rs",
+	]
+		.join("")
+		.split(" ")
+		.map((extension) => `token.${extension}`);
+	names.push("design-tokens.md", "token_utils.py", "OAUTH.MD");
+	for (const name of names) s.write(`.claude/skills/own/${name}`, "text");
+	const copy = backup.folder(s.path(".claude/skills/own"));
+	assert.deepEqual(readdirSync(copy).sort(), names.sort());
 });
 
 test("a symlinked settings file stays a link and its target is updated", () => {
@@ -294,6 +357,41 @@ test("protected files are refused through links, before any read", () => {
 		readManaged(ctx, linkTo("dotfiles/settings.json", "links/ordinary.json")),
 		"{}",
 	);
+});
+
+test("a protected name in the middle of a chain of links is refused", () => {
+	const { s, ctx, write, linkTo } = box();
+	for (const [from, middle, end] of [
+		["a.json", ".gemini/oauth_creds.json", "dotfiles/g.json"],
+		["b.json", "secrets/k.json", "vault/k.json"],
+		["config.toml", ".codex/auth.json", "dotfiles/codex-login"],
+	]) {
+		linkTo(end, middle);
+		const path = linkTo(middle, `.claude/${from}`);
+		assert.throws(() => readManaged(ctx, path), ProtectedFileError, middle);
+		assert.throws(() => write(path, "x"), ProtectedFileError, middle);
+		assert.ok(!existsSync(s.path(end)), middle);
+	}
+});
+
+test("a second name of any known credential file is refused", () => {
+	const { s, ctx } = box();
+	for (const [i, secret] of [
+		".claude.json",
+		".claude/.credentials.json",
+		".codex/auth.json",
+		".codex/.credentials.json",
+		".codex/secrets/gateway_oauth.json",
+		".gemini/oauth_creds.json",
+		".gemini/mcp-oauth-tokens.json",
+		".gemini/a2a-oauth-tokens.json",
+		".gemini/gemini-credentials.json",
+	].entries()) {
+		s.write(secret, "marker");
+		const other = s.path(`second-${i}.json`);
+		linkSync(s.path(secret), other);
+		assert.throws(() => readManaged(ctx, other), ProtectedFileError, secret);
+	}
 });
 
 test("protected files are refused through folders, dangling links and second names", () => {

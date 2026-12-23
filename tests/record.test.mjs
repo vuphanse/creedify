@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import {
+import fs, {
 	chmodSync,
 	existsSync,
 	linkSync,
 	readdirSync,
 	rmSync,
 	statSync,
+	writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import {
 	LockError,
@@ -268,18 +270,131 @@ test("a second run is refused while the lock is held, and a dead process's lock 
 	}
 });
 
-test("only one run takes over a dead process's lock", async () => {
+// Stands in for what other runs do between one step of this one and the next.
+async function withReads(t, react, work) {
+	const real = fs.readFileSync;
+	t.mock.method(fs, "readFileSync", (path, ...rest) =>
+		react(String(path), () => real(path, ...rest)),
+	);
+	syncBuiltinESMExports();
+	try {
+		return await work();
+	} finally {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	}
+}
+
+const gone = () => Object.assign(new Error("no such file"), { code: "ENOENT" });
+
+// The nth read of `file` is answered by `answer`, and another live run holds it from then on.
+function overtaken(file, nth, answer) {
+	let reads = 0;
+	return (path, read) => {
+		if (path !== file || ++reads !== nth) return read();
+		try {
+			return answer(read);
+		} finally {
+			writeFileSync(file, String(process.ppid));
+		}
+	};
+}
+
+test("a lock released and taken again while it is being looked at is left alone", async (t) => {
+	const released = (file) => () => {
+		rmSync(file);
+		throw gone();
+	};
+	const exited = () => (read) => read();
+	// A holder can only be seen and then release before it is found to be gone: reads 1 and 3.
+	for (const [answer, reads] of [
+		[released, [1, 2, 3, 4]],
+		[exited, [1, 3]],
+	]) {
+		for (const nth of reads) {
+			const { s, ctx } = box();
+			const file = s.write(LOCK, String(deadPid()));
+			await withReads(t, overtaken(file, nth, answer(file)), () =>
+				assert.rejects(
+					withLock(ctx, () => assert.fail("ran")),
+					LockError,
+					`${answer.name} at read ${nth}`,
+				),
+			);
+			assert.equal(s.read(LOCK), String(process.ppid));
+		}
+	}
+});
+
+test("another run's takeover guard is never removed", async () => {
+	const { s, ctx } = box();
+	const stale = String(deadPid());
+	for (const holder of [String(process.ppid), String(deadPid()), ""]) {
+		s.write(LOCK, stale);
+		s.write(GUARD, holder);
+		await assert.rejects(
+			withLock(ctx, () => assert.fail("ran")),
+			(error) =>
+				error instanceof LockError && error.message.includes(`~/${GUARD}`),
+		);
+		assert.equal(s.read(GUARD), holder);
+		assert.equal(s.read(LOCK), stale);
+	}
+});
+
+test("a takeover guard that goes away is tried again", async (t) => {
 	const { s, ctx } = box();
 	s.write(LOCK, String(deadPid()));
-	// The parent of this process stands for another run that is alive.
-	s.write(GUARD, String(process.ppid));
-	await assert.rejects(
-		withLock(ctx, () => assert.fail("ran")),
-		LockError,
+	const guard = s.write(GUARD, String(process.ppid));
+	let ran = false;
+	await withReads(
+		t,
+		(path, read) => {
+			if (path !== guard || !existsSync(guard)) return read();
+			rmSync(guard);
+			throw gone();
+		},
+		() => withLock(ctx, () => (ran = true)),
 	);
-	s.write(GUARD, String(deadPid()));
-	await withLock(ctx, () => {});
+	assert.ok(ran);
 	assert.deepEqual(readdirSync(s.path(".creedify")), []);
+});
+
+test("many runs over stale locks never hold one together", async () => {
+	const { s } = box();
+	s.write(LOCK, String(deadPid()));
+	const stale = deadPid();
+	const until = Date.now() + 1500;
+	// Each holder leaves a stale lock behind, as a killed run would.
+	const contender = `
+		import { renameSync, rmSync, writeFileSync } from "node:fs";
+		import { createContext } from "${moduleUrl("src/context.mjs")}";
+		import { LockError, withLock } from "${moduleUrl("src/record.mjs")}";
+		const ctx = createContext(${JSON.stringify({ home: s.home, env: {}, repoRoot })});
+		let held = 0;
+		while (Date.now() < ${until}) {
+			try {
+				await withLock(ctx, () => {
+					writeFileSync(ctx.expand("~/inside"), "", { flag: "wx" });
+					held++;
+					for (const end = Date.now() + 2; Date.now() < end; );
+					rmSync(ctx.expand("~/inside"));
+					const left = ctx.expand("~/left-" + process.pid);
+					writeFileSync(left, "${stale}");
+					renameSync(left, ctx.expand("~/${LOCK}"));
+				});
+			} catch (error) {
+				if (!(error instanceof LockError)) throw error;
+			}
+		}
+		console.log(held);
+	`;
+	const results = await Promise.all(
+		Array.from({ length: 6 }, () => startModule(contender).done),
+	);
+	for (const { code, stderr } of results) assert.equal(code, 0, stderr);
+	const held = results.reduce((sum, { stdout }) => sum + Number(stdout), 0);
+	assert.ok(held > 20, `held only ${held} times`);
 });
 
 test("a second name of the lock left by a killed run does not change it", async () => {

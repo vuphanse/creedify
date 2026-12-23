@@ -27,6 +27,18 @@ export const PUBLIC_FIELDS = [
 const TARGET_IDS = TARGETS.map((target) => target.id);
 const HOOKS_FILE = "~/.claude/settings.json";
 const PROTECTED_HOME_FILE = ".claude.json";
+// Where the agents keep these, relative to home, so that a second name of one can be told.
+export const CREDENTIAL_FILES = [
+	PROTECTED_HOME_FILE,
+	".claude/.credentials.json",
+	".codex/auth.json",
+	".codex/.credentials.json",
+	".codex/secrets/gateway_oauth.json",
+	".gemini/oauth_creds.json",
+	".gemini/mcp-oauth-tokens.json",
+	".gemini/a2a-oauth-tokens.json",
+	".gemini/gemini-credentials.json",
+];
 const PROTECTED_NAMES = [
 	"auth.json",
 	".credentials.json",
@@ -38,6 +50,26 @@ const PROTECTED_NAMES = [
 // A list of exact names trails every agent release, so a telling name is enough.
 const PROTECTED_WORDS = ["credential", "oauth", "secret", "token"];
 const PROTECTED_FOLDER = "secrets";
+// Documents, styles and code are about tokens far more often than they hold one.
+const TEXT_EXTENSIONS = [
+	".md",
+	".mdx",
+	".txt",
+	".css",
+	".scss",
+	".html",
+	".js",
+	".mjs",
+	".cjs",
+	".ts",
+	".tsx",
+	".jsx",
+	".py",
+	".sh",
+	".rb",
+	".go",
+	".rs",
+];
 // Joined here so that no tracked file holds the name in one piece.
 const FORBIDDEN = ["skipDangerousMode", "PermissionPrompt"]
 	.join("")
@@ -73,8 +105,22 @@ const foldName = (name) =>
 const foldedNames = (path) =>
 	resolve(path).split(sep).filter(Boolean).map(foldName);
 
-export const isCredentialName = (name) =>
-	PROTECTED_NAMES.includes(foldName(name));
+const hasProtectedWord = (name) =>
+	PROTECTED_WORDS.some((word) => name.includes(word));
+
+// Whether an entry in a folder about to be copied may hold a credential. `parts` leads from that
+// folder, its own name included, to the entry. A link's own name tells nothing: it is not followed.
+export function mayHoldCredential(parts, { link }) {
+	const folders = parts.map(foldName);
+	const name = folders.pop();
+	if (folders.includes(PROTECTED_FOLDER)) return true;
+	if (link) return false;
+	return (
+		PROTECTED_NAMES.includes(name) ||
+		(hasProtectedWord(name) &&
+			!TEXT_EXTENSIONS.some((extension) => name.endsWith(extension)))
+	);
+}
 
 // Whether an absolute path names a file that creedify never reads or writes.
 // Links are not followed here: a caller that opens the file passes where the path leads.
@@ -89,7 +135,7 @@ export function isProtectedPath(ctx, path) {
 	const name = folders.pop() ?? "";
 	return (
 		PROTECTED_NAMES.includes(name) ||
-		PROTECTED_WORDS.some((word) => name.includes(word)) ||
+		hasProtectedWord(name) ||
 		folders.includes(PROTECTED_FOLDER) ||
 		(home !== undefined && !folders.length && name === PROTECTED_HOME_FILE)
 	);

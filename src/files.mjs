@@ -20,15 +20,22 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
 import { realPath } from "./context.mjs";
-import { isCredentialName, isProtectedPath } from "./definitions.mjs";
+import {
+	CREDENTIAL_FILES,
+	isProtectedPath,
+	mayHoldCredential,
+} from "./definitions.mjs";
 
-const CREDENTIAL_FILES = [
-	".claude.json",
-	".codex/auth.json",
-	".claude/.credentials.json",
-];
 // Folders whose new files may come to hold a token.
 const PRIVATE_FOLDERS = [".claude", ".codex", ".creedify"];
 const MAX_LINKS = 40;
@@ -131,7 +138,8 @@ function linkTarget(path) {
 }
 
 // realpath() gives up on a dangling link, and writing through one creates its target.
-function follow(ctx, path) {
+// `onLink` is given the path still to be walked each time a link is expanded.
+function follow(ctx, path, onLink = () => {}) {
 	const names = (from) => from.split(sep).filter(Boolean);
 	const queue = names(path);
 	let at = sep;
@@ -154,6 +162,7 @@ function follow(ctx, path) {
 		}
 		if (isAbsolute(link)) at = sep;
 		queue.unshift(...names(link));
+		onLink(join(at, ...queue));
 	}
 	return at;
 }
@@ -183,11 +192,15 @@ export function guardPath(ctx, path) {
 	};
 	const never = "creedify never reads or writes";
 	if (isProtectedPath(ctx, given)) refuse(`is a file that ${never}`);
-	return attempt(ctx, "follow", given, () => {
-		const real = follow(ctx, given);
-		if (isProtectedPath(ctx, real)) {
-			refuse(`leads to ${shown(ctx, real)}, a file that ${never}`);
+	// A link may be named for what it holds and still lead on to an ordinary name.
+	const check = (path) => {
+		if (isProtectedPath(ctx, path)) {
+			refuse(`leads to ${shown(ctx, path)}, a file that ${never}`);
 		}
+	};
+	return attempt(ctx, "follow", given, () => {
+		const real = follow(ctx, given, check);
+		check(real);
 		const credential = sameAsCredential(ctx, real);
 		if (credential)
 			refuse(`is the same file as ~/${credential}, which ${never}`);
@@ -213,20 +226,22 @@ export function readManaged(ctx, path) {
 	return text;
 }
 
-// Word rules are not used here: a skill may well ship a file such as design-tokens.md.
-function refuseCredentials(ctx, path) {
+function refuseCredentials(ctx, path, parts = [basename(path)]) {
 	const stat = lstatSync(path);
 	if (stat.isDirectory()) {
 		for (const name of readdirSync(path)) {
-			refuseCredentials(ctx, join(path, name));
+			refuseCredentials(ctx, join(path, name), [...parts, name]);
 		}
-	} else if (!stat.isSymbolicLink()) {
-		const name = path.slice(path.lastIndexOf(sep) + 1);
-		if (isCredentialName(name) || sameAsCredential(ctx, path)) {
-			throw new ProtectedFileError(
-				`${shown(ctx, path)} is a credential file, which creedify never copies`,
-			);
-		}
+		return;
+	}
+	const link = stat.isSymbolicLink();
+	const secret =
+		mayHoldCredential(parts, { link }) ||
+		(!link && sameAsCredential(ctx, path));
+	if (secret) {
+		throw new ProtectedFileError(
+			`${shown(ctx, path)} may hold a credential, which creedify never copies`,
+		);
 	}
 }
 
@@ -297,7 +312,8 @@ export function createBackup(ctx) {
 			return attempt(ctx, "back up", path, () =>
 				keep(
 					path,
-					given,
+					// Linked parents give one folder two names; the last one is not followed.
+					join(follow(ctx, dirname(given)), basename(given)),
 					() => {
 						if (!present(given)) return null;
 						refuseCredentials(ctx, given);
