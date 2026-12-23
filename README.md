@@ -13,7 +13,7 @@ It works on your agents' own files:
 | Antigravity | `~/.gemini/config/skills/`, `~/.gemini/AGENTS.md`, `hooks.json` and `mcp_config.json` there            |
 
 - You see every change before it is made, and nothing is changed until you say yes.
-- Settings are merged, not replaced. Where you already have a different value, you are asked.
+- Settings are merged, not replaced. Where you already have a different value, you are asked, or yours is left as it is.
 - A skill folder you already have is not replaced without a question.
 - Files are copied to `~/.creedify/backups/` before they are changed. `~/.claude.json` is the exception.
 - `./install.sh remove` takes out what creedify put in.
@@ -33,7 +33,8 @@ No `npm install` is needed. Keep the clone: it is what you run again to update o
 
 1. Two lists appear: agents, then parts. Everything is ticked the first time. Arrows move, space ticks, enter accepts.
 2. If a ticked part needs a command line tool that is missing or too old, you are asked before it is installed.
-3. Where something of yours differs from creedify's, you are asked which to keep.
+3. Where something of yours differs from creedify's, you are asked which to keep. Two things are left as they are without
+   a question; see [How your files are changed](#how-your-files-are-changed).
 4. A preview lists each file, key, skill and command. Answer `y` to apply it. Ctrl+C stops without applying. One thing
    it cannot list: the skills that come with a tool installed by this same run.
 5. A report says what was done, what was skipped and why.
@@ -50,15 +51,27 @@ another repository to fetch instead.
 
 ## Undo
 
+To remove everything creedify installed:
+
 ```sh
-./install.sh remove                 # everything creedify installed
-./install.sh remove ai-cortex       # only the parts you name
-./install.sh remove --dry-run       # only the preview
+./install.sh remove
 ```
 
-`remove` works without the network. It puts back the values creedify replaced, deletes the skills it installed and
-leaves whatever you changed since, saying so. What was already there and identical stays. It does not uninstall command
-line tools; it prints the commands that would.
+To remove only the parts you name:
+
+```sh
+./install.sh remove ai-cortex
+```
+
+To see what a removal would do and change nothing:
+
+```sh
+./install.sh remove --dry-run
+```
+
+`remove` works without the network. It puts back the values creedify replaced, deletes the skills it installed, restores
+from the backups the skill folders you let it replace, and leaves whatever you changed since, saying so. What was already
+there and identical stays. It does not uninstall command line tools; it prints the commands that would.
 
 It keeps `~/.creedify/backups/`, `~/.creedify/local-docs/` and `~/.creedify/preferences.local.json`. If you want a file
 exactly as it was before a run, copy it back from `~/.creedify/backups/<timestamp>/`, where it has the same path as
@@ -77,11 +90,12 @@ If another installed part requires the one you name, `remove` stops and tells yo
 | `shakespii`      | shakespii (skill linting and evals) | The shakespii CLI and two skills for writing and checking skills          | Bun                                                |
 | `ai-whisper`     | ai-whisper (agent workflows)        | The ai-whisper CLI (0.24.0 or newer) and the skills it ships              | npm                                                |
 | `ai-cortex`      | ai-cortex (project memory)          | The ai-cortex CLI (0.20.0 or newer), its MCP server, hooks and one rule   | npm; the `claude` command if Claude Code is ticked |
-| `phingoo`        | Phingoo (desktop app skills)        | Two skills for the Phingoo app                                            | the app from phingoo.app, which you install        |
+| `phingoo`        | Phingoo (desktop app skills)        | Two skills for the Phingoo app                                            | nothing to install; to use them, the app           |
 | `working-setup`  | The author's working setup          | The author's rules, a `personal-preferences` skill and the settings below | nothing                                            |
 
-A part whose need is missing is skipped whole and the report says what is missing. creedify does not install Node, Bun or
-desktop apps, does not sign you in, and does not touch the superpowers plugin.
+A part whose command or command line tool is missing is skipped whole and the report says what is missing. The Phingoo
+app, from phingoo.app, is not checked: the two skills are installed without it, so untick the part if you do not use the
+app. creedify does not install Node, Bun or desktop apps, does not sign you in, and does not touch the superpowers plugin.
 
 **ai-cortex** adds five hooks to `~/.claude/settings.json` (two at session start, one before edits, one before compaction
 and one at session end) and sets `autoMemoryEnabled` to `false`, because ai-cortex does that job.
@@ -113,6 +127,8 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
   is settled by the next run.
 - A part whose tool you declined, or that you unticked or removed, is no longer ticked. With `--targets`, unticking
   counts only for the agents you name.
+- Once `remove` has taken out everything, creedify's record is gone and the next run starts over, with every part ticked,
+  the ones you removed or declined included.
 - Unticking an agent also takes it off parts that are not finished yet, including parts of an extra folder that you did
   not name this time.
 - A part from an extra folder stays installed when you run without the folder. Name the folder again to update or finish
@@ -142,6 +158,10 @@ With `--yes`, a skill folder or value of yours that differs is kept, a part whos
 (add `--install-clis` to allow the install), nothing is unticked, and the report names each thing it left. Without a
 terminal, `--yes` is required.
 
+`--yes` also accepts the ticks the lists would start with. Without `--parts`, a first run, or the first run after you
+removed everything, therefore installs all six parts for every agent found, the author's rules and settings included (a
+part whose tool is missing is still skipped). Name the parts you want:
+
 ```sh
 ./install.sh --parts general-skills --targets claude --yes
 ```
@@ -158,8 +178,11 @@ terminal, `--yes` is required.
 ## How your files are changed
 
 - Only the keys, list entries, hooks and MCP entries that a ticked part declares are added or changed.
-- A different value of yours brings a question: keep yours or take creedify's. A hook or MCP entry that differs is
-  treated the same way.
+- A different value of yours brings a question: keep yours or take creedify's. A differing MCP entry, or a hook that
+  creedify installed and you changed, is asked about in the same way.
+- Two things of yours are left as they are without a question, and the run names them: a hook of your own with the same
+  command as one of creedify's, in the same place, and a Claude Code MCP entry with fields that `claude mcp add-json`
+  cannot store. Change them by hand if you want creedify's.
 - Hooks and permission rules are added to your lists. Nothing is reordered, dropped or added twice.
 - Comments and unrelated tables in `config.toml` are kept.
 - Before a file is changed, or a skill folder replaced or removed, it is copied to `~/.creedify/backups/<timestamp>/`.
@@ -187,8 +210,12 @@ A skill folder in which you keep a credential file is not replaced. Move the fil
   local-docs/              where the author's rules tell agents to write specs and plans
 ```
 
-`state.json` and `backups/` can hold tokens from MCP entries you had. Only your user can read them. creedify never
-deletes the backups; delete old ones yourself. Removing everything also deletes `state.json`, `cache/` and the link.
+`state.json` and `backups/` can hold tokens from MCP entries you had. Only your user can read them. Removing everything
+also deletes `state.json`, `cache/` and the link.
+
+creedify never deletes the backups. `remove` needs them: a skill folder of yours that creedify replaced is put back from
+there, and if its backup is gone, `remove` deletes creedify's copy and yours is lost. Delete backups only after removing,
+or once you no longer want the old folders.
 
 If something that is not creedify's link is already at `~/.creedify/repo`, it is left alone, and the memorize command and
 the Antigravity hook do not work.

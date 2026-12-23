@@ -5,15 +5,15 @@ agents and a person. Run them from the clone, in an ordinary terminal, outside a
 
 ## Dry run on a real machine
 
-1. Save the preview. `--dry-run` changes nothing, and `--yes` answers the questions by leaving your things alone.
+1. Run the preview. Leave everything ticked. Where you are asked to install or upgrade a command line tool, answer yes,
+   so that the preview shows that part's changes; `--dry-run` installs nothing. Where you are asked about something of
+   yours, accept the highlighted answer, which keeps it.
 
    ```sh
-   mkdir -p ~/creedify-check
-   ./install.sh --dry-run --yes | tee ~/creedify-check/dry-run.txt
+   ./install.sh --dry-run
    ```
 
-   Expected: it ends after the preview, the skipped items and the notes. A part whose tool is missing or too old is
-   named as skipped.
+   Expected: it ends after the preview, without asking to apply anything.
 
 2. Compare the preview with what the machine has.
 
@@ -25,9 +25,13 @@ agents and a person. Run them from the clone, in an ordinary terminal, outside a
    Expected: the preview lists only what the machine lacks. A skill or value you already have, and that is identical, is
    at most "only recorded". One that differs is listed as skipped or kept.
 
-3. Look for the superpowers plugin.
+3. Look for the superpowers plugin. This takes a second run: saving the output leaves no terminal to ask in, so the run
+   needs `--yes`, and `--install-clis` keeps the parts with a missing tool in the preview. With `--dry-run`, neither
+   changes or installs anything. The run in step 1 stays the one to compare, because it showed you each question.
 
    ```sh
+   mkdir -p ~/creedify-check
+   ./install.sh --dry-run --yes --install-clis | tee ~/creedify-check/dry-run.txt
    grep -i superpowers ~/creedify-check/dry-run.txt
    ```
 
@@ -137,7 +141,7 @@ ship.
    ```
 
    Expected: the preview says it puts your MCP server back, and the second command shows the entry you saved in step 2.
-   Run `./install.sh` to install the part again.
+   To install the part again, run `./install.sh` and tick `ai-cortex`.
 
 ### A version manager
 
