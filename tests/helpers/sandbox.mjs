@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	cpSync,
@@ -22,6 +23,8 @@ import {
 	addCommand,
 	boxPaths,
 	changeSettings,
+	makeStubs,
+	readCalls,
 	RELEASES,
 	STAND_INS,
 	stateCopy,
@@ -36,11 +39,21 @@ const PARTS = {
 	real: "parts",
 };
 
-// Looked up before any sandbox narrows PATH.
-const realGit = (process.env.PATH ?? "")
-	.split(delimiter)
-	.map((dir) => join(dir, "git"))
-	.find((file) => existsSync(file));
+// Looked up before any sandbox narrows PATH. Apple's /usr/bin/git only finds the real one, which
+// it does again, slowly, for every new TMPDIR.
+function findGit() {
+	const found = (process.env.PATH ?? "")
+		.split(delimiter)
+		.map((dir) => join(dir, "git"))
+		.find((file) => existsSync(file));
+	const execPath = execFileSync(found, ["--exec-path"], { encoding: "utf8" });
+	const direct = join(execPath.trim(), "..", "..", "bin", "git");
+	return existsSync(direct) ? direct : found;
+}
+
+let stubs;
+const sharedStubs = () =>
+	(stubs ??= makeStubs(mkdtempSync(join(tmpdir(), "b-")), findGit()));
 
 const boxes = new Set();
 
@@ -105,12 +118,13 @@ export function sandbox({
 
 	writeFileSync(
 		paths.settings,
-		JSON.stringify({ realGit, releases: RELEASES, installed: {} }),
+		JSON.stringify({ releases: RELEASES, installed: {} }),
 	);
 	writeFileSync(paths.calls, "");
 	symlinkSync(process.execPath, join(bin, "node"));
 	symlinkSync("/bin/sh", join(bin, "sh"));
-	for (const cmd of ["git", ...clis]) addCommand(root, cmd);
+	symlinkSync(sharedStubs().git, join(bin, "git"));
+	for (const cmd of clis) addCommand(root, cmd, sharedStubs().node);
 	boxes.add(paths);
 
 	const corpus = copyCorpus(join(root, "r"));
@@ -160,11 +174,7 @@ export function sandbox({
 		},
 
 		calls(cmd) {
-			return readFileSync(paths.calls, "utf8")
-				.split("\n")
-				.filter(Boolean)
-				.map((line) => JSON.parse(line))
-				.filter((call) => !cmd || call.cmd === cmd);
+			return readCalls(root).filter((call) => !cmd || call.cmd === cmd);
 		},
 		clearCalls: () => writeFileSync(paths.calls, ""),
 		setVersion(cmd, version) {

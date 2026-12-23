@@ -1,4 +1,10 @@
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	linkSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -46,16 +52,59 @@ export const versionOf = (root, cmd) => {
 	return installed[cmd] ?? releases[cmd];
 };
 
-// A real file, not a link, so a caller that resolves it and runs it with node still finds its sandbox.
-export function addCommand(root, cmd) {
+// The stand-ins are the same bytes in every sandbox, each linked from one file, because macOS
+// checks a script it has not seen before on its first start, which takes a quarter of a second.
+// What they act for therefore comes from the path they were started by.
+const module = pathToFileURL(join(import.meta.dirname, "run.mjs")).href;
+const NODE_STUB = `#!/usr/bin/env node
+const { basename, dirname } = require("node:path");
+const [, file] = process.argv;
+import(${JSON.stringify(module)}).then(({ run }) => run(basename(file), dirname(dirname(file))));
+`;
+
+const quoted = (value) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+// Git alone is a shell script: a test starts it many times over, and Node is slow to start.
+const gitStub = (realGit) => `#!/bin/sh
+{ printf 'git\\037%s' "$HOME"
+for arg in "$@"; do printf '\\037%s' "$arg"; done
+printf '\\036'; } >> "\${0%/*}/../calls.jsonl"
+exec ${quoted(realGit)} "$@"
+`;
+
+export function makeStubs(dir, realGit) {
+	const write = (name, text) => {
+		const file = join(dir, name);
+		writeFileSync(file, text);
+		chmodSync(file, 0o755);
+		return file;
+	};
+	return {
+		node: write("node-stub", NODE_STUB),
+		git: write("git-stub", gitStub(realGit)),
+	};
+}
+
+// A real file, not a link, so a caller that resolves it and runs it with node still finds its
+// sandbox. `source` is any node stand-in: a shared one, or one already in the sandbox.
+export function addCommand(root, cmd, source) {
 	const file = join(boxPaths(root).bin, cmd);
-	const module = pathToFileURL(join(import.meta.dirname, "run.mjs")).href;
-	const call = `run(${JSON.stringify(cmd)}, ${JSON.stringify(root)})`;
-	writeFileSync(
-		file,
-		`#!/usr/bin/env node\nimport(${JSON.stringify(module)}).then(({ run }) => ${call});\n`,
-	);
-	chmodSync(file, 0o755);
+	rmSync(file, { force: true });
+	linkSync(source, file);
+}
+
+// One record per call, each closed by a record separator, which a shell can write too.
+export const callRecord = (call) => `${JSON.stringify(call)}\x1e`;
+
+export function readCalls(root) {
+	return readFileSync(boxPaths(root).calls, "utf8")
+		.split("\x1e")
+		.filter(Boolean)
+		.map((record) => {
+			if (record.startsWith("{")) return JSON.parse(record);
+			const [cmd, home, ...args] = record.split("\x1f");
+			return { cmd, args, home };
+		});
 }
 
 export function fail(message, code = 1) {
@@ -77,5 +126,5 @@ export function installStandIn(cmd, args, root, packages) {
 	const command = packages[args.at(-1)];
 	if (!command) return unsupported(cmd, args);
 	changeSettings(root, (settings) => delete settings.installed[command]);
-	addCommand(root, command);
+	addCommand(root, command, join(boxPaths(root).bin, cmd));
 }

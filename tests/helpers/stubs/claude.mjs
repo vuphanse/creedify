@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-	boxPaths,
 	fail,
+	readCalls,
 	readSettings,
 	stateCopy,
 	unsupported,
@@ -62,9 +62,7 @@ function keepState(root, call) {
 }
 
 const callNumber = (root) =>
-	readFileSync(boxPaths(root).calls, "utf8")
-		.split("\n")
-		.filter((line) => line && JSON.parse(line).cmd === "claude").length;
+	readCalls(root).filter((call) => call.cmd === "claude").length;
 
 export default function claude(args, root) {
 	const call = callNumber(root);
