@@ -147,6 +147,16 @@ export function holder(ctx, { item, at, seen }) {
 		seen.link === undefined && isDeepStrictEqual(seen.value, value);
 }
 
+// Claude Code writes more into an entry than it was given.
+const wasBefore = ({ kind }, seen, before) =>
+	kind === "mcp" && seen.present && before?.present
+		? sameEntry(seen.value, before.value)
+		: isDeepStrictEqual(seen, before);
+
+// Replacing these takes the old one away before the new one is there.
+const movesFirst = ({ kind, target }) =>
+	kind === "skill" || (kind === "mcp" && target === "claude");
+
 export function decide(change, recorded, holds) {
 	const { item, seen } = change;
 	if (!recorded) {
@@ -161,9 +171,13 @@ export function decide(change, recorded, holds) {
 		return upToDate ? "none" : "adopt";
 	}
 	if (seen.present && holds(recorded.value)) return "update";
-	// A change that was cut off: what was there before it is not the user's doing.
-	if (recorded.status !== "done" && isDeepStrictEqual(seen, recorded.before)) {
-		return seen.present ? "update" : "install";
+	// A change that was cut off: what was there before it, or nothing where it moved the old
+	// thing away first, is not the user's doing.
+	if (recorded.status !== "done") {
+		if (wasBefore(item, seen, recorded.before)) {
+			return seen.present ? "update" : "install";
+		}
+		if (!seen.present && movesFirst(item)) return "install";
 	}
 	return seen.present ? "differs" : "deleted";
 }

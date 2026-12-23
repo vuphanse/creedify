@@ -7,6 +7,7 @@ import { applyOrder, makePlan, reasonOf, settle } from "./plan.mjs";
 import { openRecord, reopenRecord, withLock } from "./record.mjs";
 import { previewText, removalReport, reportText } from "./report.mjs";
 import { chooseSelection } from "./selection.mjs";
+import { settleInterrupted } from "./settle.mjs";
 import { checkTools } from "./tools.mjs";
 
 export { defaultTicks, SelectionError } from "./selection.mjs";
@@ -65,6 +66,7 @@ function keepWhatWasUsed(ctx, store, corpus, result) {
 async function steps(command, ctx) {
 	const parts = loadParts(ctx, command.extraParts);
 	const store = openRecord(ctx);
+	settleInterrupted(ctx, store);
 	const { selection, declined } = await chooseSelection(
 		command,
 		ctx,
@@ -105,6 +107,7 @@ async function steps(command, ctx) {
 
 	const result = await withLock(ctx, async () => {
 		const locked = reopenRecord(ctx, store);
+		settleInterrupted(ctx, locked);
 		const applied = await applyPlan(ctx, locked, plan);
 		// A run that only had answers to remember writes the record and nothing else.
 		if (changes) keepWhatWasUsed(ctx, locked, corpus, applied);

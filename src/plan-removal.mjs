@@ -110,7 +110,7 @@ const PLACES = {
 };
 
 // A change for one recorded item, without what is to be done about it.
-function changeFor(ctx, item) {
+export function changeFor(ctx, item) {
 	const refuse = () => {
 		const what = item
 			? `${item.kind} ${JSON.stringify(item.location)}`
@@ -133,7 +133,7 @@ function changeFor(ctx, item) {
 }
 
 // Whether the machine holds `other`, a state in the form of a record's `prior`.
-function isAt(ctx, { item, at, seen }, other) {
+export function isAt(ctx, { item, at, seen }, other) {
 	if (!other.present) return !seen.present;
 	if (!seen.present) return false;
 	if (item.kind === "list") return true;
