@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
 	chmodSync,
 	mkdirSync,
+	readdirSync,
 	realpathSync,
+	renameSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -332,6 +334,56 @@ test("a declined CLI skips the part's hooks, MCP entries, rules and dependants",
 	assert.match(r.out, /fx-tool: requires fx-memory, which is skipped/);
 	assert.ok(!s.exists(skill("authoring-skills")));
 	assert.deepEqual(installs(s), []);
+});
+
+// A `whisper` that is a shell script, as version managers leave one, so that npm is asked where
+// its package is.
+function behindShim(s) {
+	mkdirSync(join(s.root, "s"));
+	renameSync(join(s.bin, "whisper"), join(s.root, "s", "whisper"));
+	writeFileSync(
+		join(s.bin, "whisper"),
+		'#!/bin/sh\nexec "${0%/*}/../s/whisper" "$@"\n',
+		{ mode: 0o755 },
+	);
+	return s;
+}
+
+const asked = (s, ...args) =>
+	s.calls("npm").filter((c) => c.args.join(" ") === args.join(" ")).length;
+
+test("asking npm where things are writes nothing at home", async () => {
+	// Also with a cache of the user's own named in the environment.
+	for (const named of [false, true]) {
+		const s = behindShim(cliBox());
+		if (named) s.env.NPM_CONFIG_CACHE = s.path(".my-npm");
+		const before = s.snapshot();
+		const dry = await s.run([...BUNDLE, "--dry-run", "--yes"]);
+		assert.equal(dry.code, 0, dry.out);
+		assert.deepEqual(s.snapshot(), before);
+		assert.equal(asked(s, "root", "-g"), 1);
+
+		const first = await s.run([...BUNDLE, "--yes"]);
+		assert.equal(first.code, 0, first.out);
+		const installed = s.snapshot();
+		const again = await s.run([...BUNDLE, "--yes"]);
+		assert.match(again.out, /Nothing to change\./);
+		assert.deepEqual(s.snapshot(), installed);
+		assert.equal(asked(s, "root", "-g"), 3);
+		assert.ok(!s.exists(".npm"));
+		assert.ok(!s.exists(".my-npm"));
+	}
+});
+
+test("an install keeps the user's npm cache, and the look for it afterwards does not", async () => {
+	const s = cliBox({ clis: without("whisper") });
+	s.installLeavesNothing("whisper");
+	const r = await s.run([...BUNDLE, "--yes", "--install-clis"]);
+	assert.equal(r.code, 1, r.out);
+	assert.equal(asked(s, "prefix", "-g"), 1);
+	const logs = readdirSync(s.path(".npm", "_logs"));
+	assert.equal(logs.length, 1);
+	assert.match(s.read(`.npm/_logs/${logs[0]}`), /^install -g ai-whisper/);
 });
 
 test("nodeEntry follows links, falls back to npm root, then to the command", () => {

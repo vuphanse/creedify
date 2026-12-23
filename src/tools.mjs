@@ -78,10 +78,28 @@ const isFile = (path) =>
 const isNodeScript = (file) =>
 	isFile(file) && (/\.[cm]?js$/.test(file) || namesNode(file));
 
+// npm makes its cache folder and leaves a log there even when it is only asked where something
+// is, which must not happen under home.
+function askNpm(ctx, ...args) {
+	const cache = join(ctx.tmp(), "npm");
+	const own = {
+		npm_config_cache: cache,
+		npm_config_logs_dir: join(cache, "_logs"),
+		npm_config_update_notifier: "false",
+	};
+	// npm reads these names in any case, so the user's spellings of them have to go.
+	const theirs = Object.keys(ctx.env)
+		.filter((name) => Object.hasOwn(own, name.toLowerCase()))
+		.map((name) => [name, undefined]);
+	return ctx.run(["npm", ...args], {
+		env: { ...Object.fromEntries(theirs), ...own },
+	});
+}
+
 // The file that a package installed with npm names for `command`, or null.
 function packageEntry(ctx, command, pkg) {
 	if (!pkg || !ctx.which("npm")) return null;
-	const { code, stdout } = ctx.run(["npm", "root", "-g"]);
+	const { code, stdout } = askNpm(ctx, "root", "-g");
 	if (code !== 0 || !stdout.trim()) return null;
 	const folder = join(stdout.trim(), pkg);
 	let bin;
@@ -123,11 +141,12 @@ export function runInstall(ctx, argv) {
 // Where a global install puts commands, when the package manager can tell.
 function globalFolder(ctx, [manager]) {
 	const asks = {
-		npm: ["npm", "prefix", "-g"],
-		bun: ["bun", "pm", "bin", "-g"],
+		npm: () => askNpm(ctx, "prefix", "-g"),
+		// Only asked after an install with bun, which has made its folders by then.
+		bun: () => ctx.run(["bun", "pm", "bin", "-g"]),
 	};
 	if (!asks[manager]) return null;
-	const { code, stdout } = ctx.run(asks[manager]);
+	const { code, stdout } = asks[manager]();
 	const folder = stdout.trim();
 	if (code !== 0 || !folder) return null;
 	return manager === "npm" ? join(folder, "bin") : folder;
