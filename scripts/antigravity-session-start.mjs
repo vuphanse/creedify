@@ -40,7 +40,8 @@ function workflowRules(cwd) {
 	try {
 		const { status, stdout } = spawnSync(
 			"ai-cortex",
-			["memory", "list-workflow-rules", "--format=hook"],
+			// Two arguments: ai-cortex does not read the "--format=hook" spelling.
+			["memory", "list-workflow-rules", "--format", "hook"],
 			{
 				cwd,
 				encoding: "utf8",
@@ -49,12 +50,22 @@ function workflowRules(cwd) {
 				stdio: ["ignore", "pipe", "ignore"],
 			},
 		);
-		if (status !== 0) return "";
-		const said = JSON.parse(stdout).hookSpecificOutput.additionalContext;
-		return typeof said === "string" ? said : "";
+		return status === 0 ? rulesIn(stdout) : "";
 	} catch {
 		return "";
 	}
+}
+
+function rulesIn(output) {
+	let answer;
+	try {
+		answer = JSON.parse(output);
+	} catch {
+		// Were ai-cortex to answer in plain text, the rules would be lost without a word.
+		return output.trim();
+	}
+	const said = answer?.hookSpecificOutput?.additionalContext;
+	return typeof said === "string" ? said : "";
 }
 
 const rules = workflowRules(projectFolder(await readInput()));

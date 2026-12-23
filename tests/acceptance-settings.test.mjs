@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { BEGIN, END, readBlock } from "../src/preferences/block.mjs";
 import { previewText } from "../src/report.mjs";
 import {
+	CONFIG,
 	items,
 	keyId,
 	questions,
@@ -133,23 +134,39 @@ test("effort conflict asks, and --yes keeps the user's value", async () => {
 	assert.equal(asked.json(SETTINGS).effortLevel, "xhigh");
 
 	const scripted = low();
-	const kept = await scripted.run([...install("working-setup"), "--yes"]);
+	scripted.write(CONFIG, `model = "mine"\n`);
+	const kept = await scripted.run([
+		...install("working-setup", "claude,codex"),
+		"--yes",
+	]);
 	assert.equal(kept.code, 0, kept.out);
 	assert.equal(scripted.json(SETTINGS).effortLevel, "low");
-	assert.match(kept.out, /effortLevel: kept yours/);
+	assert.match(scripted.read(CONFIG), /^model = "mine"$/m);
+	const preview = previewText(kept.plan);
+	assert.match(preview, /effortLevel: kept yours/);
+	assert.match(preview, /model: kept yours/);
+	assertNotesClaimNoChange(preview);
 });
 
 test("working-setup notes appear in the preview", async () => {
 	const s = realSandbox();
 	const r = await s.run([
-		...install("working-setup", "claude,codex"),
+		...install("working-setup", "claude,codex,antigravity"),
 		...["--dry-run", "--yes"],
 	]);
 	const preview = previewText(r.plan);
 	assert.match(preview, /raises usage/);
 	assert.match(preview, /depends on your plan/);
 	assert.match(preview, /author's own setup/);
+	assertNotesClaimNoChange(preview);
 });
+
+// A note is printed also when the user's own value or file is kept, so none may say that
+// something is changed.
+function assertNotesClaimNoChange(preview) {
+	const [, notes] = preview.split("\nNotes:\n");
+	assert.doesNotMatch(notes, /becomes|that is set|gets the/);
+}
 
 test("working-setup renders one block per instruction file", async () => {
 	const s = livedInHome(realSandbox());

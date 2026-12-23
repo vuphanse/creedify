@@ -97,15 +97,15 @@
 		{ "text": "These rules and settings are the author's own setup." },
 		{
 			"target": "claude",
-			"text": "Claude Code's default effort becomes xhigh, which raises usage."
+			"text": "An effort of xhigh raises usage."
 		},
 		{
 			"target": "codex",
-			"text": "The Codex model that is set depends on your plan; change it if yours does not include it."
+			"text": "creedify's Codex model depends on your plan; keep your own if your plan does not include it."
 		},
 		{
 			"target": "antigravity",
-			"text": "Antigravity gets the rules and the skill; the model and effort settings are for Claude Code and Codex only."
+			"text": "The model and effort settings are for Claude Code and Codex only; there are none for Antigravity."
 		}
 	]
 }
