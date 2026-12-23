@@ -28,7 +28,8 @@ import {
 	reasonOf,
 	sha,
 } from "./plan.mjs";
-import { doneText, keptEdited, whatOf } from "./report.mjs";
+import { updateChosen } from "./record.mjs";
+import { doneText, keptEdited, notAttempted, whatOf } from "./report.mjs";
 import { putInPlace } from "./skills.mjs";
 import { InstallError, runInstall, stillLacking } from "./tools.mjs";
 
@@ -161,6 +162,13 @@ const sameItem = (a, b) =>
 
 // What is known about the run before its first change, so that a run that is cut off leaves it.
 function recordRun(store, plan) {
+	updateChosen(store.data, plan.choice ?? {});
+	// Items and answers that another part declares now.
+	for (const { part, ...moved } of plan.moves ?? []) {
+		for (const entry of [...store.data.items, ...store.data.kept]) {
+			if (sameItem(entry, moved)) entry.part = part;
+		}
+	}
 	for (const { id, record } of plan.parts) {
 		// Agents and rules are recorded once the part is done, because a block takes the rules of
 		// every part that is recorded on its agent.
@@ -234,9 +242,11 @@ export async function applyPlan(ctx, store, plan) {
 	);
 	recordRun(store, plan);
 	// What is removed goes first, so that the install sees the places it frees.
-	const removed = plan.removal
+	const { broken: unremoved = [], ...removed } = plan.removal
 		? await applyRemoval(run, plan, { done, skipped, failed })
 		: { notes: [], uninstall: [] };
+	// A failed action stops its part, whichever half of the run it was in.
+	for (const id of unremoved) broken.add(id);
 	const changes = plan.changes.filter((change) => !change.removal);
 
 	const apply = async (id, changes) => {
@@ -261,6 +271,7 @@ export async function applyPlan(ctx, store, plan) {
 	const finish = ({ id, record }) => {
 		if (broken.has(id)) return;
 		store.data.parts[id] = record;
+		updateChosen(store.data, { drop: { [id]: record.targets } });
 		store.save();
 	};
 	const isBlock = (change) => change.item?.kind === "block";
@@ -293,6 +304,12 @@ export async function applyPlan(ctx, store, plan) {
 			const why = `requires ${missing}, which failed`;
 			skipped.push({ part: id, what: "", why });
 			broken.add(id);
+			continue;
+		}
+		if (broken.has(id)) {
+			if (of(id, plan.changes).some((change) => !change.removal)) {
+				skipped.push({ part: id, what: "", why: notAttempted });
+			}
 			continue;
 		}
 		let changes = of(id, others).filter((change) => stillDue(change, id));

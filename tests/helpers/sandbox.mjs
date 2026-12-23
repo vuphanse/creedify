@@ -9,6 +9,7 @@ import {
 	readdirSync,
 	readFileSync,
 	readlinkSync,
+	renameSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -298,6 +299,21 @@ export function sandbox({
 			const part = JSON.parse(readFileSync(file, "utf8"));
 			change(part);
 			writeFileSync(file, JSON.stringify(part, null, "\t"));
+		},
+
+		// Puts on PATH a command that the sandbox was made without.
+		addCli: (cmd) => addCommand(root, cmd, sharedStubs().node),
+
+		renamePart(id, to) {
+			copyParts();
+			renameSync(join(partsDir, id), join(partsDir, to));
+			s.editPart(to, (part) => (part.id = to));
+			const order = join(partsDir, "order.json");
+			const ids = JSON.parse(readFileSync(order, "utf8"));
+			writeFileSync(
+				order,
+				JSON.stringify(ids.map((other) => (other === id ? to : other))),
+			);
 		},
 
 		// A part of creedify's own, listed last; or of an extra folder, when one is named.

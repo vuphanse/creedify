@@ -31,7 +31,7 @@ import {
 import { keepEdited, keepEntry, restoreEntry } from "./mcp.mjs";
 import { recordsWithout } from "./plan-block.mjs";
 import { blockText, reasonOf, sha } from "./plan.mjs";
-import { withBlockAgents } from "./record.mjs";
+import { updateChosen, withBlockAgents } from "./record.mjs";
 import { removeBlock, writeBlock } from "./preferences/block.mjs";
 import {
 	doneText,
@@ -239,6 +239,8 @@ const without = (drop, ids) =>
 function dropParts(store, { drop }, broken, installing) {
 	const after = recordsWithout(store.data.parts, without(drop, broken));
 	const gone = [];
+	// What is removed is no longer chosen, also where it was never done.
+	updateChosen(store.data, { drop: without(drop, broken) });
 	for (const id of Object.keys(drop)) {
 		if (broken.has(id) || !after[id]) continue;
 		const left = store.data.items.some((item) => item?.part === id);
@@ -358,5 +360,5 @@ export async function applyRemoval(run, plan, { done, skipped, failed }) {
 	const installing = new Set(plan.parts.map(({ id }) => id));
 	const uninstall = dropParts(store, plan.removal, staying(), installing);
 	forgetAll(run, changes.filter(isOwn), done, skipped, failed);
-	return { notes, uninstall };
+	return { notes, uninstall, broken: [...broken] };
 }

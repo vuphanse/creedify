@@ -68,6 +68,24 @@ test("memorize after an install updates recorded targets only", async () => {
 	assert.deepEqual(s.snapshot(), before);
 });
 
+test("memorize writes no block where creedify installed none", async () => {
+	const s = sandbox();
+	await runOk(s, ["--parts", "fx-skills", "--yes"]);
+	const result = memorize(s, "memo");
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /working-setup.*\.\/install\.sh/);
+	assert.match(s.read(LOCAL), /Rule memo\./);
+	assert.ok(!s.exists(CLAUDE));
+	assert.ok(!s.exists(CODEX));
+
+	// Without a record creedify has no say, and every agent gets the block.
+	const bare = sandbox();
+	const rendered = memorize(bare, "memo");
+	assert.equal(rendered.status, 0, rendered.stderr);
+	assert.match(bare.read(CLAUDE), /Rule memo\./);
+	assert.match(bare.read(CODEX), /Rule memo\./);
+});
+
 test("memorize leaves a block that the user edited, and keeps the preference", async () => {
 	const s = sandbox();
 	await runOk(s, ["--parts", "fx-rules", "--targets", "claude,codex", "--yes"]);

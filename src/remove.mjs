@@ -18,7 +18,10 @@ export { planRemoval } from "./plan-removal.mjs";
 // installed.
 function chooseNamed(ctx, store, named) {
 	if (!named) return null;
-	const recorded = recordedIds(store);
+	// A part that was chosen and never done can be given up by removing it.
+	const recorded = [
+		...new Set([...recordedIds(store), ...Object.keys(store.data.chosen)]),
+	];
 	const unknown = named.find(
 		(id) => !recorded.includes(id) && !store.data.knownParts.includes(id),
 	);

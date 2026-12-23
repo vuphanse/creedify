@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { realPath } from "./context.mjs";
 import { localPreferencesPath } from "./preferences/layers.mjs";
 import { declaredItems, declares } from "./declared.mjs";
+import { movedEntries } from "./moves.mjs";
 import { ownFolder } from "./files.mjs";
 import { localDocsNote } from "./older-setup.mjs";
 import { legacyNote, proposeBlock, recordsWithout } from "./plan-block.mjs";
@@ -279,9 +280,13 @@ function undeclared(ctx, store, parts, targets, bundles) {
 	);
 }
 
-// Whether a run that was cut off put a part on an agent and never got to record it.
+// Whether a run that was cut off left a part chosen, or put it on an agent and never got to
+// record that.
 function finishedUnrecorded(store, left, id, record) {
 	const earlier = store.data.parts[id];
+	if (store.data.chosen[id]?.some((t) => record?.targets.includes(t))) {
+		return true;
+	}
 	return Boolean(
 		earlier &&
 		record?.targets.some(
@@ -295,11 +300,13 @@ function finishedUnrecorded(store, left, id, record) {
 }
 
 // The record as it is once the items that go are gone.
-function recordAfter(store, { goes, drop }) {
+function recordAfter(store, { goes, drop, moved }) {
+	const owned = (item) =>
+		moved.has(item) ? { ...item, part: moved.get(item).part } : item;
 	const data = {
 		...store.data,
 		parts: recordsWithout(store.data.parts, drop),
-		items: store.data.items.filter((item) => !goes(item)),
+		items: store.data.items.filter((item) => !goes(item)).map(owned),
 	};
 	return { data };
 }
@@ -361,10 +368,18 @@ export function makePlan({
 		(part) => !unmet.has(part.id) && !bundles.get(part.id)?.error,
 	);
 	const dropped = undeclared(ctx, store, speaking, selection.targets, bundles);
-	const goes = (item) => gone.goes(item) || dropped.has(item);
+	const moved = movedEntries(ctx, store, parts, {
+		chosen,
+		speaking,
+		targets: selection.targets,
+		drop: gone.drop,
+	});
+	const unticks = (item) => !moved.has(item) && gone.goes(item);
+	const goes = (item) =>
+		unticks(item) || (!moved.has(item) && dropped.has(item));
 	const world = {
 		ctx,
-		store: recordAfter(store, { goes, drop: gone.drop }),
+		store: recordAfter(store, { goes, drop: gone.drop, moved }),
 		parts,
 		corpus,
 		bundles,
@@ -400,7 +415,7 @@ export function makePlan({
 	if (older.from) addImport(ctx, planned, older);
 	// A part that failed keeps what it has.
 	const removed = (item) =>
-		gone.goes(item) || (dropped.has(item) && !failed.has(item.part));
+		goes(item) && (gone.goes(item) || !failed.has(item.part));
 	const supplier = (change) => {
 		const found = sources.get(realPlace(ctx, change.at.place));
 		const id = found?.part.id;
@@ -486,6 +501,7 @@ export function makePlan({
 		...(removal && { removal: removal.removal }),
 		remember: older.remember,
 		unfinished,
+		moves: [...moved.values()],
 		forget: [...world.stale, ...staleAnswers(ctx, store, parts)],
 		knownParts: parts.map((part) => part.id),
 		parts: applyOrder(listed).map((part) => ({

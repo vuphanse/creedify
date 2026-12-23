@@ -198,6 +198,40 @@ test("what a cut off run took away is not the user's deletion", async () => {
 	assert.deepEqual(s.json(CLAUDE).mcpServers.fx.args, ["mcp", "--new"]);
 });
 
+// A home on which the removal of every part was made and none of it got into the record.
+async function removedUnrecorded() {
+	const { s } = await home();
+	const record = state(s);
+	await runOk(s, ["remove", ...PARTS.split(","), "--yes"]);
+	for (const item of record.items) item.status = "removing";
+	s.write(STATE, JSON.stringify(record));
+	return s;
+}
+
+test("a removal that was made is not taken for the user's own change", async () => {
+	const kinds = Object.keys(KINDS);
+
+	// The parts stay: everything is put there afresh.
+	const stays = await removedUnrecorded();
+	for (const kind of kinds) assert.ok(find(stays, kind), kind);
+	const again = await stays.run([], { confirm: true });
+	assert.equal(again.code, 0, again.out);
+	assert.deepEqual(asked(again), []);
+	assert.equal(stays.json(SETTINGS).effortLevel, "xhigh");
+	assert.ok(stays.json(SETTINGS).hooks.SessionStart);
+	assert.ok(stays.json(CLAUDE).mcpServers.fx);
+	assert.match(stays.read(CONFIG), /mcp_servers\.fx/);
+	assert.ok(stays.exists(SKILL));
+	assert.match(stays.read(BLOCK), /PERSONAL-PREFERENCES/);
+
+	// The parts go: there is nothing left to remove, and nothing to say about it.
+	const goes = await removedUnrecorded();
+	const removed = await goes.run(["remove", ...PARTS.split(","), "--yes"]);
+	assert.equal(removed.code, 0, removed.out);
+	assert.doesNotMatch(removed.out, /you (changed|deleted)/);
+	assert.ok(!goes.exists(STATE), removed.out);
+});
+
 test("a removal that was cut off is finished or given up", async () => {
 	const kinds = Object.keys(KINDS);
 

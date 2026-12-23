@@ -150,6 +150,7 @@ test("reading a record that is not there creates nothing", () => {
 		items: [],
 		kept: [],
 		commands: [],
+		chosen: {},
 	});
 	assert.deepEqual(s.snapshot(), before);
 	store.save();

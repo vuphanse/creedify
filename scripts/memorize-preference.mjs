@@ -108,11 +108,16 @@ const ctx = createContext({
 	repoRoot: join(import.meta.dirname, ".."),
 });
 
-// Once creedify has installed the block, only the agents it was installed for get it.
+// Once creedify has a record, only the agents it installed the block for get it.
 async function renderBlocks() {
-	const hasBlock = (store) =>
-		store.data.items.some((item) => item?.kind === "block");
-	if (!hasBlock(openRecord(ctx))) return false;
+	const record = openRecord(ctx);
+	if (!record.exists) return false;
+	if (!record.data.items.some((item) => item?.kind === "block")) {
+		console.log(
+			"No rules block is installed, so none was written; it comes with working-setup, through ./install.sh",
+		);
+		return true;
+	}
 	await withLock(ctx, async () => {
 		const store = openRecord(ctx);
 		settleInterrupted(ctx, store);

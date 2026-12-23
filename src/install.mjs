@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { applyPlan } from "./apply.mjs";
 import { stageBundle } from "./bundle.mjs";
+import { choiceOf, choiceToRecord } from "./choice.mjs";
 import { fetchCorpus, keepCorpus } from "./corpus.mjs";
 import { loadParts } from "./definitions.mjs";
 import { applyOrder, makePlan, reasonOf, settle } from "./plan.mjs";
@@ -128,6 +129,7 @@ async function steps(command, ctx) {
 		installs: tools.installs,
 		older,
 	});
+	draft.choice = choiceOf(command, ctx, store, parts, selection, tools.refused);
 	const plan = settle(draft, await ask(command, ctx, draft.questions));
 	ctx.onPlan?.(plan);
 
@@ -135,14 +137,17 @@ async function steps(command, ctx) {
 	// What changes the machine, or takes something off the record.
 	const altered =
 		plan.changes.length > 0 || Boolean(plan.removal?.parts.length);
-	const changes = altered || plan.unfinished;
+	const changes = altered || plan.unfinished || plan.moves.length > 0;
+	const planned = plan.parts.map(({ id }) => id);
+	const chose = choiceToRecord(store, plan.choice, planned);
 	// Without changes the preview says nothing about what was left out.
 	if (!changes) {
 		const left = reportText({ ...plan, done: [] });
 		if (left) ctx.out(left);
 		for (const note of plan.notes) ctx.out(note);
 	}
-	const nothing = !changes && !plan.remember.length && !declined.length;
+	const nothing =
+		!changes && !plan.remember.length && !declined.length && !chose;
 	if (nothing || command.dryRun) return exitCode(plan);
 	let question = "Remember these answers?";
 	if (changes) question = "Bring the record up to date?";

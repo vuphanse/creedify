@@ -226,7 +226,10 @@ const section = (title, lines) => (lines.length ? [title, ...lines] : []);
 
 export function previewText(plan) {
 	// Parts that are removed may have nothing left but their record.
-	if (!plan.changes.length && !plan.removal?.parts.length) return NOTHING;
+	const recordOnly = plan.unfinished || plan.moves?.length;
+	if (!plan.changes.length && !plan.removal?.parts.length && !recordOnly) {
+		return NOTHING;
+	}
 	const parts = new Map([["creedify", "creedify itself"]]);
 	// A removal knows a part only by its record, which a part of this run may not have yet.
 	for (const { id, label } of [

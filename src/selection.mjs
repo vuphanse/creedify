@@ -18,14 +18,17 @@ const anyOf = (labels) =>
 		? `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`
 		: labels.join();
 
-// What the lists start with: what is installed, and the parts that no earlier run knew. With
-// nothing installed on any of the detected agents, all of them.
+// What the lists start with: what is installed, what was chosen and is not done, and the parts
+// that no earlier run knew. With nothing installed or chosen on any of the detected agents, all
+// agents.
 export function defaultTicks(store, detected, parts) {
-	const installed = new Set(
-		recordedIds(store).flatMap((id) => installedAgents(store.data, id)),
-	);
+	const { chosen, knownParts } = store.data;
+	const wanted = new Set([
+		...recordedIds(store).flatMap((id) => installedAgents(store.data, id)),
+		...Object.values(chosen).flat(),
+	]);
 	const ids = detected.map(({ id }) => id);
-	const targets = ids.filter((id) => installed.has(id));
+	const targets = ids.filter((id) => wanted.has(id));
 	return {
 		targets: targets.length ? targets : ids,
 		parts: parts
@@ -33,7 +36,8 @@ export function defaultTicks(store, detected, parts) {
 			.filter(
 				(id) =>
 					installedAgents(store.data, id).length ||
-					!store.data.knownParts.includes(id),
+					chosen[id] ||
+					!knownParts.includes(id),
 			),
 	};
 }

@@ -40,7 +40,25 @@ const emptyRecord = () => ({
 	items: [],
 	kept: [],
 	commands: [],
+	// The parts that were chosen and are not done yet, each with the agents still to reach.
+	chosen: {},
 });
+
+// Adds to what is chosen and not done, then takes from it. `drop` gives the agents for each
+// part, or null for all.
+export function updateChosen(data, { add = {}, drop = {} }) {
+	for (const [id, targets] of Object.entries(add)) {
+		data.chosen[id] = [...new Set([...(data.chosen[id] ?? []), ...targets])];
+	}
+	for (const [id, targets] of Object.entries(drop)) {
+		if (!data.chosen[id]) continue;
+		const left = targets
+			? data.chosen[id].filter((target) => !targets.includes(target))
+			: [];
+		if (left.length) data.chosen[id] = left;
+		else delete data.chosen[id];
+	}
+}
 
 // Every part the record says anything of.
 export const recordedIds = ({ data }) => [
@@ -107,6 +125,8 @@ function parseRecord(bytes) {
 	if (data?.version !== VERSION) {
 		fail(`is not a version ${VERSION} record`);
 	}
+	// Absent from a record written before choices were kept.
+	data.chosen ??= {};
 	for (const [key, empty] of Object.entries(emptyRecord())) {
 		if (empty !== null && kindOf(data[key]) !== kindOf(empty)) {
 			fail(`is damaged at "${key}"`);

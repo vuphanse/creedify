@@ -203,9 +203,10 @@ async function answer(command, ctx, asked) {
 }
 
 // Looks at what each of `parts`, required ones first, needs, and asks about its CLI. Gives the
-// parts that cannot be installed, with why, the installs to run once the run is confirmed, and
-// every part that is left out of the run.
+// parts that cannot be installed, with why, the installs to run once the run is confirmed, every
+// part that is left out of the run, and those of them that the user's own answer left out.
 export async function checkTools(command, ctx, parts, targets) {
+	const refused = new Set();
 	const unmet = new Map();
 	const installs = [];
 	const decisions = new Map();
@@ -220,6 +221,8 @@ export async function checkTools(command, ctx, parts, targets) {
 	for (const part of parts) {
 		const ticked = targets.filter((id) => part.targets.includes(id));
 		if (!ticked.length || part.requires.some((id) => out.has(id))) {
+			// Chosen again, it would pull in the CLI that was declined.
+			if (part.requires.some((id) => refused.has(id))) refused.add(part.id);
 			out.add(part.id);
 			continue;
 		}
@@ -258,6 +261,7 @@ export async function checkTools(command, ctx, parts, targets) {
 			decisions.set(cli.command, await answer(command, ctx, asked));
 		}
 		if (decisions.get(cli.command) !== "yes") {
+			if (!command.yes && !command.installClis) refused.add(part.id);
 			leaveOut(part, declined(cli, state));
 			continue;
 		}
@@ -272,5 +276,5 @@ export async function checkTools(command, ctx, parts, targets) {
 			});
 		}
 	}
-	return { unmet, installs, out };
+	return { unmet, installs, out, refused };
 }
