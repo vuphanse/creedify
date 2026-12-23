@@ -1,0 +1,300 @@
+// How one item of a plan is read, compared with the record and put into the plan. Writes nothing.
+import { createHash } from "node:crypto";
+import { lstatSync, readlinkSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { readManaged } from "./files.mjs";
+import {
+	addEntry,
+	addHook,
+	findHook,
+	getAt,
+	hasEntry,
+	parseJson,
+	printJson,
+	replaceHook,
+	setAt,
+	SettingsError,
+} from "./json-settings.mjs";
+import { claudeWouldDrop, readEntry, sameEntry } from "./mcp.mjs";
+import { BlockError, readBlock, writeBlock } from "./preferences/block.mjs";
+import {
+	cutDownReason,
+	declinedReason,
+	ownHookReason,
+	questionFor,
+	whatOf,
+} from "./report.mjs";
+import { readSkill } from "./skills.mjs";
+import { getToml, getTomlRaw, setToml } from "./toml-settings.mjs";
+
+export class PlanError extends Error {
+	name = "PlanError";
+}
+
+const KNOWN_ERRORS = [
+	"BlockError",
+	"FileError",
+	"McpError",
+	"PlanError",
+	"ProtectedFileError",
+	"SettingsError",
+];
+
+// A bug must not read like something wrong with the user's files.
+export const reasonOf = (error) =>
+	KNOWN_ERRORS.includes(error.name)
+		? error.message
+		: `unexpected error: ${error.name}: ${error.message}`;
+
+export const ABSENT = { present: false };
+const present = (value) => ({ present: true, value });
+
+export const sha = (text) => createHash("sha256").update(text).digest("hex");
+const isToml = (file) => file.endsWith(".toml");
+
+export const emptyOut = () => ({ changes: [], questions: [], skipped: [] });
+
+// Names the file in what is found wrong with its text.
+function inFile(ctx, file, work) {
+	try {
+		return work();
+	} catch (error) {
+		if (!(error instanceof SettingsError || error instanceof BlockError)) {
+			throw error;
+		}
+		throw new PlanError(`${ctx.tilde(file)}: ${error.message}`);
+	}
+}
+
+const readDoc = (ctx, file) => parseJson(readManaged(ctx, file));
+
+function linkState(path) {
+	const stat = lstatSync(path, { throwIfNoEntry: false });
+	if (!stat) return ABSENT;
+	return stat.isSymbolicLink()
+		? { present: true, link: readlinkSync(path) }
+		: { present: true };
+}
+
+// What the machine holds where a change applies, in the form of a record's `prior`.
+const STATES = {
+	skill(ctx, { at }) {
+		const found = readSkill(ctx, at.place, {
+			from: at.from,
+			recorded: at.recorded,
+		});
+		if (found.state === "absent") return ABSENT;
+		if (found.state === "link") return { present: true, link: found.to };
+		return present(found.hash);
+	},
+	key(ctx, { at }) {
+		return inFile(ctx, at.file, () => {
+			if (!isToml(at.file)) return getAt(readDoc(ctx, at.file), at.path);
+			const text = readManaged(ctx, at.file) ?? "";
+			const raw = getTomlRaw(text, at.path);
+			return raw === null ? ABSENT : present({ tomlRaw: raw });
+		});
+	},
+	list(ctx, { at }) {
+		return inFile(ctx, at.file, () => ({
+			present: hasEntry(readDoc(ctx, at.file), at.path, at.entry),
+		}));
+	},
+	hook(ctx, { at }) {
+		return inFile(ctx, at.file, () => findHook(readDoc(ctx, at.file), at.hook));
+	},
+	mcp: (ctx, { item }) => readEntry(ctx, item.target, item.location),
+	block(ctx, { at }) {
+		return inFile(ctx, at.file, () => {
+			const found = readBlock(readManaged(ctx, at.file) ?? "");
+			return found ? present(sha(found.body)) : ABSENT;
+		});
+	},
+	link: (ctx, { at }) => linkState(at.path),
+};
+
+export const readState = (ctx, change) =>
+	STATES[change.item?.kind ?? "link"](ctx, change);
+
+// The new text of a settings or instruction file after one change, from its text before it.
+export function editText({ item, at, seen }, text) {
+	if (item.kind === "block") return writeBlock(text, at.body);
+	if (item.kind === "key" && isToml(at.file)) {
+		return setToml(text ?? "", at.path, item.value);
+	}
+	const doc = parseJson(text);
+	let containers = [];
+	if (item.kind === "key") containers = setAt(doc, at.path, item.value);
+	else if (item.kind === "list") {
+		containers = addEntry(doc, at.path, at.entry);
+	} else if (seen.present) replaceHook(doc, at.hook, at.hook.hook);
+	else containers = addHook(doc, at.hook);
+	return { text: printJson(doc), containers };
+}
+
+// Whether what is there is a given value of ours.
+export function holder(ctx, { item, at, seen }) {
+	if (item.kind === "list") return () => true;
+	if (item.kind === "mcp") return (value) => sameEntry(seen.value, value);
+	if (item.kind === "key" && isToml(at.file) && seen.present) {
+		const read = getToml(readManaged(ctx, at.file) ?? "", at.path);
+		return (value) => isDeepStrictEqual(read.value, value);
+	}
+	return (value) =>
+		seen.link === undefined && isDeepStrictEqual(seen.value, value);
+}
+
+export function decide(change, recorded, holds) {
+	const { item, seen } = change;
+	if (!recorded) {
+		if (!seen.present) return "install";
+		return holds(item.value) ? "adopt" : "differs";
+	}
+	if (seen.present && holds(item.value)) {
+		const upToDate =
+			recorded.status === "done" &&
+			recorded.part === item.part &&
+			isDeepStrictEqual(recorded.value, item.value);
+		return upToDate ? "none" : "adopt";
+	}
+	if (seen.present && holds(recorded.value)) return "update";
+	// A change that was cut off: what was there before it is not the user's doing.
+	if (recorded.status !== "done" && isDeepStrictEqual(seen, recorded.before)) {
+		return seen.present ? "update" : "install";
+	}
+	return seen.present ? "differs" : "deleted";
+}
+
+export const findItem = (store, { kind, target, location }) =>
+	store.data.items.find(
+		(item) =>
+			item.kind === kind &&
+			item.target === target &&
+			item.location === location,
+	);
+
+const isKept = (store, entry) =>
+	store.data.kept.some((kept) => isDeepStrictEqual(kept, entry));
+
+function question(store, change, about) {
+	const { item } = change;
+	const kept =
+		item.kind === "skill"
+			? null
+			: {
+					kind: item.kind,
+					target: item.target,
+					location: item.location,
+					declined: item.value,
+				};
+	const known = kept !== null && isKept(store, kept);
+	const { text, options } = questionFor(change, about);
+	return {
+		id: `${item.kind}:${item.target}:${item.location}`,
+		type: item.kind,
+		part: change.part,
+		target: item.target,
+		location: item.location,
+		text,
+		options,
+		change,
+		kept,
+		known,
+		why: declinedReason({ ...about, known, change }),
+	};
+}
+
+export const skip = (out, change, why) =>
+	out.skipped.push({ part: change.part, what: whatOf(change), why });
+
+// Puts one item into the plan: as a change, a question, something left alone, or nothing.
+export function propose(world, out, change, recorded, action) {
+	const { item, seen } = change;
+	const { store } = world;
+	if (action === "none") return;
+	if (action === "install" || action === "update") {
+		out.changes.push({ ...change, op: action });
+		return;
+	}
+	if (action === "adopt") {
+		out.changes.push({ ...change, op: "adopt" });
+		return;
+	}
+	const deleted = action === "deleted";
+	const next = { ...change, op: deleted ? "install" : "update" };
+	if (item.kind === "block" && !recorded) {
+		out.changes.push(next);
+		return;
+	}
+	if (item.kind === "hook" && !recorded) {
+		skip(out, change, ownHookReason(change));
+		return;
+	}
+	if (
+		item.kind === "mcp" &&
+		item.target === "claude" &&
+		seen.present &&
+		!(recorded && sameEntry(seen.value, recorded.value)) &&
+		claudeWouldDrop(seen.value).length
+	) {
+		skip(out, change, cutDownReason(change));
+		return;
+	}
+	out.questions.push(
+		question(store, next, { recorded: Boolean(recorded), deleted }),
+	);
+}
+
+// Proposes a change to one item of a file, which `at` locates.
+export function proposeItem(
+	world,
+	out,
+	{ part, kind, target, location, value, at },
+) {
+	const { ctx, store } = world;
+	const item = { kind, target, location, part: part.id, value };
+	const change = { part: part.id, target, item, at };
+	change.where = kind === "mcp" ? MCP_FILES[target] : ctx.tilde(at.file);
+	change.seen = readState(ctx, change);
+	const recorded = findItem(store, item);
+	item.origin = kind === "block" ? "added" : "already-there";
+	const action = decide(change, recorded, holder(ctx, change));
+	if (action !== "adopt") item.origin = "added";
+	if (kind === "block") item.prior = ABSENT;
+	// Nothing below applies to an item that is only recorded.
+	if (action !== "none" && action !== "adopt") {
+		// Catches, before the preview, what could not be written.
+		if (at.file) {
+			inFile(ctx, at.file, () => editText(change, readManaged(ctx, at.file)));
+		}
+		if (kind === "mcp") describeMcp(change);
+		if (kind === "key" && isToml(at.file)) {
+			change.comments = /^[[{]/.test(change.seen.value?.tomlRaw ?? "");
+		}
+	}
+	propose(world, out, change, recorded, action);
+}
+
+const MCP_FILES = {
+	claude: "~/.claude.json",
+	codex: "~/.codex/config.toml",
+	antigravity: "~/.gemini/config/mcp_config.json",
+};
+
+// The commands a change to Claude Code's entry runs, and whether it costs comments.
+function describeMcp(change) {
+	const { item, seen } = change;
+	if (item.target === "codex") change.comments = seen.present;
+	if (item.target !== "claude") return;
+	const command = (...args) => ["claude", "mcp", ...args];
+	change.commands = [
+		...(seen.present ? [command("remove", "-s", "user", item.location)] : []),
+		command(
+			"add-json",
+			"-s",
+			"user",
+			item.location,
+			JSON.stringify(item.value),
+		),
+	];
+}

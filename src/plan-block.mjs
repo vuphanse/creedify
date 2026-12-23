@@ -1,0 +1,88 @@
+// The rules block: what it holds and which instruction files take it. Writes nothing.
+import { existsSync } from "node:fs";
+import { guardPath, homeRelative, readManaged } from "./files.mjs";
+import { PlanError, proposeItem, sha } from "./plan-item.mjs";
+import { readBlock } from "./preferences/block.mjs";
+import {
+	loadLayers,
+	localPreferencesPath,
+	renderBody,
+} from "./preferences/layers.mjs";
+import { TARGETS } from "./targets.mjs";
+
+// The block for agents that read one instruction file, from the rules of the parts whose records
+// name one of them: in the order of the list, then those no longer listed.
+export function blockText(ctx, { order, records }, targets) {
+	const ids = [...new Set([...order, ...Object.keys(records)])];
+	const partRules = ids.flatMap((id) =>
+		targets.some((target) => records[id]?.targets.includes(target))
+			? records[id].rules
+			: [],
+	);
+	const localFile = localPreferencesPath(ctx.home);
+	try {
+		return renderBody(
+			loadLayers({ repoRoot: ctx.repoRoot, localFile, partRules }),
+		);
+	} catch (error) {
+		if (!existsSync(localFile)) throw error;
+		// The parser's message can quote what the file holds.
+		const why =
+			error.name === "SyntaxError" ? "is not valid JSON" : error.message;
+		throw new PlanError(`${ctx.tilde(localFile)}: ${why}`);
+	}
+}
+
+export function proposeBlock(world, out, part, targets, records) {
+	const { ctx, parts } = world;
+	const order = parts.map(({ id }) => id);
+	// Instruction files that are one file, by a link, take one block.
+	const places = new Map();
+	for (const target of targets) {
+		const { instructions } = TARGETS.find((t) => t.id === target);
+		const file = ctx.expand(instructions);
+		const key = guardPath(ctx, file);
+		if (!places.has(key)) places.set(key, []);
+		places.get(key).push({ target, file });
+	}
+	for (const [first, ...others] of places.values()) {
+		const body = blockText(
+			ctx,
+			{ order, records },
+			[first, ...others].map((p) => p.target),
+		);
+		const location = homeRelative(ctx, first.file);
+		const before = out.changes.length + out.questions.length;
+		proposeItem(world, out, {
+			part,
+			kind: "block",
+			target: first.target,
+			location,
+			value: sha(body),
+			at: { file: first.file, body },
+		});
+		if (before === out.changes.length + out.questions.length) continue;
+		const change =
+			out.changes.at(-1)?.item.location === location
+				? out.changes.at(-1)
+				: out.questions.at(-1).change;
+		change.also = others.map(({ target, file }) => ({
+			...change.item,
+			target,
+			location: homeRelative(ctx, file),
+		}));
+	}
+}
+
+// An older renderer wrote to this file, which Codex does not read.
+export function legacyNote(ctx) {
+	const file = ctx.expand("~/.codex/instructions.md");
+	try {
+		if (!readBlock(readManaged(ctx, file) ?? "")) return [];
+	} catch {
+		return [];
+	}
+	return [
+		`${ctx.tilde(file)} still holds an old rules block, which creedify leaves alone; delete it by hand.`,
+	];
+}
