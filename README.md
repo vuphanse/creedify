@@ -34,7 +34,8 @@ No `npm install` is needed. Keep the clone: it is what you run again to update o
 1. Two lists appear: agents, then parts. Everything is ticked the first time. Arrows move, space ticks, enter accepts.
 2. If a ticked part needs a command line tool that is missing or too old, you are asked before it is installed.
 3. Where something of yours differs from creedify's, you are asked which to keep.
-4. A preview lists each file, key, skill and command. Answer `y` to apply it. Ctrl+C stops without applying.
+4. A preview lists each file, key, skill and command. Answer `y` to apply it. Ctrl+C stops without applying. One thing
+   it cannot list: the skills that come with a tool installed by this same run.
 5. A report says what was done, what was skipped and why.
 
 To see the preview and change nothing:
@@ -148,7 +149,7 @@ terminal, `--yes` is required.
 | Exit code | Meaning                                                                                        |
 | --------- | ---------------------------------------------------------------------------------------------- |
 | 0         | Done. Skipped items count as done.                                                             |
-| 1         | Something failed, or nothing was ticked or no agent was found. Other parts are still applied.  |
+| 1         | Something failed (other parts are still applied), nothing was ticked, or no agent was found    |
 | 2         | Wrong usage: an unknown flag or id, an agent that is not set up, or no terminal and no `--yes` |
 | 130       | Stopped with Ctrl+C                                                                            |
 
