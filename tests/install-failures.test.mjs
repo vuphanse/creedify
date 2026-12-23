@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {
 	chmodSync,
+	mkdirSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
@@ -12,6 +13,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { loadParts } from "../src/definitions.mjs";
 import { makePlan } from "../src/plan.mjs";
+import { BEGIN, END } from "../src/preferences/block.mjs";
 import { openRecord } from "../src/record.mjs";
 import { CONFIG, items, SETTINGS, STATE, under } from "./helpers/install.mjs";
 import { appears, moduleUrl, startModule } from "./helpers/module-child.mjs";
@@ -284,19 +286,228 @@ test("an installed part that fails keeps its rules in the block and the record",
 	assert.deepEqual(ruleIds(s, "fx-mcp"), ["earlier"]);
 });
 
-test("a block that cannot be written leaves the recorded rules as they were", async () => {
+const CODEX_BLOCK = ".codex/AGENTS.md";
+const BOTH = ["claude", "codex"];
+const partTargets = (s, part) => s.json(STATE).parts[part]?.targets;
+// The rules of the tests in an instruction file, in the order they have there.
+const rulesIn = (s, file) =>
+	s.exists(file) ? s.read(file).match(/(?<=Do )from-[a-z-]+/g) : null;
+
+test("a part that fails on an agent added to it gives that agent's block no rules", async () => {
 	const s = sandbox();
-	s.editPart("fx-skills", (part) => (part.rules = rule("earlier")));
+	s.editPart("fx-mcp", (part) => (part.rules = rule("from-mcp")));
+	s.editPart("fx-requires", (part) => {
+		part.requires = ["fx-mcp"];
+		part.rules = rule("from-requires");
+	});
+	const run = (targets) =>
+		s.run([
+			...["--parts", "fx-rules,fx-requires"],
+			...["--targets", targets, "--yes"],
+		]);
+	await run("codex");
+	const codexBlock = under(s.snapshot(), CODEX_BLOCK);
+	s.claude.fail(1, "boom");
+	const failed = await run("claude,codex");
+	assert.equal(failed.code, 1, failed.out);
+	assert.ok(s.exists(BLOCK));
+	assert.equal(rulesIn(s, BLOCK), null);
+	assert.deepEqual(under(s.snapshot(), CODEX_BLOCK), codexBlock);
+	assert.deepEqual(partTargets(s, "fx-rules"), BOTH);
+	assert.deepEqual(partTargets(s, "fx-mcp"), ["codex"]);
+	assert.deepEqual(partTargets(s, "fx-requires"), ["codex"]);
+
+	const again = await run("claude,codex");
+	assert.equal(again.code, 0, again.out);
+	assert.deepEqual(rulesIn(s, BLOCK), ["from-mcp", "from-requires"]);
+	assert.deepEqual(partTargets(s, "fx-mcp"), BOTH);
+	assert.deepEqual(partTargets(s, "fx-requires"), BOTH);
+	const unchanged = await run("claude,codex");
+	assert.match(unchanged.out, /^Nothing to change\.$/m);
+});
+
+test("a block that cannot be written gets the rules of the parts that are done in the next run", async () => {
+	const s = sandbox();
+	s.editPart("fx-skills", (part) => (part.rules = rule("from-earlier")));
 	const run = ["--parts", "fx-rules,fx-skills", "--targets", "claude"];
 	await s.run([...run, "--yes"]);
-	s.editPart("fx-skills", (part) => (part.rules = rule("later")));
-	const edited = s.read(BLOCK).replace("Do earlier.", "Do it by hand.");
-	const r = await s.run(run, {
-		confirm: () => Boolean(s.write(BLOCK, edited)),
-	});
-	assert.equal(r.code, 1, r.out);
+	s.editPart("fx-skills", (part) => (part.rules = rule("from-later")));
+	const extra = join(s.root, "x");
+	mkdirSync(join(extra, "fx-extra"), { recursive: true });
+	writeFileSync(
+		join(extra, "fx-extra", "part.json"),
+		JSON.stringify({
+			id: "fx-extra",
+			label: "Extra",
+			description: "One rule",
+			rules: rule("from-extra"),
+		}),
+	);
+	const written = s.read(BLOCK);
+	const edited = written.replace("Do from-earlier.", "Do it by hand.");
+	const failed = await s.run(
+		[
+			...["--parts", "fx-rules,fx-skills,fx-extra", "--extra-parts", extra],
+			...["--targets", "claude"],
+		],
+		{ confirm: () => Boolean(s.write(BLOCK, edited)) },
+	);
+	assert.equal(failed.code, 1, failed.out);
+	assert.match(failed.out, /fx-rules: .*CLAUDE\.md.*changed after the preview/);
 	assert.equal(s.read(BLOCK), edited);
-	assert.deepEqual(ruleIds(s, "fx-skills"), ["earlier"]);
+	assert.deepEqual(ruleIds(s, "fx-skills"), ["from-later"]);
+	assert.deepEqual(ruleIds(s, "fx-extra"), ["from-extra"]);
+	assert.deepEqual(partTargets(s, "fx-extra"), ["claude"]);
+
+	s.write(BLOCK, written);
+	const again = await s.run([...run, "--yes"]);
+	assert.equal(again.code, 0, again.out);
+	assert.deepEqual(rulesIn(s, BLOCK), ["from-later", "from-extra"]);
+	const unchanged = await s.run([...run, "--yes"]);
+	assert.match(unchanged.out, /^Nothing to change\.$/m);
+});
+
+test("an agent that a definition drops loses the part's rules once", async () => {
+	const s = sandbox();
+	s.editPart("fx-skills", (part) => (part.rules = rule("from-skills")));
+	const run = [
+		...["--parts", "fx-rules,fx-skills"],
+		...["--targets", "claude,codex", "--yes"],
+	];
+	await s.run(run);
+	assert.deepEqual(rulesIn(s, CODEX_BLOCK), ["from-skills"]);
+	s.editPart("fx-skills", (part) => (part.targets = ["claude"]));
+	const claudeBlock = under(s.snapshot(), BLOCK);
+	const skills = under(s.snapshot(), ".codex/skills");
+	const r = await s.run(run);
+	assert.equal(r.code, 0, r.out);
+	assert.match(r.out, /AGENTS\.md: update the rules block/);
+	assert.equal(rulesIn(s, CODEX_BLOCK), null);
+	assert.deepEqual(partTargets(s, "fx-skills"), ["claude"]);
+	assert.deepEqual(under(s.snapshot(), BLOCK), claudeBlock);
+	// What else the part has on that agent stays, and stays recorded.
+	assert.deepEqual(under(s.snapshot(), ".codex/skills"), skills);
+	assert.equal(
+		items(s, "skill").filter((item) => item.target === "codex").length,
+		2,
+	);
+	const unchanged = await s.run(run);
+	assert.match(unchanged.out, /^Nothing to change\.$/m);
+});
+
+test("a block that fails for one agent does not count its part as installed", async () => {
+	const s = sandbox();
+	s.editPart("fx-skills", (part) => (part.rules = rule("from-skills")));
+	const both = ["--parts", "fx-rules", "--targets", "claude,codex"];
+	const failed = await s.run(both, {
+		confirm: () => Boolean(s.write(CODEX_BLOCK, `${BEGIN}\nold\n${END}\n`)),
+	});
+	assert.equal(failed.code, 1, failed.out);
+	const claudeBlock = under(s.snapshot(), BLOCK);
+	assert.deepEqual(partTargets(s, "fx-rules"), []);
+	assert.deepEqual(
+		items(s, "block").map((item) => item.target),
+		["claude"],
+	);
+
+	const other = await s.run([
+		...["--parts", "fx-skills"],
+		...["--targets", "claude", "--yes"],
+	]);
+	assert.match(other.out, /rules of Fixture skills.*not installed/);
+	assert.deepEqual(under(s.snapshot(), BLOCK), claudeBlock);
+
+	const again = await s.run([...both, "--yes"]);
+	assert.equal(again.code, 0, again.out);
+	assert.deepEqual(rulesIn(s, BLOCK), ["from-skills"]);
+	assert.equal(rulesIn(s, CODEX_BLOCK), null);
+	assert.deepEqual(partTargets(s, "fx-rules"), BOTH);
+	const unchanged = await s.run([...both, "--yes"]);
+	assert.match(unchanged.out, /^Nothing to change\.$/m);
+});
+
+test("each agent's block holds the rules of the parts that are done on it", async () => {
+	// fx-mcp is the part that can fail, and fx-requires the one that is skipped with it.
+	const version = (s, name) => {
+		s.editPart("fx-mcp", (part) => {
+			part.rules = rule(`from-mcp-${name}`);
+			for (const { entry } of part.mcp) entry.args = [name];
+		});
+		s.editPart("fx-rules", (part) => (part.rules = rule(`from-own-${name}`)));
+		s.editPart("fx-requires", (part) => {
+			part.requires = ["fx-mcp"];
+			part.rules = rule(`from-requires-${name}`);
+		});
+	};
+	// Where the two parts were installed before, whether the run goes well, and which version of
+	// their rules each block and the record then hold.
+	for (const [before, works, claude, codex, targets] of [
+		[[], true, "later", "later", BOTH],
+		[[], false, null, null, []],
+		[["claude"], true, "later", "later", BOTH],
+		[["claude"], false, "earlier", null, ["claude"]],
+		[["codex"], true, "later", "later", BOTH],
+		[["codex"], false, null, "earlier", ["codex"]],
+		[BOTH, true, "later", "later", BOTH],
+		[BOTH, false, "earlier", "earlier", BOTH],
+	]) {
+		const s = sandbox();
+		version(s, "earlier");
+		await s.run([
+			...["--parts", before.length ? "fx-rules,fx-requires" : "fx-rules"],
+			...["--targets", (before.length ? before : BOTH).join(), "--yes"],
+		]);
+		version(s, "later");
+		s.clearCalls();
+		if (!works) s.claude.fail(1, "boom");
+		const r = await s.run([
+			...["--parts", "fx-rules,fx-requires"],
+			...["--targets", BOTH.join(), "--yes"],
+		]);
+		const label = `installed on [${before}], ${works ? "done" : "failed"}`;
+		assert.equal(r.code, works ? 0 : 1, `${label}\n${r.out}`);
+		if (!works) assert.match(r.out, /fx-requires: requires fx-mcp, which/);
+
+		for (const [file, name] of [
+			[BLOCK, claude],
+			[CODEX_BLOCK, codex],
+		]) {
+			// In the order of the parts, with the rule of the block's own part, which is done.
+			const expected = [
+				...(name ? [`from-mcp-${name}`] : []),
+				"from-own-later",
+				...(name ? [`from-requires-${name}`] : []),
+			];
+			assert.deepEqual(rulesIn(s, file), expected, `${label}: ${file}`);
+		}
+
+		assert.deepEqual(partTargets(s, "fx-rules"), BOTH, label);
+		assert.deepEqual(partTargets(s, "fx-mcp"), targets, label);
+		// The new part that failed has begun something; the new one that was skipped has not.
+		const isNew = !targets.length;
+		if (isNew) assert.equal(items(s, "mcp")[0].status, "pending", label);
+		assert.deepEqual(
+			partTargets(s, "fx-requires"),
+			isNew ? undefined : targets,
+			label,
+		);
+		const name = claude ?? codex;
+		assert.deepEqual(
+			["fx-mcp", "fx-requires"].map((id) => ruleIds(s, id)),
+			name ? [[`from-mcp-${name}`], [`from-requires-${name}`]] : [[], []],
+			label,
+		);
+
+		if (!works) continue;
+		const values = (list) =>
+			Object.fromEntries(list.map(({ target, value }) => [target, value]));
+		const planned = r.plan.changes.map(({ item }) => item);
+		assert.deepEqual(
+			values(items(s, "block")),
+			values(planned.filter((item) => item?.kind === "block")),
+			`${label}: what is applied is what was planned`,
+		);
+	}
 });
 
 test("a cache that cannot be kept is reported and the changes stay", async () => {
@@ -398,6 +609,8 @@ process.exitCode = await main(["--parts", "fx-mcp,fx-rules", "--targets", "claud
 		// What was begun is in the record; nothing after the command was done.
 		assert.equal(items(s, "mcp")[0].target, "claude");
 		assert.deepEqual(items(s, "block"), []);
+		assert.deepEqual(partTargets(s, "fx-mcp"), []);
+		assert.deepEqual(partTargets(s, "fx-rules"), []);
 		assert.ok(!s.exists(".claude/CLAUDE.md"));
 		assert.ok(!s.exists(CONFIG));
 		assert.ok(!s.exists(".creedify/lock"));

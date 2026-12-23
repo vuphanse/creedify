@@ -105,13 +105,15 @@ const WRITES = {
 	},
 };
 
-// The block as it is due now that the parts are done: one that failed or was skipped gives it
-// only what an earlier run recorded. Null when the file and the record already hold that.
-function blockAtItsTurn({ ctx, store, order }, change) {
-	const { parts } = store.data;
+// The block as it is due now that the other parts are done, failed or skipped. Null when the file
+// and the record already hold that.
+function blockAtItsTurn({ ctx, store, plan }, change) {
+	// Its own part is done only with the block, which holds that part's rules too.
+	const own = plan.parts.find(({ id }) => id === change.part);
+	const records = { ...store.data.parts, [own.id]: own.record };
 	const body = blockText(
 		ctx,
-		{ order, recorded: parts, sourceOf: (id) => parts[id] },
+		{ order: plan.knownParts, records },
 		itemsOf(change).map((item) => item.target),
 	);
 	const value = sha(body);
@@ -174,10 +176,10 @@ const sameItem = (a, b) =>
 // What is known about the run before its first change, so that a run that is cut off leaves it.
 function recordRun(store, plan) {
 	for (const { id, record } of plan.parts) {
-		// Its rules are recorded once it is done, so that the block never holds those of a part
-		// that was not.
-		const rules = store.data.parts[id]?.rules ?? [];
-		if (record) store.data.parts[id] = { ...record, rules };
+		// Agents and rules are recorded once the part is done, because a block takes the rules of
+		// every part that is recorded on its agent.
+		const { targets = [], rules = [] } = store.data.parts[id] ?? {};
+		store.data.parts[id] = { ...record, targets, rules };
 	}
 	store.data.knownParts = [
 		...new Set([...store.data.knownParts, ...plan.knownParts]),
@@ -189,25 +191,8 @@ function recordRun(store, plan) {
 	store.save();
 }
 
-const setRules = (store, rules) => {
-	for (const [id, its] of rules) store.data.parts[id].rules = its;
-	store.save();
-};
-
-// Records the rules of the parts that are done, and returns what was recorded before.
-function recordRules(store, plan, broken) {
-	const done = plan.parts.filter(({ id, record }) => record && !broken.has(id));
-	const before = done.map(({ id }) => [id, store.data.parts[id].rules]);
-	setRules(
-		store,
-		done.map(({ id, record }) => [id, record.rules]),
-	);
-	return before;
-}
-
 export async function applyPlan(ctx, store, plan) {
-	const backup = createBackup(ctx);
-	const run = { ctx, store, backup, order: plan.knownParts };
+	const run = { ctx, store, backup: createBackup(ctx), plan };
 	const done = [];
 	const skipped = [...plan.skipped];
 	const failed = [...plan.failed];
@@ -233,32 +218,37 @@ export async function applyPlan(ctx, store, plan) {
 			}
 		}
 	};
+	const finish = ({ id, record }) => {
+		if (broken.has(id)) return;
+		store.data.parts[id] = record;
+		store.save();
+	};
 	const isBlock = (change) => change.item?.kind === "block";
-	const changesOf = (id) =>
-		plan.changes.filter((change) => change.part === id && !isBlock(change));
+	const blocks = plan.changes.filter(isBlock);
+	const others = plan.changes.filter((change) => !isBlock(change));
+	const of = (id, changes) => changes.filter((change) => change.part === id);
 
-	await apply("creedify", changesOf("creedify"));
-	for (const { id, requires } of plan.parts) {
+	await apply("creedify", of("creedify", others));
+	const withBlock = plan.parts.filter(({ id }) => of(id, blocks).length);
+	for (const part of plan.parts) {
+		const { id, requires } = part;
 		const missing = requires.find((other) => broken.has(other));
 		if (missing) {
 			const why = `requires ${missing}, which failed`;
 			skipped.push({ part: id, what: "", why });
 			broken.add(id);
-		} else await apply(id, changesOf(id));
+			continue;
+		}
+		await apply(id, of(id, others));
+		if (!withBlock.includes(part)) finish(part);
 	}
 
 	// The block comes after every part, because it holds the rules of those that are done.
-	const before = recordRules(store, plan, broken);
-	const hadBlock = store.data.items.some((item) => item.kind === "block");
-	const blocks = plan.changes.filter(isBlock);
-	let written = 0;
-	for (const change of blocks) {
-		if (broken.has(change.part)) continue;
-		await apply(change.part, [change]);
-		if (!broken.has(change.part)) written++;
+	for (const part of withBlock) {
+		if (broken.has(part.id)) continue;
+		await apply(part.id, of(part.id, blocks));
+		finish(part);
 	}
-	// A block that stays as it was holds the rules as they were.
-	if (blocks.length && !written && hadBlock) setRules(store, before);
 	await letSignalsIn();
 
 	// A part that left nothing behind must not count as installed.

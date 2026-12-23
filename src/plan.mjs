@@ -496,24 +496,19 @@ function proposeSkill(world, out, key, { part, name, source, from, places }) {
 
 const emptyOut = () => ({ changes: [], questions: [], skipped: [] });
 
-// The block for agents that read one instruction file, from the rules of every part that
-// `sourceOf` knows: in the order of the list, then those no longer listed.
-export function blockText(ctx, { order, recorded, sourceOf }, targets) {
-	const ids = [...new Set([...order, ...Object.keys(recorded)])];
-	const rules = targets.flatMap((target) =>
-		ids.flatMap((id) => {
-			const source = sourceOf(id);
-			return source?.targets.includes(target) ? source.rules : [];
-		}),
+// The block for agents that read one instruction file, from the rules of the parts whose records
+// name one of them: in the order of the list, then those no longer listed.
+export function blockText(ctx, { order, records }, targets) {
+	const ids = [...new Set([...order, ...Object.keys(records)])];
+	const partRules = ids.flatMap((id) =>
+		targets.some((target) => records[id]?.targets.includes(target))
+			? records[id].rules
+			: [],
 	);
 	const localFile = localPreferencesPath(ctx.home);
 	try {
 		return renderBody(
-			loadLayers({
-				repoRoot: ctx.repoRoot,
-				localFile,
-				partRules: [...new Set(rules)],
-			}),
+			loadLayers({ repoRoot: ctx.repoRoot, localFile, partRules }),
 		);
 	} catch (error) {
 		if (!existsSync(localFile)) throw error;
@@ -524,15 +519,9 @@ export function blockText(ctx, { order, recorded, sourceOf }, targets) {
 	}
 }
 
-function proposeBlock(world, out, part, targets) {
-	const { ctx, store, parts, chosen, isOut } = world;
-	const recorded = store.data.parts;
-	const rules = {
-		order: parts.map(({ id }) => id),
-		recorded,
-		sourceOf: (id) =>
-			(!isOut(id) && chosen.find((p) => p.id === id)) || recorded[id],
-	};
+function proposeBlock(world, out, part, targets, records) {
+	const { ctx, parts } = world;
+	const order = parts.map(({ id }) => id);
 	// Instruction files that are one file, by a link, take one block.
 	const places = new Map();
 	for (const target of targets) {
@@ -544,7 +533,7 @@ function proposeBlock(world, out, part, targets) {
 	for (const [first, ...others] of places.values()) {
 		const body = blockText(
 			ctx,
-			rules,
+			{ order, records },
 			[first, ...others].map((p) => p.target),
 		);
 		const location = homeRelative(ctx, first.file);
@@ -622,13 +611,16 @@ function applyOrder(parts) {
 	return ordered;
 }
 
+// The record of a part once it is done on `targets`.
 function partRecord(store, part, targets) {
 	const earlier = store.data.parts[part.id]?.targets ?? [];
-	const all = new Set([...earlier, ...targets]);
+	const all = [...earlier, ...targets];
 	return {
 		label: part.label,
 		source: part.dir,
-		targets: TARGETS.map((t) => t.id).filter((id) => all.has(id)),
+		targets: TARGETS.map((t) => t.id).filter(
+			(id) => all.includes(id) && part.targets.includes(id),
+		),
 		requires: part.requires,
 		uninstall: part.cli?.uninstall ?? null,
 		rules: part.rules,
@@ -640,13 +632,12 @@ export function makePlan({ ctx, store, parts, selection, corpus }) {
 		parts.filter((part) => selection.install.includes(part.id)),
 	);
 	const failed = new Map();
-	const world = { ctx, store, parts, corpus, chosen };
+	const world = { ctx, store, parts, corpus };
 	const targetsOf = (part) =>
 		selection.targets.filter((id) => part.targets.includes(id));
 	const planned = new Map(chosen.map((part) => [part.id, emptyOut()]));
 	const skippedParts = new Map();
 	const isOut = (id) => failed.has(id) || skippedParts.has(id);
-	world.isOut = isOut;
 
 	const fail = (part, reason) => {
 		failed.set(part.id, reason);
@@ -687,24 +678,27 @@ export function makePlan({ ctx, store, parts, selection, corpus }) {
 	}
 	dropDependants();
 
+	// The records of the parts as they will be when no change fails.
+	const records = { ...store.data.parts };
+	for (const part of chosen) {
+		if (isOut(part.id)) continue;
+		records[part.id] = partRecord(store, part, targetsOf(part));
+	}
+
 	const notes = [];
 	const renderers = parts.filter(
 		(part) =>
 			part.rendersRules &&
-			(planned.has(part.id) ||
-				store.data.items.some(
-					(item) => item.kind === "block" && item.part === part.id,
-				)),
+			(planned.has(part.id) || records[part.id]?.targets.length),
 	);
 	for (const part of renderers) {
 		if (isOut(part.id)) continue;
 		if (!planned.has(part.id)) planned.set(part.id, emptyOut());
-		const installed = store.data.parts[part.id]?.targets ?? [];
-		const targets = targetsOf(part).filter(
-			(id) => chosen.includes(part) || installed.includes(id),
+		const targets = targetsOf(part).filter((id) =>
+			records[part.id].targets.includes(id),
 		);
 		try {
-			proposeBlock(world, planned.get(part.id), part, targets);
+			proposeBlock(world, planned.get(part.id), part, targets, records);
 			if (targets.includes("codex")) notes.push(...legacyNote(ctx));
 		} catch (error) {
 			fail(part, reasonOf(error));
@@ -754,10 +748,7 @@ export function makePlan({ ctx, store, parts, selection, corpus }) {
 			notes: part.notes.filter(
 				(note) => !note.target || selection.targets.includes(note.target),
 			),
-			// A part that is only here for the block keeps the record it has.
-			record: chosen.includes(part)
-				? partRecord(store, part, targetsOf(part))
-				: store.data.parts[part.id],
+			record: records[part.id],
 		})),
 	};
 }
