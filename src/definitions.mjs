@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { realPath } from "./context.mjs";
+import { matcherKey } from "./json-settings.mjs";
 import { BEGIN, END } from "./preferences/block.mjs";
 import { TARGETS } from "./targets.mjs";
 
@@ -599,8 +600,7 @@ function claimsOf(part) {
 			field: `hooks[${i}]`,
 			file: HOOKS_FILE,
 			path: ["hooks", event],
-			// Claude Code reads all three as "every tool".
-			entry: [matcher === "*" ? "" : (matcher ?? ""), hook.command],
+			entry: [matcherKey(matcher), hook.command],
 		})),
 		...part.mcp.map(({ target, name }, i) => ({
 			kind: "mcp",

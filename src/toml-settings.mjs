@@ -1,0 +1,534 @@
+// Edits TOML text in place, because parsing and printing it again would drop the user's comments.
+import { isDeepStrictEqual } from "node:util";
+import { SettingsError } from "./json-settings.mjs";
+
+const BOM = "\uFEFF";
+const SPACE = /[ \t]*/y;
+const FILLER = /(?:[ \t]|\r?\n|#[^\r\n]*)*/y;
+const COMMENT = /#[^\r\n]*/y;
+const NEWLINE = /\r?\n/y;
+const BARE_KEY = /[A-Za-z0-9_-]+/y;
+const BARE_VALUE = /[^\r\n#,\]}]*/y;
+// Longest opening first, so that three quotes are not read as an empty string.
+const STRINGS = [
+	{
+		quote: '"""',
+		pattern: /"""((?:[^"\\]|\\[\s\S]|"{1,2}(?!"))*"{0,2})"""/y,
+		escapes: true,
+		multiline: true,
+	},
+	{
+		quote: "'''",
+		pattern: /'''((?:[^']|'{1,2}(?!'))*'{0,2})'''/y,
+		multiline: true,
+	},
+	{
+		quote: '"',
+		pattern: /"([^"\\\r\n]*(?:\\.[^"\\\r\n]*)*)"/y,
+		escapes: true,
+	},
+	{ quote: "'", pattern: /'([^'\r\n]*)'/y },
+];
+const ESCAPE =
+	/\\(?:([ \t]*\r?\n[ \t\r\n]*)|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|([\s\S]))/g;
+const ESCAPED = {
+	b: "\b",
+	t: "\t",
+	n: "\n",
+	f: "\f",
+	r: "\r",
+	'"': '"',
+	"\\": "\\",
+};
+const INTEGER =
+	/^(?:[+-]?(?:0|[1-9](?:_?\d)*)|0x[\da-fA-F](?:_?[\da-fA-F])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*)$/;
+const FLOAT =
+	/^[+-]?(?:inf|nan|(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*(?:[eE][+-]?\d(?:_?\d)*)?|[eE][+-]?\d(?:_?\d)*))$/;
+const DATE =
+	/^(?:\d{4}-\d\d-\d\d(?:[Tt ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:[Zz]|[+-]\d\d:\d\d)?)?|\d\d:\d\d(?::\d\d(?:\.\d+)?)?)$/;
+
+const matchAt = (pattern, text, at) => {
+	pattern.lastIndex = at;
+	return pattern.exec(text);
+};
+const skip = (pattern, text, at) =>
+	matchAt(pattern, text, at) ? pattern.lastIndex : at;
+
+const formatString = (value) =>
+	JSON.stringify(value).replaceAll("\u007F", "\\u007F");
+const formatKey = (key) => (/^[\w-]+$/.test(key) ? key : formatString(key));
+const shown = (path) => path.map(formatKey).join(".");
+const idOf = (path) => JSON.stringify(path);
+
+function syntaxError(text, at, problem = "is not TOML that creedify can read") {
+	const line = text.slice(0, at).split("\n").length;
+	return new SettingsError(`line ${line} ${problem}`);
+}
+
+function unescape(text, at, body) {
+	return body.replace(ESCAPE, (all, fold, short, long, single) => {
+		if (fold !== undefined) return "";
+		const hex = short ?? long;
+		if (hex === undefined) {
+			if (Object.hasOwn(ESCAPED, single)) return ESCAPED[single];
+		} else {
+			const code = Number.parseInt(hex, 16);
+			if (code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)) {
+				return String.fromCodePoint(code);
+			}
+		}
+		throw syntaxError(text, at, "holds an escape that TOML does not have");
+	});
+}
+
+// Null when no string starts at `at`.
+function readString(text, at) {
+	const form = STRINGS.find(({ quote }) => text.startsWith(quote, at));
+	if (!form) return null;
+	const match = matchAt(form.pattern, text, at);
+	if (!match) throw syntaxError(text, at, "holds a string that is not closed");
+	let value = match[1];
+	if (form.multiline) value = value.replace(/^\r?\n/, "");
+	if (form.escapes) value = unescape(text, at, value);
+	return { end: form.pattern.lastIndex, value, multiline: !!form.multiline };
+}
+
+function readKey(text, at) {
+	const keys = [];
+	for (;;) {
+		at = skip(SPACE, text, at);
+		const string = readString(text, at);
+		if (string && !string.multiline) {
+			keys.push(string.value);
+			at = string.end;
+		} else {
+			const bare = !string && matchAt(BARE_KEY, text, at);
+			if (!bare) throw syntaxError(text, at);
+			keys.push(bare[0]);
+			at = BARE_KEY.lastIndex;
+		}
+		at = skip(SPACE, text, at);
+		if (text[at] !== ".") return { keys, end: at };
+		at++;
+	}
+}
+
+function expect(text, at, wanted) {
+	if (!text.startsWith(wanted, at)) throw syntaxError(text, at);
+	return at + wanted.length;
+}
+
+// The items between brackets, over as many lines as they take.
+function readItems(text, at, close, readItem) {
+	at = skip(FILLER, text, at + 1);
+	while (text[at] !== close) {
+		at = skip(FILLER, text, readItem(at));
+		if (text[at] === ",") at = skip(FILLER, text, at + 1);
+		else if (text[at] !== close) throw syntaxError(text, at);
+	}
+	return at + 1;
+}
+
+// `value` is left undefined for what the module cannot write itself.
+function readValue(text, at) {
+	const string = readString(text, at);
+	if (string) return string;
+	if (text[at] === "[") {
+		const items = [];
+		const end = readItems(text, at, "]", (from) => {
+			const item = readValue(text, from);
+			items.push(item.value);
+			return item.end;
+		});
+		const strings = items.every((item) => typeof item === "string");
+		return { end, value: strings ? items : undefined };
+	}
+	if (text[at] === "{") {
+		const end = readItems(text, at, "}", (from) => {
+			const key = readKey(text, from);
+			const value = skip(SPACE, text, expect(text, key.end, "="));
+			return readValue(text, value).end;
+		});
+		return { end, inline: true };
+	}
+	const bare = matchAt(BARE_VALUE, text, at)[0].trimEnd();
+	const end = at + bare.length;
+	if (bare === "true" || bare === "false") {
+		return { end, value: bare === "true" };
+	}
+	if (INTEGER.test(bare)) {
+		const number = Number(bare.replaceAll("_", ""));
+		// Adding zero turns -0 into 0.
+		return {
+			end,
+			value: Number.isSafeInteger(number) ? number + 0 : undefined,
+		};
+	}
+	if (FLOAT.test(bare) || DATE.test(bare)) return { end };
+	throw syntaxError(text, at);
+}
+
+// The rest of a line after a header or a value.
+function readLineEnd(text, at) {
+	at = skip(SPACE, text, at);
+	const comment = text[at] === "#" ? at : null;
+	if (comment !== null) at = skip(COMMENT, text, at);
+	const end = skip(NEWLINE, text, at);
+	if (end === at && at < text.length) throw syntaxError(text, at);
+	return { comment, end };
+}
+
+// What is defined at each path: a "value", a "table" under its own header, a table that a header
+// only passes through ("implicit"), one made by dotted keys ("dotted") or an "array" of tables.
+function define(doc, path, kind, at) {
+	const id = idOf(path);
+	const before = doc.defs.get(id);
+	const allowed =
+		before === undefined ||
+		(kind === "array" && before === "array") ||
+		(kind === "table" && before === "implicit") ||
+		(kind === "dotted" && (before === "dotted" || before === "implicit"));
+	if (!allowed) {
+		throw syntaxError(doc.text, at, `defines ${shown(path)} twice`);
+	}
+	doc.defs.set(id, kind);
+}
+
+function definePassed(doc, path, from, kind, at) {
+	for (let i = from; i < path.length; i++) {
+		const prefix = path.slice(0, i);
+		const before = doc.defs.get(idOf(prefix));
+		if (kind === "dotted") define(doc, prefix, kind, at);
+		else if (before === "value") {
+			throw syntaxError(doc.text, at, `defines ${shown(prefix)} twice`);
+		} else if (before === undefined) doc.defs.set(idOf(prefix), kind);
+	}
+}
+
+// The next element of an array of tables may name everything the last one did.
+function forgetBelow(doc, path) {
+	const below = `${idOf(path).slice(0, -1)},`;
+	for (const map of [doc.defs, doc.values]) {
+		for (const id of map.keys()) if (id.startsWith(below)) map.delete(id);
+	}
+}
+
+function readHeader(doc, start, at) {
+	const { text } = doc;
+	const array = text[at + 1] === "[";
+	const close = array ? "]]" : "]";
+	const key = readKey(text, at + close.length);
+	const line = readLineEnd(text, expect(text, key.end, close));
+	const path = key.keys;
+	definePassed(doc, path, 1, "implicit", at);
+	define(doc, path, array ? "array" : "table", at);
+	if (array) forgetBelow(doc, path);
+	doc.headers.push({ path, array, start, ...line });
+	return line.end;
+}
+
+function readEntry(doc, start, at) {
+	const { text } = doc;
+	const key = readKey(text, at);
+	const valueStart = skip(SPACE, text, expect(text, key.end, "="));
+	const value = readValue(text, valueStart);
+	const line = readLineEnd(text, value.end);
+	const table = doc.headers.at(-1)?.path ?? [];
+	const path = [...table, ...key.keys];
+	definePassed(doc, path, table.length + 1, "dotted", at);
+	define(doc, path, "value", at);
+	const entry = {
+		header: doc.headers.length - 1,
+		start,
+		valueStart,
+		valueEnd: value.end,
+		value: value.value,
+		inline: value.inline,
+		...line,
+	};
+	doc.entries.push(entry);
+	doc.values.set(idOf(path), entry);
+	return line.end;
+}
+
+function scan(text) {
+	const bom = text.startsWith(BOM) ? BOM.length : 0;
+	const doc = {
+		text,
+		bom,
+		eol: /\r?\n/.exec(text)?.[0] ?? "\n",
+		headers: [],
+		entries: [],
+		comments: new Set(),
+		defs: new Map(),
+		values: new Map(),
+	};
+	let at = bom;
+	while (at < text.length) {
+		const start = at;
+		at = skip(SPACE, text, at);
+		if (text[at] === "[") at = readHeader(doc, start, at);
+		else if (at < text.length && !"#\r\n".includes(text[at])) {
+			at = readEntry(doc, start, at);
+		} else {
+			const line = readLineEnd(text, at);
+			if (line.comment !== null) doc.comments.add(start);
+			at = line.end;
+		}
+	}
+	return doc;
+}
+
+function refusal(path, reason) {
+	return new SettingsError(`${shown(path)} cannot be changed: ${reason}`);
+}
+
+// Refuses a path that leads through something that is not a table with a header of its own.
+// Returns false when a plain value is in the way of a path that is only being read.
+function walkTo(doc, path, writing) {
+	for (let i = 1; i < path.length; i++) {
+		const prefix = path.slice(0, i);
+		const kind = doc.defs.get(idOf(prefix));
+		if (kind === "array") {
+			throw refusal(path, `${shown(prefix)} is an array of tables`);
+		}
+		if (kind === "value") {
+			if (doc.values.get(idOf(prefix)).inline) {
+				throw refusal(path, `${shown(prefix)} is an inline table`);
+			}
+			if (writing) {
+				throw refusal(path, `${shown(prefix)} is a value, not a table`);
+			}
+			return false;
+		}
+		if (kind === "dotted" && writing) {
+			throw refusal(path, `${shown(prefix)} is defined by dotted keys`);
+		}
+	}
+	return true;
+}
+
+// The line that sets `path`, or undefined when nothing does.
+function findEntry(doc, path, writing) {
+	if (!walkTo(doc, path, writing)) return undefined;
+	const kind = doc.defs.get(idOf(path));
+	if (kind === undefined) return undefined;
+	if (kind === "array") throw refusal(path, "it is an array of tables");
+	if (kind !== "value") throw refusal(path, "it is a table");
+	return doc.values.get(idOf(path));
+}
+
+const isRaw = (value) =>
+	typeof value?.tomlRaw === "string" && Object.keys(value).length === 1;
+
+// Text from a record goes into the file as it is, so it has to be exactly one value.
+function isOneValue(text) {
+	try {
+		return readValue(text, 0).end === text.length;
+	} catch (error) {
+		if (error instanceof SettingsError) return false;
+		throw error;
+	}
+}
+
+function formatValue(value, path) {
+	const isText = (item) => typeof item === "string" && item.isWellFormed();
+	if (isText(value)) return formatString(value);
+	if (typeof value === "boolean" || Number.isSafeInteger(value)) {
+		return String(value);
+	}
+	if (Array.isArray(value) && value.every(isText)) {
+		return `[${value.map(formatString).join(", ")}]`;
+	}
+	if (isRaw(value) && isOneValue(value.tomlRaw)) return value.tomlRaw;
+	throw refusal(path, "creedify cannot write this kind of value in TOML");
+}
+
+export function getToml(text, path) {
+	const entry = findEntry(scan(text), path, false);
+	if (!entry) return { present: false };
+	const value = entry.value ?? {
+		tomlRaw: text.slice(entry.valueStart, entry.valueEnd),
+	};
+	return { present: true, value };
+}
+
+export function getTomlRaw(text, path) {
+	const entry = findEntry(scan(text), path, false);
+	return entry ? text.slice(entry.valueStart, entry.valueEnd) : null;
+}
+
+const endsWithNewline = (text) => text.endsWith("\n");
+const trimNewline = (text) => text.replace(/\r?\n$/, "");
+
+// Inserts whole lines where a line starts, or at the end. A file without a final newline stays so.
+function insertLines(doc, at, lines) {
+	const { text, eol } = doc;
+	const whole = lines.map((line) => line + eol).join("");
+	const unterminated = text.length > doc.bom && !endsWithNewline(text);
+	if (at === text.length && unterminated) {
+		return text + eol + trimNewline(whole);
+	}
+	return text.slice(0, at) + whole + text.slice(at);
+}
+
+function appendTable(doc, path, lines) {
+	const separator = doc.text.length > doc.bom ? [""] : [];
+	return insertLines(doc, doc.text.length, [
+		...separator,
+		`[${shown(path)}]`,
+		...lines,
+	]);
+}
+
+// Where the line before the one starting at `at` starts.
+const lineBefore = (doc, at) =>
+	Math.max(doc.bom, at < 2 ? 0 : doc.text.lastIndexOf("\n", at - 2) + 1);
+
+// Takes the blank line above along, since a new table is written with one.
+function withBlankAbove(doc, at) {
+	const above = lineBefore(doc, at);
+	return /^[ \t]*\r?\n$/.test(doc.text.slice(above, at)) ? above : at;
+}
+
+// Removes the lines from `start` to `end`; `kept` is a comment of the user's to leave there.
+function cut(doc, start, end, kept = "") {
+	const { text } = doc;
+	const out = text.slice(0, start) + kept + text.slice(end);
+	const atEnd = !kept && end === text.length && !endsWithNewline(text);
+	return atEnd ? trimNewline(out) : out;
+}
+
+const commentOf = (doc, line) =>
+	line.comment === null ? "" : doc.text.slice(line.comment, line.end);
+
+function aboveComments(doc, at) {
+	while (at > doc.bom && doc.comments.has(lineBefore(doc, at))) {
+		at = lineBefore(doc, at);
+	}
+	return at;
+}
+
+const headerOf = (doc, path) =>
+	doc.headers.findIndex(
+		(header) => !header.array && isDeepStrictEqual(header.path, path),
+	);
+
+const entriesOf = (doc, header) =>
+	doc.entries.filter((entry) => entry.header === header);
+
+// Scanning the result is the last guard against writing a file that no longer reads.
+function checked(text) {
+	scan(text);
+	return text;
+}
+
+function addKey(doc, path, value) {
+	const line = `${formatKey(path.at(-1))} = ${value}`;
+	const table = path.slice(0, -1);
+	const header = table.length ? headerOf(doc, table) : -1;
+	if (table.length && header === -1) {
+		return { text: appendTable(doc, table, [line]), containers: [table] };
+	}
+	let at = entriesOf(doc, header).at(-1)?.end ?? doc.headers[header]?.end;
+	const lines = [line];
+	if (at === undefined && doc.headers.length) {
+		at = aboveComments(doc, doc.headers[0].start);
+		lines.push("");
+	}
+	return {
+		text: insertLines(doc, at ?? doc.text.length, lines),
+		containers: [],
+	};
+}
+
+export function setToml(text, path, value) {
+	const doc = scan(text);
+	const entry = findEntry(doc, path, true);
+	const formatted = formatValue(value, path);
+	if (!entry) {
+		const added = addKey(doc, path, formatted);
+		return { ...added, text: checked(added.text) };
+	}
+	// Rewriting an equal value would only change how the user spelled it.
+	if (isDeepStrictEqual(entry.value, value)) return { text, containers: [] };
+	const next =
+		text.slice(0, entry.valueStart) + formatted + text.slice(entry.valueEnd);
+	return { text: checked(next), containers: [] };
+}
+
+function deleteEntry(doc, entry) {
+	const kept = commentOf(doc, entry);
+	let { end } = entry;
+	// The only key above the first table was written with a blank line after it.
+	const alone = entry.header === -1 && entriesOf(doc, -1).length === 1;
+	if (!kept && alone && doc.headers.length) {
+		end = skip(/[ \t]*\r?\n/y, doc.text, end);
+	}
+	return cut(doc, entry.start, end, kept);
+}
+
+export function deleteToml(text, path, containers) {
+	const doc = scan(text);
+	const entry = findEntry(doc, path, true);
+	let next = entry ? deleteEntry(doc, entry) : text;
+	for (const table of containers.toReversed()) {
+		const now = scan(next);
+		const index = headerOf(now, table);
+		if (index === -1) continue;
+		if (entriesOf(now, index).length) break;
+		const header = now.headers[index];
+		const kept = commentOf(now, header);
+		const start = kept ? header.start : withBlankAbove(now, header.start);
+		next = cut(now, start, header.end, kept);
+	}
+	return checked(next);
+}
+
+// A table's header and its own lines, without its subtables or what follows its last key.
+function findTable(text, path) {
+	const doc = scan(text);
+	if (!walkTo(doc, path, false)) {
+		throw refusal(path, "something on the way to it is not a table");
+	}
+	const kind = doc.defs.get(idOf(path));
+	if (kind === "value" || kind === "array" || kind === "dotted") {
+		throw refusal(path, "it is not written as a table with its own header");
+	}
+	const index = headerOf(doc, path);
+	if (index === -1) return { doc, header: null };
+	const header = doc.headers[index];
+	const bodyEnd = entriesOf(doc, index).at(-1)?.end ?? header.end;
+	return { doc, header, bodyEnd };
+}
+
+export function tableText(text, path) {
+	const { header, bodyEnd } = findTable(text, path);
+	return header ? text.slice(header.end, bodyEnd) : null;
+}
+
+function bodyLines(path, body) {
+	if (scan(body).headers.length) {
+		throw refusal(path, "the new table holds a header of another one");
+	}
+	return body === "" ? [] : trimNewline(body).split(/\r?\n/);
+}
+
+export function replaceTable(text, path, body) {
+	const { doc, header, bodyEnd } = findTable(text, path);
+	if (body === null) {
+		if (!header) return text;
+		const kept = commentOf(doc, header);
+		const start = kept ? header.start : withBlankAbove(doc, header.start);
+		return checked(cut(doc, start, bodyEnd, kept));
+	}
+	const lines = bodyLines(path, body);
+	if (!header) return checked(appendTable(doc, path, lines));
+	let head = text.slice(0, header.end);
+	if (lines.length && !endsWithNewline(head)) head += doc.eol;
+	let next = head + lines.map((line) => line + doc.eol).join("");
+	if (bodyEnd === text.length && !endsWithNewline(text)) {
+		next = trimNewline(next);
+	}
+	return checked(next + text.slice(bodyEnd));
+}
