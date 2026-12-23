@@ -1,11 +1,11 @@
 // What a run records as chosen, so that what it cannot finish is ticked again, and what it takes
 // off that.
 import { installedAgents } from "./record.mjs";
-import { detectTargets, TARGETS } from "./targets.mjs";
+import { TARGETS } from "./targets.mjs";
 
 // `refused` are the parts whose CLI the user declined with an answer of their own.
-export function choiceOf(command, ctx, store, parts, selection, refused) {
-	const { targets, install, remove } = selection;
+export function choiceOf(command, store, parts, selection, refused) {
+	const { targets, unpicked, install, remove } = selection;
 	const add = {};
 	const drop = {};
 	const takeOff = (id, from) => {
@@ -22,22 +22,18 @@ export function choiceOf(command, ctx, store, parts, selection, refused) {
 		);
 		takeOff(part.id, gone);
 	}
-	// Only a list that was shown says what the user no longer wants, and only of the parts it was
-	// about: those on it, or the ones that --parts names. An extra part whose folder was not
-	// named is on none.
-	const listed = command.yes ? [] : parts.map(({ id }) => id);
-	const about = listed.filter((id) => command.parts?.includes(id) ?? true);
-	const unpicked = command.targets
-		? []
-		: detectTargets(ctx)
-				.map(({ id }) => id)
-				.filter((id) => !targets.includes(id));
-	// With --targets, a part is unticked for the named agents alone.
-	const unticked = command.targets ?? null;
-	for (const id of about) {
-		takeOff(id, install.includes(id) ? unpicked : unticked);
+	// An agent that was unticked goes from all that is chosen, parts that are not listed
+	// included, as it does from what is installed; with --parts, from the named ones.
+	for (const id of Object.keys(store.data.chosen)) {
+		if (command.parts?.includes(id) ?? true) takeOff(id, unpicked);
 	}
-	for (const id of remove.parts) takeOff(id, unticked);
+	// Only a list that was shown says which parts the user no longer wants. An extra part whose
+	// folder was not named is not on it.
+	const listed = command.yes || command.parts ? [] : parts;
+	// With --targets, a part is unticked for the named agents alone.
+	const from = command.targets ?? null;
+	for (const { id } of listed) if (!install.includes(id)) takeOff(id, from);
+	for (const id of remove.parts) takeOff(id, from);
 	for (const id of refused) takeOff(id, null);
 	return { add, drop, refused: [...refused] };
 }

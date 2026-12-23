@@ -208,7 +208,7 @@ test("only what a shown list was about is taken off what is chosen", async () =>
 	const cases = [
 		[[], false, {}, BOTH, BOTH],
 		[[], true, {}, BOTH, BOTH],
-		[[], false, claude, ["claude"], BOTH],
+		[[], false, claude, ["claude"], ["claude"]],
 		[[], true, claude, ["claude"], ["claude"]],
 		[[], false, onlySkills, [], BOTH],
 		[[], true, onlySkills, [], []],
@@ -244,12 +244,26 @@ test("only what a shown list was about is taken off what is chosen", async () =>
 	assert.deepEqual(wrote, [], "a run with nothing to remember writes nothing");
 });
 
-test("an agent stays unticked when only a part that is not listed was chosen for it", async () => {
+test("an unticked agent is taken off a chosen part that is not listed too", async () => {
 	const { s } = await waitingHome();
-	await runOk(s, [], { targets: ["claude"] });
-	assert.deepEqual(chosen(s)["my-extra"], BOTH);
-	const again = await unchanged(s, []);
-	assert.deepEqual(ticked(again, "targets"), ["claude"]);
+	const run = await runOk(s, [], { targets: ["claude"] });
+	assert.deepEqual(ticked(run, "targets"), BOTH);
+	assert.deepEqual(chosen(s)["my-extra"], ["claude"]);
 	await unchanged(s, ["--yes"]);
+	await unchanged(s, [...s.extra, "--yes"]);
 	assert.ok(items(s).every((item) => item.target === "claude"));
+});
+
+test("an agent that was not ticked stays chosen for a part that is not listed", async () => {
+	const s = waitingBox();
+	const choose = (parts, targets) =>
+		runOk(s, [...s.extra, "--parts", parts, "--targets", targets, "--yes"]);
+	await choose("fx-skills,my-extra", "claude");
+	await choose("my-extra", "codex");
+	assert.deepEqual(chosen(s), { "my-extra": BOTH });
+	const plain = await unchanged(s, []);
+	assert.deepEqual(ticked(plain, "targets"), ["claude"]);
+	assert.ok(!plain.asked.some((entry) => entry.type === "confirm"));
+	await unchanged(s, ["--yes"]);
+	assert.deepEqual(chosen(s), { "my-extra": BOTH });
 });

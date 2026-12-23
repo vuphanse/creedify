@@ -129,7 +129,7 @@ async function steps(command, ctx) {
 		installs: tools.installs,
 		older,
 	});
-	draft.choice = choiceOf(command, ctx, store, parts, selection, tools.refused);
+	draft.choice = choiceOf(command, store, parts, selection, tools.refused);
 	const plan = settle(draft, await ask(command, ctx, draft.questions));
 	ctx.onPlan?.(plan);
 

@@ -25,8 +25,8 @@ export function defaultTicks(store, detected, parts) {
 	const { chosen, knownParts } = store.data;
 	const wanted = new Set([
 		...recordedIds(store).flatMap((id) => installedAgents(store.data, id)),
-		// A part that is not loaded cannot be finished in this run, and unticking the agent does
-		// not take it off what is chosen.
+		// A part that is not loaded cannot be finished in this run, so its agents would only draw
+		// the other parts to them.
 		...parts.flatMap(({ id }) => chosen[id] ?? []),
 	]);
 	const ids = detected.map(({ id }) => id);
@@ -189,6 +189,10 @@ export async function chooseSelection(command, ctx, store, parts) {
 	const detected = detectTargets(ctx);
 	const ticks = defaultTicks(store, detected, parts);
 	const targets = await chooseTargets(command, ctx, detected, ticks);
+	// An agent that the list did not show ticked was not taken off by the user.
+	const unpicked = command.targets
+		? []
+		: ticks.targets.filter((id) => !targets.includes(id));
 	const install = await chooseParts(command, ctx, parts, store, ticks);
 	const asked = !command.yes && !command.parts && store.exists;
 	const declined = asked
@@ -200,5 +204,5 @@ export async function chooseSelection(command, ctx, store, parts) {
 		targets,
 		install,
 	});
-	return { selection: { targets, install, remove }, declined };
+	return { selection: { targets, unpicked, install, remove }, declined };
 }
