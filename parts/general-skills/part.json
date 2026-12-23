@@ -1,0 +1,14 @@
+{
+	"id": "general-skills",
+	"label": "General skills",
+	"description": "Skills for shaping work, debugging, planning, comments, docs and mobile design",
+	"skills": [
+		{ "from": "corpus", "name": "shaping-product-goals" },
+		{ "from": "corpus", "name": "shaping-specs" },
+		{ "from": "corpus", "name": "diagnosing-bugs" },
+		{ "from": "corpus", "name": "writing-implementation-plans" },
+		{ "from": "corpus", "name": "anti-slop-comments" },
+		{ "from": "corpus", "name": "repo-docs-maker" },
+		{ "from": "corpus", "name": "mobile-design" }
+	]
+}

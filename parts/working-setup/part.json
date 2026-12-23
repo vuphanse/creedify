@@ -1,0 +1,111 @@
+{
+	"id": "working-setup",
+	"label": "The author's working setup",
+	"description": "The author's own setup of rules and model settings, recommended because the skills were written to work with it",
+	"recommended": true,
+	"rendersRules": true,
+	"skills": [{ "from": "part", "name": "personal-preferences" }],
+	"settings": [
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["effortLevel"],
+			"value": "xhigh"
+		},
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["env", "CLAUDE_CODE_SUBAGENT_MODEL"],
+			"value": "opus"
+		},
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["modelSettings", "claude-fable-5-2", "effortLevel"],
+			"value": "high"
+		},
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["modelSettings", "claude-opus-5-6", "effortLevel"],
+			"value": "xhigh"
+		},
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["attribution", "commit"],
+			"value": ""
+		},
+		{
+			"target": "codex",
+			"file": "~/.codex/config.toml",
+			"path": ["model"],
+			"value": "gpt-6.3-astra"
+		},
+		{
+			"target": "codex",
+			"file": "~/.codex/config.toml",
+			"path": ["model_reasoning_effort"],
+			"value": "medium"
+		},
+		{
+			"target": "codex",
+			"file": "~/.codex/config.toml",
+			"path": ["personality"],
+			"value": "pragmatic"
+		},
+		{
+			"target": "codex",
+			"file": "~/.codex/config.toml",
+			"path": ["features", "multi_agent"],
+			"value": true
+		},
+		{
+			"target": "codex",
+			"file": "~/.codex/config.toml",
+			"path": ["features", "js_repl"],
+			"value": false
+		},
+		{
+			"target": "codex",
+			"file": "~/.codex/config.toml",
+			"path": ["approvals_reviewer"],
+			"value": "user"
+		}
+	],
+	"lists": [
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["permissions", "ask"],
+			"add": [
+				"Bash(git tag:*)",
+				"Bash(npm publish:*)",
+				"Bash(pnpm publish:*)",
+				"Bash(npm run release:*)",
+				"Bash(pnpm run release:*)",
+				"Bash(pnpm release:*)",
+				"Bash(bash scripts/release:*)",
+				"Bash(sh scripts/release:*)",
+				"Bash(./scripts/release:*)",
+				"Bash(scripts/release:*)",
+				"Bash(node scripts/release:*)"
+			]
+		}
+	],
+	"notes": [
+		{ "text": "These rules and settings are the author's own setup." },
+		{
+			"target": "claude",
+			"text": "Claude Code's default effort becomes xhigh, which raises usage."
+		},
+		{
+			"target": "codex",
+			"text": "The Codex model that is set depends on your plan; change it if yours does not include it."
+		},
+		{
+			"target": "antigravity",
+			"text": "Antigravity gets the rules and the skill; the model and effort settings are for Claude Code and Codex only."
+		}
+	]
+}

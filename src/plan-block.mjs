@@ -22,7 +22,13 @@ export function blockText(ctx, { order, records }, targets) {
 	const localFile = localPreferencesPath(ctx.home);
 	try {
 		return renderBody(
-			loadLayers({ repoRoot: ctx.repoRoot, localFile, partRules }),
+			// The local file's choice of profile is for the standalone render script only.
+			loadLayers({
+				repoRoot: ctx.repoRoot,
+				localFile,
+				profile: "personal",
+				partRules,
+			}),
 		);
 	} catch (error) {
 		if (!existsSync(localFile)) throw error;

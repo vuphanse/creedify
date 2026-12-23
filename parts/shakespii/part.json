@@ -1,0 +1,17 @@
+{
+	"id": "shakespii",
+	"label": "shakespii (skill linting and evals)",
+	"description": "The shakespii CLI, and the skills for writing and checking skills with it",
+	"needs": [{ "command": "bun", "hint": "get Bun from bun.sh" }],
+	"cli": {
+		"command": "shakespii",
+		"package": "shakespii",
+		"version": ["shakespii", "--version"],
+		"install": ["bun", "add", "-g", "shakespii"],
+		"uninstall": ["bun", "remove", "-g", "shakespii"]
+	},
+	"skills": [
+		{ "from": "corpus", "name": "authoring-skills" },
+		{ "from": "corpus", "name": "using-shakespii" }
+	]
+}

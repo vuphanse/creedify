@@ -284,7 +284,7 @@ export function declinedReason({ recorded, deleted, known, change }) {
 	const problem = recorded
 		? "you edited it since creedify installed it"
 		: "it differs from creedify's copy";
-	return `${problem}, so it was not touched; ${again}`;
+	return `${problem}, so it was skipped and not touched; ${again}`;
 }
 
 export const laterReason =

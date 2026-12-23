@@ -1,0 +1,14 @@
+{
+	"id": "phingoo",
+	"label": "Phingoo (desktop app skills)",
+	"description": "Two skills for agents that work with the Phingoo app, which you install yourself from phingoo.app",
+	"skills": [
+		{ "from": "part", "name": "phingoo-fix-review" },
+		{ "from": "part", "name": "phingoo-session-status" }
+	],
+	"notes": [
+		{
+			"text": "The Phingoo skills need the Phingoo app, from phingoo.app. The app registers its own MCP entry; creedify does not install the app or add that entry."
+		}
+	]
+}

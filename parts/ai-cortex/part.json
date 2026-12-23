@@ -1,0 +1,116 @@
+{
+	"id": "ai-cortex",
+	"label": "ai-cortex (project memory)",
+	"description": "The ai-cortex CLI, its MCP server for each agent, its hooks, and Claude Code's auto memory switched off",
+	"needs": [
+		{ "command": "npm", "hint": "get npm with Node from nodejs.org" },
+		{
+			"command": "claude",
+			"hint": "get Claude Code from claude.com/claude-code",
+			"target": "claude"
+		}
+	],
+	"cli": {
+		"command": "ai-cortex",
+		"package": "ai-cortex",
+		"version": ["ai-cortex", "--version"],
+		"install": ["npm", "install", "-g", "ai-cortex"],
+		"uninstall": ["npm", "uninstall", "-g", "ai-cortex"],
+		"minVersion": "0.20.0"
+	},
+	"settings": [
+		{
+			"target": "claude",
+			"file": "~/.claude/settings.json",
+			"path": ["autoMemoryEnabled"],
+			"value": false
+		},
+		{
+			"target": "antigravity",
+			"file": "~/.gemini/config/hooks.json",
+			"path": ["creedify-ai-cortex"],
+			"value": {
+				"SessionStart": [
+					{
+						"hooks": [
+							{
+								"type": "command",
+								"command": "node \"$HOME/.creedify/repo/scripts/antigravity-session-start.mjs\"",
+								"timeout": 15
+							}
+						]
+					}
+				]
+			}
+		}
+	],
+	"hooks": [
+		{
+			"event": "SessionStart",
+			"hook": {
+				"type": "command",
+				"command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"RULE: Before any ls/Bash/git codebase exploration, first load ai-cortex MCP tool schemas via ToolSearch with query \\\"select:mcp__ai-cortex__rehydrate_project,mcp__ai-cortex__suggest_files,mcp__ai-cortex__suggest_files_deep,mcp__ai-cortex__suggest_files_semantic,mcp__ai-cortex__blast_radius,mcp__ai-cortex__index_project,mcp__ai-cortex__recall_memory,mcp__ai-cortex__get_memory,mcp__ai-cortex__record_memory,mcp__ai-cortex__deprecate_memory,mcp__ai-cortex__confirm_memory\\\", then call mcp__ai-cortex__rehydrate_project for project orientation. Only fall back to ls/grep/rg after ai-cortex or when ai-cortex is insufficient.\"}}'",
+				"statusMessage": "Injecting ai-cortex reminder..."
+			}
+		},
+		{
+			"event": "SessionStart",
+			"matcher": "startup|resume|clear|compact",
+			"hook": {
+				"type": "command",
+				"command": "ai-cortex memory list-workflow-rules --format=hook",
+				"timeout": 10
+			}
+		},
+		{
+			"event": "PreToolUse",
+			"matcher": "Edit|Write|MultiEdit",
+			"hook": {
+				"type": "command",
+				"command": "ai-cortex memory surface-hook",
+				"timeout": 5
+			}
+		},
+		{
+			"event": "PreCompact",
+			"matcher": "",
+			"hook": { "type": "command", "command": "ai-cortex history capture" }
+		},
+		{
+			"event": "SessionEnd",
+			"matcher": "",
+			"hook": { "type": "command", "command": "ai-cortex history capture" }
+		}
+	],
+	"mcp": [
+		{
+			"target": "claude",
+			"name": "ai-cortex",
+			"entry": { "command": "ai-cortex", "args": ["mcp"] }
+		},
+		{
+			"target": "codex",
+			"name": "ai-cortex",
+			"entry": { "command": "ai-cortex", "args": ["mcp"] }
+		},
+		{
+			"target": "antigravity",
+			"name": "ai-cortex",
+			"entry": { "command": "ai-cortex", "args": ["mcp"] }
+		}
+	],
+	"rules": [
+		{
+			"id": "ai-cortex-before-grep",
+			"category": "codebase_search",
+			"rule": "Inside a repo, use ai-cortex for codebase search and file discovery before rg/grep. Use rg/grep afterwards for exact text matches, verification, or when ai-cortex falls short.",
+			"source": "shared-profile"
+		}
+	],
+	"notes": [
+		{
+			"target": "antigravity",
+			"text": "Antigravity gets only ai-cortex's session-start hook. It has no counterpart for the hook before edits (ai-cortex memory surface-hook) or for the history capture before compaction and at session end (ai-cortex history capture)."
+		}
+	]
+}
