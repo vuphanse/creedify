@@ -71,9 +71,13 @@ test("invalid JSON and a top level that is not an object are refused", () => {
 });
 
 test("a parse error does not quote the file", () => {
+	// Node's message for this input repeats it, which it does not for most syntax errors.
+	const text = '{"t": tk-ab}';
+	assert.throws(() => JSON.parse(text), /tk-ab/);
 	assert.throws(
-		() => parseJson('{"token": "tk-not-for-showing" oops}'),
-		(error) => !error.message.includes("tk-not-for-showing"),
+		() => parseJson(text),
+		(error) =>
+			error instanceof SettingsError && !error.message.includes("tk-ab"),
 	);
 });
 
