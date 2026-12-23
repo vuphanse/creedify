@@ -300,6 +300,18 @@ export function sandbox({
 			writeFileSync(file, JSON.stringify(part, null, "\t"));
 		},
 
+		// A part of creedify's own, listed last; or of an extra folder, when one is named.
+		addPart(definition, folder) {
+			copyParts();
+			const dir = join(folder ?? partsDir, definition.id);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(join(dir, "part.json"), JSON.stringify(definition));
+			if (folder) return;
+			const order = join(partsDir, "order.json");
+			const ids = JSON.parse(readFileSync(order, "utf8"));
+			writeFileSync(order, JSON.stringify([...ids, definition.id]));
+		},
+
 		context(overrides) {
 			return createContext({
 				home,

@@ -118,6 +118,7 @@ export function proposeSkill(
 	{ part, name, source, from, places },
 ) {
 	const { ctx, store } = world;
+	if (world.handled?.has(key)) return;
 	const recorded = recordedSkills(world, key);
 	const primary =
 		recorded.find((item) => places.some((p) => p.target === item.target)) ??

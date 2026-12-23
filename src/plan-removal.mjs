@@ -14,6 +14,7 @@ import {
 	sha,
 } from "./plan-item.mjs";
 import { realPlace } from "./plan-skills.mjs";
+import { installedAgents, recordedIds } from "./record.mjs";
 import {
 	alreadyBack,
 	backupGone,
@@ -274,12 +275,12 @@ function shared(ctx, out, changes, kind, keyOf) {
 
 // Two agents' skills folders can be one. It is left to the agent that still has it, and put
 // back a single time when the last one goes.
-function planSkills(ctx, out, changes, chosen) {
+function planSkills(ctx, out, changes, goes) {
 	const keyOf = ({ at }) => realPlace(ctx, at.place);
 	// A skill that another installed part also declares is freed here; that part's copy comes
 	// with its next install.
 	for (const group of shared(ctx, out, changes, "skill", keyOf)) {
-		const going = group.filter(({ item }) => chosen(item));
+		const going = group.filter(({ item }) => goes(item));
 		if (!going.length) continue;
 		if (going.length < group.length) {
 			out.changes.push(...going.map(quietly));
@@ -293,19 +294,18 @@ function planSkills(ctx, out, changes, chosen) {
 }
 
 // A block that stays loses the rules of the parts that go.
-function planRender(ctx, out, store, { parts, targets }, staying) {
+function planRender(ctx, out, store, drop, staying) {
 	const [first] = staying;
 	const agents = staying.map(({ target }) => target);
-	const readers = targets
-		? [...agents, ...targets.filter((id) => !agents.includes(id))]
-		: agents;
-	const rules = rulesOf(store.data.parts, parts, readers);
+	const rules = Object.entries(drop).flatMap(([id, from]) =>
+		rulesOf(store.data.parts, [id], from ? [...agents, ...from] : agents),
+	);
 	if (!rules.length) return;
 
 	const change = { ...first, op: "render", also: alsoOf(staying) };
 	change.seen = readState(ctx, change);
 	if (!change.seen.present) return;
-	const records = recordsWithout(store.data.parts, parts, targets);
+	const records = recordsWithout(store.data.parts, drop);
 	const order = store.data.knownParts;
 	const value = sha(blockText(ctx, { order, records }, agents));
 	const { item, seen } = change;
@@ -326,24 +326,29 @@ function planRender(ctx, out, store, { parts, targets }, staying) {
 	out.changes.push(change);
 }
 
-function planBlocks(ctx, out, store, changes, removal, chosen) {
+// `renders` are the agents whose block the run writes itself.
+function planBlocks(ctx, out, store, changes, { drop, goes, renders }) {
 	const keyOf = ({ at }) => guardPath(ctx, at.file);
 	for (const group of shared(ctx, out, changes, "block", keyOf)) {
-		const going = group.filter(({ item }) => chosen(item));
-		const staying = group.filter(({ item }) => !chosen(item));
+		const going = group.filter(({ item }) => goes(item));
+		const staying = group.filter(({ item }) => !goes(item));
 		const [first] = going.length ? going : staying;
 		guarded(out, first.item, () => {
-			if (!staying.length) {
+			const written = group.some(({ target }) => renders.has(target));
+			if (!staying.length && !written) {
 				planItem(ctx, out, { ...first, also: alsoOf(going) });
 				return;
 			}
 			out.changes.push(...going.map(quietly));
+			if (written) return;
 			try {
-				planRender(ctx, out, store, removal, staying);
+				planRender(ctx, out, store, drop, staying);
 			} catch (error) {
 				// Their rules are still in the block, and only their records can take them out.
 				out.held.push(
-					...removal.parts.filter((id) => store.data.parts[id]?.rules.length),
+					...Object.keys(drop).filter(
+						(id) => store.data.parts[id]?.rules.length,
+					),
 				);
 				throw error;
 			}
@@ -375,51 +380,77 @@ function planOwn(ctx, out, store) {
 	out.changes.push(change("erase", "state.json", {}));
 }
 
-export const recordedIds = ({ data }) => [
-	...new Set([
-		...Object.keys(data.parts),
-		...data.items.flatMap((item) => (item?.part ? [item.part] : [])),
-	]),
-];
-
 // What a report tells the user to run again, for the parts that were given by id.
 export const removeCommand = (ids) =>
 	["./install.sh remove", ...(ids ?? [])].join(" ");
 
+// What an install run removes: the items of the unticked parts, on the agents that `--targets`
+// names if it was given, and those on the unticked agents, of the parts that `--parts` names if
+// it was given. `drop` says which agents each part goes from: null for all.
+export function unticked(store, remove = {}) {
+	const { parts = [], targets = [], only = {} } = remove;
+	const inParts = (id) => !only.parts || only.parts.includes(id);
+	const inTargets = (id) => !only.targets || only.targets.includes(id);
+	const goes = (item) =>
+		(parts.includes(item?.part) && inTargets(item.target)) ||
+		(targets.includes(item?.target) && inParts(item.part));
+	const drop = {};
+	for (const id of recordedIds(store)) {
+		if (parts.includes(id) && !only.targets) {
+			drop[id] = null;
+			continue;
+		}
+		const from = installedAgents(store.data, id).filter(
+			(target) =>
+				(parts.includes(id) && inTargets(target)) ||
+				(targets.includes(target) && inParts(id)),
+		);
+		if (from.length) drop[id] = from;
+	}
+	return { goes, drop };
+}
+
 // The plan that undoes what the record lists: all of it for null, which takes creedify's own
-// files too, otherwise the items that match both of what is given.
+// files too. `choose` names parts or agents, or both, which an item must then match; an install
+// run gives `goes`, `drop`, `renders` and `command` instead.
 export function planRemoval(ctx, store, choose) {
 	const { parts: named = null, targets = null } = choose ?? {};
-	const parts = named ?? recordedIds(store);
-	const chosen = (item) =>
-		(!named || named.includes(item?.part)) &&
-		(!targets || targets.includes(item?.target));
+	const {
+		goes = (item) =>
+			(!named || named.includes(item?.part)) &&
+			(!targets || targets.includes(item?.target)),
+		drop = Object.fromEntries(
+			(named ?? recordedIds(store)).map((id) => [id, targets]),
+		),
+		renders = new Set(),
+		// Without names, `remove` would take everything, so targets alone point to the install.
+		command = choose && !named ? "./install.sh" : removeCommand(named),
+	} = choose ?? {};
 	const out = { changes: [], skipped: [], failed: [], held: [] };
 
 	// Newest first, so that what one item made for another is undone after it.
 	const located = [];
 	for (const item of store.data.items.toReversed()) {
 		const single = !["skill", "block"].includes(item?.kind);
-		if (single && !chosen(item)) continue;
-		// Unchosen ones are located only to see what they share with the chosen.
-		const heard = chosen(item) ? out : { failed: [] };
+		if (single && !goes(item)) continue;
+		// The others are located only to see what they share with those that go.
+		const heard = goes(item) ? out : { failed: [] };
 		guarded(heard, item, () => located.push(changeFor(ctx, item)));
 	}
 	for (const change of located) {
 		if (["skill", "block"].includes(change.item.kind)) continue;
 		guarded(out, change.item, () => planItem(ctx, out, change));
 	}
-	planSkills(ctx, out, located, chosen);
-	planBlocks(ctx, out, store, located, { parts, targets }, chosen);
+	planSkills(ctx, out, located, goes);
+	planBlocks(ctx, out, store, located, { drop, goes, renders });
 	if (!choose) planOwn(ctx, out, store);
 
+	const parts = Object.keys(drop);
 	// Block renders are of parts that stay, so their part is labelled too.
 	const groups = [...new Set([...parts, ...out.changes.map((c) => c.part)])]
 		.filter((id) => id !== "creedify")
 		.map((id) => ({ id, label: store.data.parts[id]?.label ?? id }));
 	const { held, ...found } = out;
-	// Without names, `remove` would take everything, so targets alone point back to the install.
-	const command = choose && !named ? "./install.sh" : removeCommand(named);
 	return {
 		...found,
 		questions: [],
@@ -427,6 +458,6 @@ export function planRemoval(ctx, store, choose) {
 		remember: [],
 		knownParts: store.data.knownParts,
 		parts: [],
-		removal: { parts, targets, groups, held, command },
+		removal: { drop, parts, groups, held, command },
 	};
 }

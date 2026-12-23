@@ -206,14 +206,18 @@ function dropNewFolders({ ctx, store }) {
 	}
 }
 
+const without = (drop, ids) =>
+	Object.fromEntries(Object.entries(drop).filter(([id]) => !ids.has(id)));
+
 // The records of the parts that are gone, and the commands that would uninstall their CLIs.
-function dropParts(store, { parts, targets }, broken) {
-	const after = recordsWithout(store.data.parts, parts, targets);
+// `installing` are the parts that the same run installs, which stay.
+function dropParts(store, { drop }, broken, installing) {
+	const after = recordsWithout(store.data.parts, without(drop, broken));
 	const gone = [];
-	for (const id of parts) {
+	for (const id of Object.keys(drop)) {
 		if (broken.has(id) || !after[id]) continue;
 		const left = store.data.items.some((item) => item?.part === id);
-		if (left || after[id].targets.length) {
+		if (left || installing.has(id) || after[id].targets.length) {
 			store.data.parts[id] = after[id];
 		} else {
 			gone.push(after[id]);
@@ -274,11 +278,7 @@ export async function applyRemoval(run, plan, { done, skipped, failed }) {
 	// The parts whose records stay as they are.
 	const staying = () => new Set([...broken, ...plan.removal.held]);
 	const records = () =>
-		recordsWithout(
-			store.data.parts,
-			plan.removal.parts.filter((id) => !staying().has(id)),
-			plan.removal.targets,
-		);
+		recordsWithout(store.data.parts, without(plan.removal.drop, staying()));
 	const ordered = [
 		...changes.filter((change) => !isOwn(change) && !isRender(change)),
 		// Written last, from the parts that are gone by then.
@@ -322,7 +322,8 @@ export async function applyRemoval(run, plan, { done, skipped, failed }) {
 	}
 	await letSignalsIn();
 	dropNewFolders(run);
-	const uninstall = dropParts(store, plan.removal, staying());
+	const installing = new Set(plan.parts.map(({ id }) => id));
+	const uninstall = dropParts(store, plan.removal, staying(), installing);
 	forgetAll(run, changes.filter(isOwn), done, skipped, failed);
 	return { notes, uninstall };
 }

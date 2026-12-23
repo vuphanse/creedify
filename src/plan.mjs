@@ -3,11 +3,13 @@ import { basename, dirname, join, resolve } from "node:path";
 import { realPath } from "./context.mjs";
 import { homeRelative, ownFolder } from "./files.mjs";
 import { matcherKey } from "./json-settings.mjs";
-import { legacyNote, proposeBlock } from "./plan-block.mjs";
+import { legacyNote, proposeBlock, recordsWithout } from "./plan-block.mjs";
 import { emptyOut, proposeItem, readState, reasonOf } from "./plan-item.mjs";
+import { planRemoval, unticked } from "./plan-removal.mjs";
 import {
 	proposeSkill,
 	rank,
+	realPlace,
 	skillNames,
 	skillSources,
 } from "./plan-skills.mjs";
@@ -227,6 +229,7 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 	}
 
 	const notes = [];
+	const renders = new Set();
 	const renderers = parts.filter(
 		(part) =>
 			part.rendersRules &&
@@ -240,6 +243,7 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 		);
 		try {
 			proposeBlock(world, planned.get(part.id), part, targets, records);
+			for (const target of targets) renders.add(target);
 			if (targets.includes("codex")) notes.push(...legacyNote(ctx));
 		} catch (error) {
 			failed.set(part.id, reasonOf(error));
@@ -250,7 +254,39 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 	for (const id of planned.keys()) {
 		if (isOut(id)) planned.delete(id);
 	}
-	return { planned, records, notes, renderers, sources: skills.places };
+	return {
+		planned,
+		records,
+		notes,
+		renderers,
+		renders,
+		sources: skills.places,
+	};
+}
+
+// The places of recorded skills that every agent's record gives up, which the removal handles.
+function givenUp(ctx, store, goes) {
+	const places = new Map();
+	for (const item of store.data.items) {
+		if (item?.kind !== "skill") continue;
+		try {
+			const place = realPlace(ctx, join(ctx.home, item.location));
+			places.set(place, (places.get(place) ?? true) && goes(item));
+		} catch {
+			// The removal says what is wrong with a record that names no such place.
+		}
+	}
+	return new Set([...places].filter(([, all]) => all).map(([place]) => place));
+}
+
+// The record as it is once the items that go are gone.
+function recordAfter(store, { goes, drop }) {
+	const data = {
+		...store.data,
+		parts: recordsWithout(store.data.parts, drop),
+		items: store.data.items.filter((item) => !goes(item)),
+	};
+	return { data };
 }
 
 // The installs of the parts that are still in the plan, each among the changes of the first.
@@ -288,7 +324,15 @@ export function makePlan({
 	const chosen = applyOrder(
 		parts.filter((part) => selection.install.includes(part.id)),
 	);
-	const world = { ctx, store, parts, corpus, bundles };
+	const gone = unticked(store, selection.remove);
+	const world = {
+		ctx,
+		store: recordAfter(store, gone),
+		parts,
+		corpus,
+		bundles,
+		handled: givenUp(ctx, store, gone.goes),
+	};
 	const failed = new Map();
 	const skippedParts = new Map(unmet);
 	for (const part of chosen) {
@@ -307,8 +351,16 @@ export function makePlan({
 		failures = failed.size;
 		result = draft(world, { chosen, selection, failed, skippedParts });
 	} while (failed.size !== failures);
-	const { planned, records, notes, renderers, sources } = result;
+	const { planned, records, notes, renderers, renders, sources } = result;
 	addInstalls(planned, installs);
+	const removal =
+		Object.keys(gone.drop).length || store.data.items.some(gone.goes)
+			? planRemoval(ctx, store, {
+					...gone,
+					renders,
+					command: "./install.sh",
+				})
+			: null;
 
 	for (const part of chosen) {
 		const reasons = failed.has(part.id) ? failed : skippedParts;
@@ -354,8 +406,14 @@ export function makePlan({
 	const later = (part) => Boolean(part.skillCommand) && installing.has(part.id);
 	return {
 		...all,
+		changes: [...(removal?.changes ?? []), ...all.changes],
+		skipped: [...(removal?.skipped ?? []), ...all.skipped],
 		notes,
-		failed: [...failed].map(([part, reason]) => ({ part, reason })),
+		failed: [
+			...(removal?.failed ?? []),
+			...[...failed].map(([part, reason]) => ({ part, reason })),
+		],
+		...(removal && { removal: removal.removal }),
 		remember: [],
 		knownParts: parts.map((part) => part.id),
 		parts: applyOrder(listed).map((part) => ({
@@ -400,9 +458,11 @@ export function settle(plan, answers) {
 		skipped.push({ part, what: whatOf(change), why });
 		if (kept && !known) remember.push(kept);
 	}
-	// An install that parts share changes all of them.
+	// An install that parts share changes all of them. A part's notes are about what it adds.
 	const changing = new Set(
-		changes.flatMap((change) => change.parts ?? [change.part]),
+		changes
+			.filter((change) => !change.removal)
+			.flatMap((change) => change.parts ?? [change.part]),
 	);
 	return {
 		...plan,

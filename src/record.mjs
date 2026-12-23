@@ -42,6 +42,23 @@ const emptyRecord = () => ({
 	commands: [],
 });
 
+// Every part the record says anything of.
+export const recordedIds = ({ data }) => [
+	...new Set([
+		...Object.keys(data.parts),
+		...data.items.flatMap((item) => (item?.part ? [item.part] : [])),
+	]),
+];
+
+// The agents a part is installed on: those it was done on, and those it has items for, which a
+// part that failed half way can have without the other.
+export const installedAgents = ({ parts, items }, id) => [
+	...new Set([
+		...(parts[id]?.targets ?? []),
+		...items.flatMap((item) => (item?.part === id ? [item.target] : [])),
+	]),
+];
+
 const stateFile = (ctx) => join(ownFolder(ctx), "state.json");
 
 function readOptional(path) {

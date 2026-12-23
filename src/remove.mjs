@@ -1,15 +1,18 @@
 // The `remove` command.
 import { applyPlan } from "./apply.mjs";
-import { confirmed, runCommand, SelectionError } from "./install.mjs";
-import { planRemoval, recordedIds, removeCommand } from "./plan-removal.mjs";
-import { openRecord, reopenRecord, withLock } from "./record.mjs";
+import { confirmed, runCommand } from "./install.mjs";
+import { planRemoval, removeCommand } from "./plan-removal.mjs";
+import {
+	installedAgents,
+	openRecord,
+	recordedIds,
+	reopenRecord,
+	withLock,
+} from "./record.mjs";
 import { previewText, removalReport, reportText } from "./report.mjs";
+import { SelectionError } from "./selection.mjs";
 
 export { planRemoval } from "./plan-removal.mjs";
-
-const isInstalled = (store, id) =>
-	store.data.parts[id]?.targets.length > 0 ||
-	store.data.items.some((item) => item?.part === id);
 
 // What `planRemoval` is to be given for the named parts, or undefined when none of them is
 // installed.
@@ -35,7 +38,7 @@ function chooseNamed(ctx, store, named) {
 		const dependants = rest.filter(
 			(other) =>
 				store.data.parts[other]?.requires.includes(id) &&
-				isInstalled(store, other),
+				installedAgents(store.data, other).length,
 		);
 		if (dependants.length) {
 			const all = [...parts, ...dependants].join(",");

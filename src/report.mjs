@@ -220,13 +220,14 @@ const section = (title, lines) => (lines.length ? [title, ...lines] : []);
 export function previewText(plan) {
 	// Parts that are removed may have nothing left but their record.
 	if (!plan.changes.length && !plan.removal?.parts.length) return NOTHING;
-	const parts = new Map(
-		[
-			{ id: "creedify", label: "creedify itself" },
-			...plan.parts,
-			...(plan.removal?.groups ?? []),
-		].map((part) => [part.id, part.label]),
-	);
+	const parts = new Map([["creedify", "creedify itself"]]);
+	// A removal knows a part only by its record, which a part of this run may not have yet.
+	for (const { id, label } of [
+		...plan.parts,
+		...(plan.removal?.groups ?? []),
+	]) {
+		if (!parts.has(id)) parts.set(id, label);
+	}
 	const groups = [...parts].flatMap(([id, label]) => {
 		const changes = plan.changes.filter(
 			(change) => change.part === id && !change.quiet,

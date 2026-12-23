@@ -10,10 +10,11 @@ import {
 } from "./preferences/layers.mjs";
 import { TARGETS } from "./targets.mjs";
 
-// The records as they are once these parts are gone from these agents, or from all for null.
-export function recordsWithout(records, parts, targets) {
+// The records as they are once each part of `drop` is gone from the agents it gives, or from all
+// for null.
+export function recordsWithout(records, drop) {
 	const left = { ...records };
-	for (const id of parts) {
+	for (const [id, targets] of Object.entries(drop)) {
 		if (!left[id]) continue;
 		const kept = targets
 			? left[id].targets.filter((target) => !targets.includes(target))
