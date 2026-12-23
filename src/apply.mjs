@@ -87,7 +87,7 @@ function blockAtItsTurn({ ctx, store, plan }, change) {
 	const records = { ...store.data.parts, [own.id]: own.record };
 	const body = blockText(
 		ctx,
-		{ order: plan.knownParts, records },
+		{ order: store.data.knownParts, records },
 		itemsOf(change).map((item) => item.target),
 	);
 	const value = sha(body);
@@ -151,8 +151,9 @@ function recordRun(store, plan) {
 		const { targets = [], rules = [] } = store.data.parts[id] ?? {};
 		store.data.parts[id] = { ...record, targets, rules };
 	}
+	// The loaded parts in list order, then those that were not: the order of the rules.
 	store.data.knownParts = [
-		...new Set([...store.data.knownParts, ...plan.knownParts]),
+		...new Set([...plan.knownParts, ...store.data.knownParts]),
 	];
 	store.data.kept = store.data.kept.filter(
 		(kept) => !plan.forget?.some((gone) => isDeepStrictEqual(gone, kept)),

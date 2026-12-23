@@ -413,8 +413,10 @@ test("a block that fails for one agent does not count its part as installed", as
 		...["--parts", "fx-skills"],
 		...["--targets", "claude", "--yes"],
 	]);
-	assert.match(other.out, /rules of Fixture skills.*not installed/);
-	assert.deepEqual(under(s.snapshot(), BLOCK), claudeBlock);
+	// The block is in place for Claude Code, so the rules go into it.
+	assert.doesNotMatch(other.out, /not installed/);
+	assert.notDeepEqual(under(s.snapshot(), BLOCK), claudeBlock);
+	assert.deepEqual(rulesIn(s, BLOCK), ["from-skills"]);
 
 	const again = await s.run([...both, "--yes"]);
 	assert.equal(again.code, 0, again.out);

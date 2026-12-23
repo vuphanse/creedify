@@ -342,6 +342,12 @@ export function staysNote({ prior, origin }) {
 export const alreadyBack = ({ missing }) =>
 	`your entry is back, without ${missing.join(", ")}; the kept copy of it is dropped`;
 
+export const blockEdited = (file) =>
+	`${file}: the rules block was edited by hand, so it was left as it is; run ./install.sh to settle it`;
+
+export const blockMissing = (file) =>
+	`${file}: the rules block is no longer there, so nothing was written; run ./install.sh to settle it`;
+
 export const broughtBack = "the next ./install.sh brings the corpus copy";
 
 export const backupGone = (path) =>

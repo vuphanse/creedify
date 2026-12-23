@@ -59,6 +59,20 @@ export const installedAgents = ({ parts, items }, id) => [
 	]),
 ];
 
+// The part records with every agent on which a part's own block stands. A run that failed for
+// one agent leaves the part unrecorded on the others too.
+export function withBlockAgents({ parts, items }) {
+	const records = { ...parts };
+	for (const { kind, part, target } of items.filter(Boolean)) {
+		const record = records[part];
+		if (kind !== "block" || !record || record.targets.includes(target)) {
+			continue;
+		}
+		records[part] = { ...record, targets: [...record.targets, target] };
+	}
+	return records;
+}
+
 const stateFile = (ctx) => join(ownFolder(ctx), "state.json");
 
 function readOptional(path) {

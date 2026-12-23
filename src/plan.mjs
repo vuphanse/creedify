@@ -6,6 +6,7 @@ import { ownFolder } from "./files.mjs";
 import { legacyNote, proposeBlock, recordsWithout } from "./plan-block.mjs";
 import { emptyOut, proposeItem, readState, reasonOf } from "./plan-item.mjs";
 import { planRemoval, recordedHeir, unticked } from "./plan-removal.mjs";
+import { installedAgents, withBlockAgents } from "./record.mjs";
 import {
 	proposeSkill,
 	rank,
@@ -106,15 +107,18 @@ const hasSkill = (store, name, target) =>
 	);
 
 // Recorded parts that this run did not choose, cut down to the skills they can supply in place
-// of a later part that dropped out. What is recorded to any part is left alone.
+// of a later part that dropped out. A skill counts as that part's when it declares it, its CLI
+// listed it in this run or it is recorded to it. What is recorded to any part is left alone.
 function standIns(world, chosen, dropped, targets) {
 	const { store, parts } = world;
 	if (!dropped.length) return [];
-	const names = new Set(
-		dropped.flatMap((part) => [...skillNames(world, part)]),
-	);
-	// What a CLI would have written is not known when it could not be run.
-	const unknown = dropped.some((part) => part.skillCommand);
+	const ids = new Set(dropped.map((part) => part.id));
+	const names = new Set([
+		...dropped.flatMap((part) => [...skillNames(world, part)]),
+		...store.data.items
+			.filter((item) => item.kind === "skill" && ids.has(item.part))
+			.map((item) => basename(item.location)),
+	]);
 	const last = Math.max(...dropped.map((part) => rank(world, part.id)));
 	return parts.flatMap((part) => {
 		const record = store.data.parts[part.id];
@@ -122,7 +126,7 @@ function standIns(world, chosen, dropped, targets) {
 			return [];
 		}
 		const skills = part.skills.flatMap((skill) => {
-			if (!unknown && !names.has(skill.name)) return [];
+			if (!names.has(skill.name)) return [];
 			const missing = skill.targets.filter(
 				(id) =>
 					targets.includes(id) &&
@@ -194,7 +198,7 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 	dropDependants();
 
 	// The records of the parts as they will be when no change fails.
-	const records = { ...store.data.parts };
+	const records = withBlockAgents(store.data);
 	for (const part of chosen) {
 		if (isOut(part.id)) continue;
 		records[part.id] = partRecord(store, part, targetsOf(part));
@@ -202,16 +206,17 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 
 	const notes = [];
 	const renders = new Set();
+	const installedOn = ({ id }) =>
+		installedAgents({ parts: records, items: store.data.items }, id);
 	const renderers = parts.filter(
 		(part) =>
-			part.rendersRules &&
-			(planned.has(part.id) || records[part.id]?.targets.length),
+			part.rendersRules && (planned.has(part.id) || installedOn(part).length),
 	);
 	for (const part of renderers) {
 		if (isOut(part.id)) continue;
 		if (!planned.has(part.id)) planned.set(part.id, emptyOut());
 		const targets = targetsOf(part).filter((id) =>
-			records[part.id].targets.includes(id),
+			installedOn(part).includes(id),
 		);
 		try {
 			proposeBlock(world, planned.get(part.id), part, targets, records);
@@ -259,6 +264,21 @@ function undeclared(ctx, store, parts, targets, bundles) {
 			if (!part || !targets.includes(item.target)) return false;
 			return !declares(ctx, part, item, bundles.get(part.id)?.skills);
 		}),
+	);
+}
+
+// Whether a run that was cut off put a part on an agent and never got to record it.
+function finishedUnrecorded(store, left, id, record) {
+	const earlier = store.data.parts[id];
+	return Boolean(
+		earlier &&
+		record?.targets.some(
+			(target) =>
+				!earlier.targets.includes(target) &&
+				left.data.items.some(
+					(item) => item?.part === id && item.target === target,
+				),
+		),
 	);
 }
 
@@ -343,6 +363,9 @@ export function makePlan({
 		result = draft(world, { chosen, selection, failed, skippedParts });
 	} while (failed.size !== failures);
 	const { planned, records, notes, renderers, renders, sources } = result;
+	const unfinished = [...planned.keys()].some((id) =>
+		finishedUnrecorded(store, world.store, id, records[id]),
+	);
 	addInstalls(planned, installs);
 	// A part that failed keeps what it has.
 	const removed = (item) =>
@@ -376,13 +399,23 @@ export function makePlan({
 
 	const all = emptyOut();
 	const renderer = parts.find((part) => part.rendersRules);
-	if (renderer && !renderers.length) {
+	if (renderer && !failed.has(renderer.id)) {
+		const reached = [
+			...renders,
+			...installedAgents(world.store.data, renderer.id),
+		];
 		for (const part of chosen) {
 			if (!part.rules.length || !planned.has(part.id)) continue;
+			const missing = selection.targets.filter(
+				(id) => part.targets.includes(id) && !reached.includes(id),
+			);
+			if (!missing.length) continue;
+			const names = missing.map((id) => targetOf(id).label).join(", ");
+			const where = renderers.length ? ` on ${names}` : "";
 			all.skipped.push({
 				part: part.id,
 				what: `the rules of ${part.label}`,
-				why: `they go into the block of "${renderer.label}", which is not installed`,
+				why: `they go into the block of "${renderer.label}", which is not installed${where}`,
 			});
 		}
 	}
@@ -420,6 +453,7 @@ export function makePlan({
 		],
 		...(removal && { removal: removal.removal }),
 		remember: [],
+		unfinished,
 		forget: [...world.stale, ...staleAnswers(ctx, store, parts)],
 		knownParts: parts.map((part) => part.id),
 		parts: applyOrder(listed).map((part) => ({

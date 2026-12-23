@@ -92,8 +92,9 @@ async function steps(command, ctx) {
 
 	ctx.out(previewText(plan));
 	// What changes the machine, or takes something off the record.
-	const changes =
+	const altered =
 		plan.changes.length > 0 || Boolean(plan.removal?.parts.length);
+	const changes = altered || plan.unfinished;
 	// Without changes the preview says nothing about what was left out.
 	if (!changes) {
 		const left = reportText({ ...plan, done: [] });
@@ -102,7 +103,9 @@ async function steps(command, ctx) {
 	}
 	const nothing = !changes && !plan.remember.length && !declined.length;
 	if (nothing || command.dryRun) return exitCode(plan);
-	const question = changes ? "Apply these changes?" : "Remember these answers?";
+	let question = "Remember these answers?";
+	if (changes) question = "Bring the record up to date?";
+	if (altered) question = "Apply these changes?";
 	if (!(await confirmed(command, ctx, question))) return exitCode(plan);
 
 	const result = await withLock(ctx, async () => {

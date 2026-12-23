@@ -15,7 +15,7 @@ import {
 	sha,
 } from "./plan-item.mjs";
 import { realPlace } from "./plan-skills.mjs";
-import { installedAgents, recordedIds } from "./record.mjs";
+import { installedAgents, recordedIds, withBlockAgents } from "./record.mjs";
 import {
 	alreadyBack,
 	backupGone,
@@ -385,7 +385,7 @@ function planRender(ctx, out, store, drop, staying) {
 	const change = { ...first, op: "render", also: alsoOf(staying) };
 	change.seen = readState(ctx, change);
 	if (!change.seen.present) return;
-	const records = recordsWithout(store.data.parts, drop);
+	const records = recordsWithout(withBlockAgents(store.data), drop);
 	const order = store.data.knownParts;
 	const value = sha(blockText(ctx, { order, records }, agents));
 	const { item, seen } = change;

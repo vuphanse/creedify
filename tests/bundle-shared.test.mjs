@@ -111,20 +111,33 @@ test("a shared skill of the user's own survives an install in the run", async ()
 
 test("a recorded earlier part supplies what a part of this run cannot", async () => {
 	const s = sandbox({ parts: "fixture-cli" });
+	await s.run(["--parts", "fx-plain", "--targets", "claude,codex", "--yes"]);
+	await s.run(["--parts", "fx-bundle", "--targets", "claude", "--yes"]);
+	s.editPart("fx-plain", (part) =>
+		part.skills.push({ from: "corpus", name: SHARED }),
+	);
+	s.whisper.failAfterWrite = true;
+	const bundle = ["--parts", "fx-bundle", "--targets", "claude,codex", "--yes"];
+	const r = await s.run(bundle);
+	assert.equal(r.code, 1, r.out);
+	// Recorded to the part that failed, so it is known to be that part's.
+	assert.equal(
+		s.read(`.codex/skills/${SHARED}/SKILL.md`),
+		corpusSkill(s, SHARED),
+	);
+});
+
+test("a skill not known to be the failed part's is left alone", async () => {
+	const s = sandbox({ parts: "fixture-cli" });
 	await s.run(["--parts", "fx-plain", "--targets", "claude", "--yes"]);
 	s.editPart("fx-plain", (part) =>
 		part.skills.push({ from: "corpus", name: SHARED }),
 	);
 	s.whisper.failAfterWrite = true;
-	const r = await s.run([
-		"--parts",
-		"fx-bundle",
-		"--targets",
-		"claude",
-		"--yes",
-	]);
+	const bundle = ["--parts", "fx-bundle", "--targets", "claude", "--yes"];
+	const r = await s.run(bundle);
 	assert.equal(r.code, 1, r.out);
-	fromCorpus(s);
+	assert.ok(!s.exists(FILE));
 });
 
 test("skills that no part supplies are named with the part that dropped out", async () => {

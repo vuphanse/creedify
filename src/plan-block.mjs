@@ -34,14 +34,14 @@ export const rulesOf = (records, parts, targets) =>
 
 // The block for agents that read one instruction file, from the rules of the parts whose records
 // name one of them: in the order of the list, then those no longer listed.
-export function blockText(ctx, { order, records }, targets) {
+export function blockText(ctx, { order, records, localFile: given }, targets) {
 	const ids = [...new Set([...order, ...Object.keys(records)])];
 	const partRules = ids.flatMap((id) =>
 		targets.some((target) => records[id]?.targets.includes(target))
 			? records[id].rules
 			: [],
 	);
-	const localFile = localPreferencesPath(ctx.home);
+	const localFile = localPreferencesPath(ctx.home, given);
 	try {
 		return renderBody(
 			// The local file's choice of profile is for the standalone render script only.
@@ -62,8 +62,11 @@ export function blockText(ctx, { order, records }, targets) {
 }
 
 export function proposeBlock(world, out, part, targets, records) {
-	const { ctx, parts } = world;
-	const order = parts.map(({ id }) => id);
+	const { ctx, parts, store } = world;
+	// Parts that are not loaded come after, as they do when the block is written without them.
+	const order = [
+		...new Set([...parts.map(({ id }) => id), ...store.data.knownParts]),
+	];
 	// Instruction files that are one file, by a link, take one block.
 	const places = new Map();
 	for (const target of targets) {

@@ -30,6 +30,7 @@ import {
 import { keepEntry, restoreEntry } from "./mcp.mjs";
 import { recordsWithout } from "./plan-block.mjs";
 import { blockText, reasonOf, sha } from "./plan.mjs";
+import { withBlockAgents } from "./record.mjs";
 import { removeBlock, writeBlock } from "./preferences/block.mjs";
 import {
 	doneText,
@@ -294,7 +295,10 @@ export async function applyRemoval(run, plan, { done, skipped, failed }) {
 	// The parts whose records stay as they are.
 	const staying = () => new Set([...broken, ...plan.removal.held]);
 	const records = () =>
-		recordsWithout(store.data.parts, without(plan.removal.drop, staying()));
+		recordsWithout(
+			withBlockAgents(store.data),
+			without(plan.removal.drop, staying()),
+		);
 	const ordered = [
 		...changes.filter((change) => !isOwn(change) && !isRender(change)),
 		// Written last, from the parts that are gone by then.

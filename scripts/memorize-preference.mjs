@@ -2,12 +2,16 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import { createContext } from "../src/context.mjs";
+import { renderInstalled } from "../src/preferences/installed.mjs";
 import {
 	getHomeDir,
 	localPreferencesPath,
 	normalizePreferences,
 	readJson,
 } from "../src/preferences/layers.mjs";
+import { openRecord, withLock } from "../src/record.mjs";
+import { settleInterrupted } from "../src/settle.mjs";
 
 const KIND_TO_KEY = {
 	hard: "hard",
@@ -98,10 +102,38 @@ mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
 writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
 console.log(`Added ${kind}: ${nextEntry.id}`);
 
-const renderScript = join(import.meta.dirname, "render-preferences.mjs");
-const renderArgs = ["--home", homeDir, "--local-file", file];
-// The render script reports its own failures, so only its exit code is passed on.
-const render = spawnSync(process.execPath, [renderScript, ...renderArgs], {
-	stdio: "inherit",
+const ctx = createContext({
+	home: homeDir,
+	env: process.env,
+	repoRoot: join(import.meta.dirname, ".."),
 });
-process.exitCode = render.status ?? 1;
+
+// Once creedify has installed the block, only the agents it was installed for get it.
+async function renderBlocks() {
+	const hasBlock = (store) =>
+		store.data.items.some((item) => item?.kind === "block");
+	if (!hasBlock(openRecord(ctx))) return false;
+	await withLock(ctx, async () => {
+		const store = openRecord(ctx);
+		settleInterrupted(ctx, store);
+		for (const target of renderInstalled(ctx, store, { localFile: file })) {
+			console.log(`Updated the rules block for ${target}`);
+		}
+	});
+	return true;
+}
+
+try {
+	if (!(await renderBlocks())) {
+		const renderScript = join(import.meta.dirname, "render-preferences.mjs");
+		const renderArgs = ["--home", homeDir, "--local-file", file];
+		// The render script reports its own failures, so only its exit code is passed on.
+		const render = spawnSync(process.execPath, [renderScript, ...renderArgs], {
+			stdio: "inherit",
+		});
+		process.exitCode = render.status ?? 1;
+	}
+} catch (error) {
+	console.error(`The preference is saved. ${error.message}`);
+	process.exitCode = 1;
+}
