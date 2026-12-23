@@ -8,27 +8,39 @@ import {
 	unsupported,
 } from "./box.mjs";
 
-// The released command drops keys it does not know and gives a stdio entry an empty argument list.
+const REMOTE = ["type", "url", "headers", "timeout"];
+// The fields the released command (2.1.354) stores for each type; it drops every other.
+const STORED = {
+	stdio: ["type", "command", "args", "env", "timeout", "alwaysLoad"],
+	http: [...REMOTE, "headersHelper", "oauth", "alwaysLoad", "discoveryCache"],
+	sse: REMOTE,
+	ws: REMOTE,
+};
+
+// Null for an entry the command would not take.
 function stored(entry) {
-	const { type, command, args, env, url, headers } = entry;
-	if (url) return { type, url, ...(headers && { headers }) };
-	return {
-		...(type && { type }),
-		command,
-		args: args ?? [],
-		...(env && { env }),
-	};
+	const given = entry.type ?? "stdio";
+	const type = given === "streamable-http" ? "http" : given;
+	if (!Object.hasOwn(STORED, type)) return null;
+	if (!(type === "stdio" ? entry.command : entry.url)) return null;
+	const kept = Object.fromEntries(
+		Object.entries(entry).filter(([field]) => STORED[type].includes(field)),
+	);
+	if (entry.type !== undefined) kept.type = type;
+	if (type === "stdio") kept.args ??= [];
+	return kept;
 }
 
 function readEntry(text, fromStdin) {
-	if (!fromStdin) return JSON.parse(text);
-	if (process.env.CLAUDECODE) {
+	if (fromStdin && process.env.CLAUDECODE) {
 		fail(
 			"Reading the JSON from stdin is refused inside a Claude Code session, because its permission prompt would not show the server. Run the command outside the session.",
 		);
 		return null;
 	}
-	return JSON.parse(text);
+	const entry = stored(JSON.parse(text));
+	if (!entry) fail("Invalid MCP server configuration");
+	return entry;
 }
 
 // What the record held when the command was called.
@@ -58,22 +70,24 @@ export default function claude(args, root) {
 
 	const fromStdin = json === "-";
 	const given = add && (fromStdin ? readFileSync(0, "utf8") : json);
-	// "{json}" in the message stands for what was received, as a command might echo it.
+	const file = join(process.env.HOME, ".claude.json");
 	const failure = readSettings(root).claudeFailures?.[call];
-	if (failure !== undefined) {
-		return fail(failure.replace("{json}", given || ""));
+	if (failure) {
+		// "{json}" in the message stands for what was received, as a command might echo it.
+		fail(failure.message.replace("{json}", given || ""));
+		if (failure.breaks) writeFileSync(file, "{");
+		if (!failure.applies) return;
 	}
 
-	const file = join(process.env.HOME, ".claude.json");
 	const config = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
 	const servers = (config.mcpServers ??= {});
 	if (add) {
 		if (name in servers) {
 			return fail(`MCP server ${name} already exists in user config`);
 		}
-		const entry = readEntry(given, fromStdin);
+		const entry = readEntry(given, fromStdin && !failure);
 		if (!entry) return;
-		servers[name] = stored(entry);
+		servers[name] = entry;
 	} else {
 		if (!(name in servers)) {
 			return fail(`No MCP server named "${name}" in user scope`);

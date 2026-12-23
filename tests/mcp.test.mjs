@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { parse } from "smol-toml";
 import { createBackup } from "../src/files.mjs";
 import {
+	claudeWouldDrop,
 	differingFields,
 	McpError,
 	readEntry,
@@ -76,6 +77,7 @@ test("sameEntry ignores defaults only", () => {
 	assert.ok(sameEntry(HTTP, { ...HTTP, headers: {} }));
 	assert.ok(sameEntry(HTTP, { serverUrl: HTTP.url }));
 	assert.ok(sameEntry({ entry: full, text: "" }, { command: "a" }));
+	assert.ok(sameEntry(HTTP, { ...HTTP, type: "streamable-http" }));
 
 	const base = { command: "a", args: ["x"], env: { A: "1" } };
 	for (const [other, fields] of [
@@ -182,9 +184,9 @@ test("a refused claude command surfaces its message", () => {
 test("a failed replacement puts the earlier entry back", () => {
 	const { s, write, items } = box();
 	claudeFile(s, { x: THEIRS });
-	s.claude.fail(2, "boom: {json}");
+	s.claude.fail(2, "boom\n{json}");
 	const message = thrown(() => write("claude", "x", OURS));
-	assert.match(message, /boom: \{/);
+	assert.match(message, /boom/);
 	assert.match(message, /was put back/);
 	assert.deepEqual(servers(s).x, THEIRS);
 	assert.equal(argsOf(s)[2].at(-1), "-");
@@ -197,7 +199,7 @@ test("a failed put-back says where the earlier entry is kept", () => {
 	claudeFile(s, { x: THEIRS });
 	s.claude.fail(2, "first failure");
 	// The put-back echoes what it was given, token and all.
-	s.claude.fail(3, "second failure on {json}");
+	s.claude.fail(3, "second failure on\n{json}");
 	const message = thrown(() => write("claude", "x", OURS));
 	assert.match(message, /first failure/);
 	assert.match(message, /second failure on/);
@@ -215,7 +217,10 @@ test("a failed put-back says where the earlier entry is kept", () => {
 	s.clearCalls();
 	s.claude.fail(1, "still failing");
 	s.claude.fail(2, "unused");
-	assert.throws(() => write("claude", "x", OURS), /still failing/);
+	const retry = thrown(() => write("claude", "x", OURS));
+	assert.match(retry, /still failing/);
+	assert.match(retry, /state\.json \(this item's "before"\)/);
+	assert.match(retry, /claude mcp add-json -s user x -/);
 	assert.deepEqual(items()[0].before, earlier);
 	assert.deepEqual(items()[0].prior, earlier);
 });
@@ -242,15 +247,218 @@ test("our own earlier entry is put back as an argument", () => {
 	assert.equal(argsOf(s)[2].at(-1), JSON.stringify(OURS));
 });
 
-test("a change claude did not store as asked is an error naming the fields", () => {
+const found = (value) => ({ present: true, value });
+// Claude Code does not store `cwd`, so no command can bring this one back whole.
+const WITH_CWD = { ...THEIRS, cwd: "/w" };
+
+test("claude refuses to replace an entry it could not put back", () => {
+	assert.deepEqual(claudeWouldDrop({ ...THEIRS, timeout: 5 }), []);
+	assert.deepEqual(claudeWouldDrop({ ...HTTP, type: "streamable-http" }), []);
+	assert.deepEqual(claudeWouldDrop({ type: "sdk", name: "n" }), ["type"]);
+
+	const { s, write } = box();
+	for (const [entry, fields] of [
+		[{ ...WITH_CWD, discoveryCache: {} }, "cwd, discoveryCache"],
+		[{ ...HTTP, args: [] }, "args"],
+		[{ type: "ws", url: "wss://example.com", oauth: {} }, "oauth"],
+		[{ type: "sdk", name: TOKEN }, "type"],
+		[{ ...OURS, cwd: "/w" }, "cwd"],
+	]) {
+		claudeFile(s, { x: entry });
+		const message = thrown(() => write("claude", "x", OURS));
+		assert.ok(message.includes(`: ${fields}`), message);
+		noToken(message);
+		assert.deepEqual(servers(s).x, entry);
+	}
+	assert.deepEqual(s.calls("claude"), []);
+	assert.equal(s.exists(STATE), false);
+});
+
+test("claude keeps the fields it is known to keep through a replacement", () => {
+	for (const entry of [
+		{ ...THEIRS, timeout: 5, alwaysLoad: true },
+		{
+			...HTTP,
+			type: "streamable-http",
+			headersHelper: "helper",
+			oauth: { clientId: "c" },
+			discoveryCache: {},
+		},
+		{ type: "sse", url: "https://example.com/sse", timeout: 5 },
+	]) {
+		const { s, write, restore, read, items } = box();
+		claudeFile(s, { x: entry });
+		write("claude", "x", OURS);
+		assert.equal(restore("claude", "x", items()[0].prior), undefined);
+		assert.ok(sameEntry(read("claude", "x").value, entry));
+		assert.deepEqual(items(), []);
+	}
+});
+
+test("a restore that cannot bring a field back says so once, then lets the item go", () => {
 	const { s, write, restore, items } = box();
-	claudeFile(s, { x: { ...THEIRS, timeout: 5 } });
 	write("claude", "x", OURS);
-	const [{ prior }] = items();
-	const message = thrown(() => restore("claude", "x", prior));
-	assert.match(message, /differs in: timeout/);
-	noToken(message);
+	s.clearCalls();
+	const result = restore("claude", "x", found(WITH_CWD));
+	assert.deepEqual(result.missing, ["cwd"]);
+	assert.match(result.note, /without cwd/);
+	assert.match(result.note, /~\/\.creedify\/state\.json/);
+	noToken(result);
+	assert.deepEqual(servers(s).x, THEIRS);
 	assert.equal(items().length, 1);
+
+	s.clearCalls();
+	assert.equal(restore("claude", "x", found(WITH_CWD)), undefined);
+	assert.deepEqual(s.calls("claude"), []);
+	assert.deepEqual(servers(s).x, THEIRS);
+	assert.deepEqual(items(), []);
+});
+
+test("an entry already back but for a dropped field is not touched again", () => {
+	const { s, write, restore, items } = box({ env: { CLAUDECODE: "1" } });
+	write("claude", "x", OURS);
+	s.clearCalls();
+	claudeFile(s, { x: THEIRS });
+	assert.deepEqual(restore("claude", "x", found(WITH_CWD)).missing, ["cwd"]);
+	restore("claude", "x", found(WITH_CWD));
+	assert.deepEqual(s.calls("claude"), []);
+	assert.deepEqual(servers(s).x, THEIRS);
+	assert.deepEqual(items(), []);
+});
+
+test("a field claude could have kept is put back, not passed over", () => {
+	const { s, write, restore } = box();
+	write("claude", "x", OURS);
+	const prior = { ...OURS, env: THEIRS.env };
+	restore("claude", "x", found(prior));
+	assert.deepEqual(servers(s).x, prior);
+});
+
+test("a command that fails but did its work is judged by what is there", () => {
+	const write = box();
+	write.s.claude.fail(1, "boom", { applies: true });
+	const message = thrown(() => write.write("claude", "x", OURS));
+	assert.match(message, /boom/);
+	assert.match(message, /holds creedify's entry all the same/);
+	assert.equal(write.s.calls("claude").length, 1);
+	assert.equal(openRecord(write.ctx).data.commands.length, 1);
+
+	const { s, write: put, restore, items } = box();
+	claudeFile(s, { x: THEIRS });
+	put("claude", "x", OURS);
+	s.clearCalls();
+	s.claude.fail(2, "boom", { applies: true });
+	restore("claude", "x", found(THEIRS));
+	assert.deepEqual(servers(s).x, THEIRS);
+	assert.equal(s.calls("claude").length, 2);
+	assert.deepEqual(items(), []);
+});
+
+test("a put-back that claude reports as failed but did is reported as done", () => {
+	const { s, write } = box();
+	claudeFile(s, { x: THEIRS });
+	s.claude.fail(2, "boom");
+	s.claude.fail(3, "again", { applies: true });
+	const message = thrown(() => write("claude", "x", OURS));
+	assert.match(message, /was put back/);
+	assert.doesNotMatch(message, /add-json -s user x -|failed too/);
+});
+
+test("a failed remove that left the entry there changes nothing more", () => {
+	const { s, write } = box();
+	claudeFile(s, { x: THEIRS });
+	s.claude.fail(1, "boom");
+	const message = thrown(() => write("claude", "x", OURS));
+	assert.match(message, /remove failed.*boom/);
+	assert.doesNotMatch(message, /add-json/);
+	assert.equal(s.calls("claude").length, 1);
+});
+
+test("a put-back that loses a field names it and gives no advice", () => {
+	const { s, write, restore } = box();
+	write("claude", "x", OURS);
+	claudeFile(s, { x: { ...OURS, cwd: "/w" } });
+	s.clearCalls();
+	s.claude.fail(2, "boom");
+	const message = thrown(() => restore("claude", "x", found(THEIRS)));
+	assert.match(message, /was put back without cwd/);
+	assert.doesNotMatch(message, /failed too|add-json -s/);
+});
+
+test("a file that cannot be read after a failure hides neither", () => {
+	for (const call of [1, 2]) {
+		const { s, write } = box();
+		claudeFile(s, { x: THEIRS });
+		s.claude.fail(call, "boom", { breaks: true });
+		const message = thrown(() => write("claude", "x", OURS));
+		assert.match(message, /boom/);
+		assert.match(message, /~\/\.claude\.json: is not valid JSON/);
+		assert.match(message, /state\.json \(this item's "before"\)/);
+		noToken(message);
+	}
+});
+
+test("no line of a command's message repeats part of the earlier entry", () => {
+	const earlier = {
+		command: "old-tool",
+		args: ["--Mode", "ab", "line1\nHIDDENWORD"],
+		env: { PIN: 483920, ON: true, KEY: TOKEN },
+		timeout: 77,
+	};
+	const { s, write } = box();
+	claudeFile(s, { x: earlier });
+	const lines = [
+		'"PIN":483920',
+		"url https://example.com/?key=secret",
+		"sent 123 alone",
+		"mode was bad",
+		"flag TRUE",
+		"ab was refused",
+		JSON.stringify(earlier.args[2]),
+		"kept: 77 cab and able",
+	];
+	s.claude.fail(2, lines.join("\n"));
+	const message = thrown(() => write("claude", "x", OURS));
+	assert.match(message, /kept: 77 cab and able/);
+	for (const line of lines.slice(0, -1)) {
+		assert.ok(!message.includes(line), line);
+	}
+
+	const header = box();
+	header.s.write(
+		CLAUDE,
+		JSON.stringify({
+			mcpServers: {
+				x: {
+					type: "http",
+					url: "https://Example.com/mcp?key=UrlKey99",
+					headers: { Authorization: "Bearer HdrKey42" },
+				},
+			},
+		}),
+	);
+	header.s.claude.fail(
+		2,
+		"GET https://example.com/mcp?key=urlkey99\nbad token hdrkey42",
+	);
+	const hidden = thrown(() => header.write("claude", "x", OURS));
+	assert.doesNotMatch(hidden, /urlkey99|hdrkey42/i);
+	assert.match(hidden, /message was left out because it repeats part of/);
+});
+
+test("a session's refusal comes through for an ordinary entry", () => {
+	for (const entry of [
+		{ command: "npx", args: ["some-tool", "serve"] },
+		{ ...HTTP, headers: { Authorization: `Bearer ${TOKEN}` } },
+	]) {
+		const { s, write, restore, items } = box({ env: { CLAUDECODE: "1" } });
+		claudeFile(s, { x: entry });
+		write("claude", "x", OURS);
+		assert.throws(
+			() => restore("claude", "x", items()[0].prior),
+			/refused inside a Claude Code session, because its permission prompt would not show the server\. Run the command outside the session\./,
+		);
+	}
 });
 
 test("readEntry returns the named entry only", () => {

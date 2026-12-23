@@ -26,6 +26,9 @@ const isObject = (value) =>
 const ABSENT = { present: false };
 const present = (value) => ({ present: true, value });
 
+// Two names for one transport; Claude Code stores the second.
+const canonicalType = (type) => (type === "streamable-http" ? "http" : type);
+
 // A `{ entry, text }` pair, as read from Codex, stands for its entry.
 function comparable(given) {
 	const entry =
@@ -35,12 +38,13 @@ function comparable(given) {
 		serverUrl === undefined || rest.url !== undefined
 			? entry
 			: { type: "http", ...rest, url: serverUrl };
+	const type = canonicalType(named.type ?? "stdio");
 	return {
-		type: "stdio",
 		args: [],
 		env: {},
-		...(named.type === "http" && { headers: {} }),
+		...(type === "http" && { headers: {} }),
 		...named,
+		type,
 	};
 }
 
@@ -64,6 +68,24 @@ function inFile(ctx, path, work) {
 }
 
 // --- Claude Code ---
+
+const REMOTE = ["type", "url", "headers", "timeout"];
+// What `claude mcp add-json` stores for each type (checked with 2.1.354); it drops every other field.
+const CLAUDE_KEEPS = {
+	stdio: ["type", "command", "args", "env", "timeout", "alwaysLoad"],
+	http: [...REMOTE, "headersHelper", "oauth", "alwaysLoad", "discoveryCache"],
+	sse: REMOTE,
+	ws: REMOTE,
+};
+
+// The fields of an entry that the command could not put back: `type` when it takes no such entry.
+export function claudeWouldDrop(entry) {
+	const type = canonicalType(entry.type ?? "stdio");
+	if (!Object.hasOwn(CLAUDE_KEEPS, type)) return ["type"];
+	return Object.keys(entry)
+		.filter((field) => !CLAUDE_KEEPS[type].includes(field))
+		.sort();
+}
 
 // The file also holds account data: nothing from it but the named entry may leave this function,
 // an error message included, and it is never copied.
@@ -97,45 +119,58 @@ function readClaude(ctx, name) {
 	return present(servers[name]);
 }
 
-const stringsIn = (value) =>
-	typeof value === "string"
-		? [value]
-		: Object.values(value ?? {}).flatMap(stringsIn);
+// Fields that say what kind of server it is or how it is run, never anything private.
+const OPEN_FIELDS = ["type", "command", "timeout", "alwaysLoad"];
 
-// Takes every value of an earlier entry out of a command's message, which may repeat what it was given.
-function withoutValues(message, entries) {
-	const values = entries
-		.flatMap((entry) =>
-			Object.entries(entry)
-				.filter(([field]) => field !== "type" && field !== "command")
-				.flatMap(([, value]) => stringsIn(value)),
-		)
-		.filter(Boolean)
-		.flatMap((value) => [value, JSON.stringify(value).slice(1, -1)])
-		.sort((a, b) => b.length - a.length);
-	let out = message;
-	for (const value of values) {
-		// A very short value is hidden only where it stands alone, or the message would be unreadable.
-		const pattern =
-			value.length < 4
-				? new RegExp(
-						`(?<!\\w)${value.replace(/[$()*+.?[\\\]^{|}]/g, "\\$&")}(?!\\w)`,
-						"g",
-					)
-				: value;
-		out = out.replaceAll(pattern, "…");
-	}
-	return out;
+const scalarsIn = (value) =>
+	value !== null && typeof value === "object"
+		? Object.values(value).flatMap(scalarsIn)
+		: [String(value)];
+
+const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+// Leaves out every line of a command's message that shares a word with an earlier entry, because
+// the command may repeat a value in any spelling or only in part.
+function safeMessage(message, entries) {
+	const secret = new Set(
+		entries
+			.flatMap((entry) =>
+				Object.entries(entry)
+					.filter(([field]) => !OPEN_FIELDS.includes(field))
+					.flatMap(([, value]) => scalarsIn(value)),
+			)
+			.flatMap((value) => {
+				// The escaped spelling too: in it, "\n" joins the next word.
+				const words = wordsOf(`${value} ${JSON.stringify(value).slice(1, -1)}`);
+				// A very short word is too common to tell anything, unless it is the whole value.
+				return value.length <= 2
+					? words
+					: words.filter((word) => word.length > 2);
+			}),
+	);
+	const kept = message
+		.split(/\r?\n/)
+		.filter((line) => !wordsOf(line).some((word) => secret.has(word)))
+		.join("\n")
+		.trim();
+	return (
+		kept ||
+		"the command's message was left out because it repeats part of the entry"
+	);
 }
 
-// Null when the command did its work, else what it said.
+// `failed` is null when the command did its work, else what it said.
 function runClaude(ctx, io, args, input) {
 	const argv = ["claude", "mcp", ...args];
 	const { code, stdout, stderr } = ctx.run(argv, { input });
-	if (code !== 0) return (stderr || stdout).trim() || `exit code ${code}`;
-	io.store.command(io.part, argv);
-	return null;
+	const failed =
+		code === 0 ? null : (stderr || stdout).trim() || `exit code ${code}`;
+	if (failed === null) io.store.command(io.part, argv);
+	return { argv, failed };
 }
+
+const removeClaude = (ctx, io, name) =>
+	runClaude(ctx, io, ["remove", "-s", "user", name]);
 
 // Our own entry goes as an argument, which a Claude Code session accepts. Any other may hold a
 // token, which an argument would show in the process list.
@@ -149,49 +184,113 @@ function addClaude(ctx, io, name, { value, ours }) {
 	);
 }
 
-// Takes the entry from `from` to `to`, each `{ present, value, ours }`. `kept` is the field of the
-// recorded item that holds what the user would want back.
-function changeClaude(ctx, io, name, { from, to, kept }) {
+// The fields the live entry lacks when it is otherwise `wanted`, else null.
+function missingFrom(live, wanted) {
+	const differs = differingFields(live, wanted);
+	return differs.every((field) => !Object.hasOwn(live, field)) ? differs : null;
+}
+
+// Null unless what is live is `side`, but for fields that no command could store.
+function reached(live, side) {
+	if (!side.present) return live.present ? null : [];
+	const missing = live.present ? missingFrom(live.value, side.value) : null;
+	const dropped = claudeWouldDrop(side.value);
+	return missing?.every((field) => dropped.includes(field)) ? missing : null;
+}
+
+// What the user can run when the entry to go back to is not in place.
+function byHand(name, entry, occupied) {
+	const dropped = claudeWouldDrop(entry);
+	if (dropped.includes("type")) {
+		return "claude mcp add-json cannot store it, so copy it into mcpServers in ~/.claude.json by hand";
+	}
+	const first = occupied
+		? `\`claude mcp remove -s user ${name}\` and then `
+		: "";
+	const without = dropped.length
+		? `, which stores it without ${dropped.join(", ")}`
+		: "";
+	return `outside the agent session, run ${first}\`claude mcp add-json -s user ${name} -\` and give it that entry as input${without}`;
+}
+
+function look(ctx, name) {
+	try {
+		return readClaude(ctx, name);
+	} catch (error) {
+		return { error };
+	}
+}
+
+// Takes the entry from `from` to `to`, each `{ present, value, ours }`, and returns the fields of
+// `to` that could not be stored. `earlier` is what the user would want back and `kept` the field of
+// the recorded item that holds it. After a failure, what is in the file decides what happens.
+function changeClaude(ctx, io, name, { from, to, earlier, kept }) {
 	const theirs = [from, to]
 		.filter((side) => side.present && !side.ours)
 		.map((side) => side.value);
-	const said = (action, message) =>
-		`claude mcp ${action} failed for ${name}: ${withoutValues(message, theirs)}`;
+	const place = earlier.present
+		? `the entry from before ${kept === "before" ? "this change" : "creedify"} is kept in ${SHOWN_STATE} (this item's "${kept}")`
+		: null;
+	const fail = (...lines) => {
+		throw new McpError(lines.filter(Boolean).join("\n"));
+	};
 
-	if (from.present) {
-		const failed = runClaude(ctx, io, ["remove", "-s", "user", name]);
-		if (failed) throw new McpError(said("remove", failed));
+	let action = "remove";
+	let ran = from.present ? removeClaude(ctx, io, name) : null;
+	if (!ran?.failed && to.present) {
+		action = "add-json";
+		ran = addClaude(ctx, io, name, to);
 	}
-	if (to.present) {
-		const failed = addClaude(ctx, io, name, to);
-		if (failed) {
-			let message = said("add-json", failed);
-			const byHand = `\nit is kept in ${SHOWN_STATE} (this item's "${kept}"); outside the agent session, run \`claude mcp add-json -s user ${name} -\` and give it that entry as input`;
-			if (from.present) {
-				const again = addClaude(ctx, io, name, from);
-				const now = readClaude(ctx, name);
-				if (!again && now.present && sameEntry(now.value, from.value)) {
-					message += `\nwhat was there before was put back; the entry from before creedify's change is kept in ${SHOWN_STATE}`;
-				} else {
-					const why = again ? `: ${withoutValues(again, theirs)}` : "";
-					message += `\nputting the earlier entry back failed too${why}${byHand}`;
-				}
-			} else if (kept === "prior") message += byHand;
-			throw new McpError(message);
+	let now = look(ctx, name);
+	let problem = ran.failed
+		? `claude mcp ${action} failed for ${name}: ${safeMessage(ran.failed, theirs)}`
+		: null;
+	if (now.error) fail(problem, now.error.message, place);
+
+	const lost = reached(now, to);
+	if (lost) {
+		if (!problem) return lost;
+		if (action === "add-json" || !now.present) {
+			io.store.command(io.part, ran.argv);
+		}
+		if (kept === "prior") return lost;
+		fail(problem, "~/.claude.json holds creedify's entry all the same");
+	}
+	if (!problem) {
+		if (!now.present) problem = `after the change, ${name} is missing`;
+		else if (!to.present) problem = `after the change, ${name} is still there`;
+		else {
+			problem = `after the change, ${name} differs in: ${differingFields(now.value, to.value).join(", ")}`;
 		}
 	}
 
-	const now = readClaude(ctx, name);
-	if (now.present !== to.present) {
-		throw new McpError(
-			`after the change, ${name} is ${now.present ? "still there" : "missing"}`,
+	const stillThere = action === "remove" && now.present;
+	let why = null;
+	if (from.present && !now.present) {
+		const again = addClaude(ctx, io, name, from).failed;
+		why = again && safeMessage(again, theirs);
+		now = look(ctx, name);
+		if (now.error) fail(problem, why, now.error.message, place);
+	}
+
+	const back =
+		from.present && now.present ? missingFrom(now.value, from.value) : null;
+	if (back) {
+		const without = back.length ? ` without ${back.join(", ")}` : "";
+		fail(
+			problem,
+			`what was there before ${stillThere ? "is still there" : "was put back"}${without}`,
+			place,
 		);
 	}
-	if (now.present && !sameEntry(now.value, to.value)) {
-		throw new McpError(
-			`after the change, ${name} differs in: ${differingFields(now.value, to.value).join(", ")}`,
-		);
-	}
+	fail(
+		problem,
+		from.present &&
+			!now.present &&
+			`putting the earlier entry back failed too${why ? `: ${why}` : ""}`,
+		place,
+		place && byHand(name, earlier.value, now.present),
+	);
 }
 
 // --- Codex ---
@@ -379,8 +478,9 @@ function beginItem({ store, part }, target, name, entry, current) {
 		value: entry,
 		prior: current,
 		before: lost ? recorded.before : current,
+		// What an earlier restore could not bring back is no longer news after a new change.
+		missing: undefined,
 	});
-	return recorded?.value;
 }
 
 // Writes a changed file, or deletes one that creedify made and that holds nothing again.
@@ -395,14 +495,24 @@ export function writeEntry(ctx, io, target, name, entry) {
 
 	if (target === "claude") {
 		const current = readClaude(ctx, name);
-		const earlier = beginItem(io, target, name, entry, current);
+		const written = recordedItem(io.store, target, name)?.value;
 		const ours =
 			current.present &&
-			earlier !== undefined &&
-			sameEntry(current.value, earlier);
+			written !== undefined &&
+			sameEntry(current.value, written);
+		if (current.present && !ours) {
+			const fields = claudeWouldDrop(current.value);
+			if (fields.length) {
+				throw new McpError(
+					`${name} in ~/.claude.json is left as it is: claude mcp add-json could not put it back, because it does not keep: ${fields.join(", ")}`,
+				);
+			}
+		}
+		beginItem(io, target, name, entry, current);
 		changeClaude(ctx, io, name, {
 			from: { ...current, ours },
 			to: { present: true, value: entry, ours: true },
+			earlier: recordedItem(io.store, target, name).before,
 			kept: "before",
 		});
 		return finish();
@@ -436,6 +546,8 @@ export function writeEntry(ctx, io, target, name, entry) {
 	throw new McpError(`no such target: ${target}`);
 }
 
+// Returns nothing when the item is done with. When Claude Code could not take back some fields, the
+// first call returns `{ missing, note }` and keeps the item, so that the whole entry stays on record.
 export function restoreEntry(ctx, io, target, name, prior) {
 	checkName(name);
 	const key = itemKey(target, name);
@@ -443,19 +555,25 @@ export function restoreEntry(ctx, io, target, name, prior) {
 	if (target === "claude") {
 		const current = readClaude(ctx, name);
 		io.store.startRemoval(key);
-		const { value } = recordedItem(io.store, target, name);
-		const done =
-			current.present === prior.present &&
-			(!current.present || sameEntry(current.value, prior.value));
-		if (!done) {
+		const item = recordedItem(io.store, target, name);
+		const lost =
+			reached(current, prior) ??
 			changeClaude(ctx, io, name, {
 				from: {
 					...current,
-					ours: current.present && sameEntry(current.value, value),
+					ours: current.present && sameEntry(current.value, item.value),
 				},
 				to: { ...prior, ours: false },
+				earlier: prior,
 				kept: "prior",
 			});
+		if (lost.length && !item.missing) {
+			item.missing = lost;
+			io.store.save();
+			return {
+				missing: lost,
+				note: `${name}: the entry from before creedify is back without ${lost.join(", ")}, which claude mcp add-json cannot store. The whole entry stays in ${SHOWN_STATE} (this item's "prior") until it is removed once more.`,
+			};
 		}
 	} else if (target === "codex") {
 		const path = codexFile(ctx);

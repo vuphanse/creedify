@@ -172,9 +172,10 @@ export function sandbox({
 		},
 		claude: {
 			// `call` counts claude calls from 1, since the calls were last cleared.
-			fail(call, message) {
+			// With `applies` the call still does its work; with `breaks` it leaves ~/.claude.json unreadable.
+			fail(call, message, how) {
 				changeSettings(root, (settings) => {
-					(settings.claudeFailures ??= {})[call] = message;
+					(settings.claudeFailures ??= {})[call] = { message, ...how };
 				});
 			},
 			// The record as it stood when that call was made; null when there was none.
