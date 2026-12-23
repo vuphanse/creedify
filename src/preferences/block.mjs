@@ -1,0 +1,66 @@
+export const BEGIN =
+	"<!-- BEGIN PERSONAL-PREFERENCES (generated — do not edit manually) -->";
+export const END = "<!-- END PERSONAL-PREFERENCES -->";
+
+export class BlockError extends Error {
+	name = "BlockError";
+}
+
+const count = (text, marker) => text.split(marker).length - 1;
+
+export function readBlock(text) {
+	const begins = count(text, BEGIN);
+	const ends = count(text, END);
+	if (!begins && !ends) return null;
+	if (begins !== 1 || ends !== 1) {
+		throw new BlockError(
+			`expected one begin and one end marker, found ${begins} and ${ends}`,
+		);
+	}
+	const start = text.indexOf(BEGIN);
+	const end = text.indexOf(END);
+	if (end < start) {
+		throw new BlockError("the end marker comes before the begin marker");
+	}
+	return {
+		before: text.slice(0, start),
+		body: text
+			.slice(start + BEGIN.length, end)
+			.replace(/^\r?\n/, "")
+			.replace(/\r?\n$/, ""),
+		after: text.slice(end + END.length),
+	};
+}
+
+// The shortest addition that leaves one blank line above the block.
+function separatorFor(text) {
+	if (text === "" || /(^|\n)\r?\n$/.test(text)) return "";
+	return text.endsWith("\n") ? "\n" : "\n\n";
+}
+
+// `separator` is what this call added above the block; it is "" when a block was replaced.
+export function writeBlock(text, body) {
+	if (body.includes(BEGIN) || body.includes(END)) {
+		throw new BlockError("the new block body holds a block marker");
+	}
+	const block = `${BEGIN}\n${body}\n${END}`;
+	const current = text ?? "";
+	const found = readBlock(current);
+	if (found) {
+		return { text: found.before + block + found.after, separator: "" };
+	}
+	const separator = separatorFor(current);
+	return { text: `${current}${separator}${block}\n`, separator };
+}
+
+export function removeBlock(text, separator) {
+	const found = readBlock(text);
+	if (!found) return text;
+	const tail = found.after.replace(/^\r?\n/, "");
+	let head = found.before.endsWith(separator)
+		? found.before.slice(0, found.before.length - separator.length)
+		: found.before;
+	// Text added below the block must not run on from the last line above it.
+	if (tail && head && !head.endsWith("\n")) head += "\n";
+	return head + tail;
+}

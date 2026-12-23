@@ -1,0 +1,71 @@
+{
+	"version": 1,
+	"policy": {
+		"nonOverridable": ["system-safety", "platform-safety"],
+		"defaultScope": "global",
+		"defaultBehavior": "apply-personal-preferences-first",
+		"contradictionBehavior": "ask-user-before-choosing",
+		"contradictionScope": "category-level",
+		"memorizationBehavior": "save-automatically-and-tell-the-user",
+		"repeatPromptBehavior": "do-not-reask-already-memorized-preferences"
+	},
+	"preferences": {
+		"hard": [],
+		"conditional": [
+			{
+				"id": "apply-personal-preferences-first",
+				"category": "priority",
+				"scope": "global",
+				"appliesWhen": ["personal-preference-relevant"],
+				"rule": "Apply the user's personal preferences first whenever they are relevant.",
+				"source": "shared-base",
+				"createdAt": "2026-04-01T00:00:00.000Z"
+			},
+			{
+				"id": "apply-both-when-no-category-level-contradiction",
+				"category": "priority",
+				"scope": "global",
+				"appliesWhen": [
+					"personal-preference-relevant",
+					"no-contradiction-with-project-plugin-or-skill-rules-in-same-category"
+				],
+				"rule": "If another plugin, skill, or project-scoped rule does not contradict the personal preference in the same category, apply both.",
+				"source": "shared-base",
+				"createdAt": "2026-04-01T00:00:00.000Z"
+			},
+			{
+				"id": "ask-on-category-level-contradiction",
+				"category": "conflict_resolution",
+				"scope": "global",
+				"appliesWhen": [
+					"contradiction-between-personal-and-project-plugin-or-skill-rule-in-same-category"
+				],
+				"rule": "If a contradiction exists between a personal preference and a plugin, skill, or project-scoped rule in the same category, ask the user which rule should apply before acting unless a matching memorized conflict resolution already exists.",
+				"source": "shared-base",
+				"createdAt": "2026-04-01T00:00:00.000Z"
+			},
+			{
+				"id": "save-durable-feedback-automatically",
+				"category": "memory",
+				"scope": "global",
+				"appliesWhen": ["user-gives-repeatable-correction-or-preference"],
+				"rule": "Summarize the feedback as a generalized rule and save it automatically for future sessions (ai-cortex `record_memory` where available), then tell the user what was saved.",
+				"source": "shared-base",
+				"createdAt": "2026-04-01T00:00:00.000Z",
+				"updatedAt": "2026-12-16T00:00:00.000Z"
+			},
+			{
+				"id": "save-reusable-conflict-resolution-automatically",
+				"category": "memory",
+				"scope": "global",
+				"appliesWhen": ["user-resolves-contradiction-in-a-reusable-way"],
+				"rule": "When the user resolves a contradiction in a reusable way, save that conflict resolution automatically for future sessions and tell the user what was saved.",
+				"source": "shared-base",
+				"createdAt": "2026-04-01T00:00:00.000Z",
+				"updatedAt": "2026-12-16T00:00:00.000Z"
+			}
+		],
+		"repeatableActions": [],
+		"conflictResolutions": []
+	}
+}

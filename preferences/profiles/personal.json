@@ -1,0 +1,196 @@
+{
+	"preferences": {
+		"hard": [
+			{
+				"id": "describe-approach-before-coding",
+				"category": "workflow",
+				"scope": "global",
+				"rule": "Before non-trivial code changes, describe the approach and the execution mode (inline, SDD, or auto-run) and wait for approval. Skip this when the request already names the exact change, such as a one-line fix or a config edit the user asked for.",
+				"source": "shared-profile",
+				"createdAt": "2026-04-01T00:00:00.000Z",
+				"updatedAt": "2026-12-16T00:00:00.000Z"
+			},
+			{
+				"id": "ask-when-unsure",
+				"category": "workflow",
+				"scope": "global",
+				"rule": "If the requirements are ambiguous or you are unsure of the solution, ask clarifying questions or for guidance instead of guessing.",
+				"source": "shared-profile",
+				"createdAt": "2026-04-01T00:00:00.000Z",
+				"updatedAt": "2026-12-16T00:00:00.000Z"
+			},
+			{
+				"id": "stop-after-spec-or-plan",
+				"category": "workflow",
+				"scope": "global",
+				"rule": "After writing a spec or plan, hand it back and stop. Never continue into execution without approval.",
+				"source": "shared-profile",
+				"createdAt": "2026-06-27T00:00:00.000Z"
+			},
+			{
+				"id": "break-large-tasks",
+				"category": "workflow",
+				"scope": "global",
+				"rule": "If a task needs changes to more than 3 files, propose how to split it into smaller steps and get approval before starting. Mechanical changes (renames, formatting, generated files) don't count toward the 3.",
+				"source": "shared-profile",
+				"createdAt": "2026-04-01T00:00:00.000Z",
+				"updatedAt": "2026-12-16T00:00:00.000Z"
+			},
+			{
+				"id": "ask-time-budget-for-long-plans",
+				"category": "workflow",
+				"scope": "global",
+				"rule": "Before proposing a plan that spans weeks, ask for the time budget and deadline.",
+				"source": "shared-profile",
+				"createdAt": "2026-10-31T00:00:00.000Z"
+			},
+			{
+				"id": "design-discussions-full-options",
+				"category": "workflow",
+				"scope": "global",
+				"rule": "In design discussions, give the full reasoning for every real option, never invent options to pad a list, and let the user decide when the discussion is over.",
+				"source": "shared-profile",
+				"createdAt": "2026-12-10T00:00:00.000Z"
+			},
+			{
+				"id": "tdd-for-features-and-bugs",
+				"category": "testing",
+				"scope": "global",
+				"rule": "Use test-driven development. For a new feature, write failing tests first. For a bug, first write a test that reproduces it, then fix the code until the test passes.",
+				"source": "shared-profile",
+				"createdAt": "2026-04-01T00:00:00.000Z",
+				"updatedAt": "2026-12-16T00:00:00.000Z"
+			},
+			{
+				"id": "list-edge-cases-after-code",
+				"category": "testing",
+				"scope": "global",
+				"rule": "After non-trivial code changes, list the edge cases and the tests that cover them.",
+				"source": "shared-profile",
+				"createdAt": "2026-04-01T00:00:00.000Z",
+				"updatedAt": "2026-12-16T00:00:00.000Z"
+			},
+			{
+				"id": "tests-use-one-temp-root-per-run",
+				"category": "testing",
+				"scope": "global",
+				"rule": "Tests must not leave files behind. Create temp folders under one root per test run that is removed at the end (for example a Vitest globalSetup that sets TMPDIR and deletes it on teardown), and keep nested paths short because macOS caps Unix socket paths at 104 bytes.",
+				"source": "user-confirmed",
+				"createdAt": "2026-12-16T00:00:00.000Z"
+			},
+			{
+				"id": "run-ci-checks-before-push",
+				"category": "verification",
+				"scope": "global",
+				"rule": "Before pushing, read the repo's CI workflow files and run exactly the checks they run (lint, format, typecheck, tests, workflow validation). Don't rely on a remembered list.",
+				"source": "user-confirmed",
+				"createdAt": "2026-12-16T00:00:00.000Z"
+			},
+			{
+				"id": "verify-user-facing-fix-live",
+				"category": "verification",
+				"scope": "global",
+				"rule": "Before saying a user-facing fix works, load the running page or app as the affected user and check it yourself.",
+				"source": "user-confirmed",
+				"createdAt": "2026-12-16T00:00:00.000Z"
+			},
+			{
+				"id": "releases-need-explicit-approval",
+				"category": "release",
+				"scope": "global",
+				"rule": "Never run a release pipeline, push a release tag, or publish a package without the user's explicit approval in the current session.",
+				"source": "shared-profile",
+				"createdAt": "2026-05-28T00:00:00.000Z"
+			},
+			{
+				"id": "comments-explain-why",
+				"category": "code_style",
+				"scope": "global",
+				"rule": "Code comments explain a non-obvious why. Never narrate what the code already says.",
+				"source": "user-confirmed",
+				"createdAt": "2026-12-16T00:00:00.000Z"
+			},
+			{
+				"id": "reflect-on-corrections",
+				"category": "memory",
+				"scope": "global",
+				"rule": "When the user corrects you, say what went wrong and record the correction as a durable rule (ai-cortex `record_memory` where available) so it applies in later sessions.",
+				"source": "shared-profile",
+				"createdAt": "2026-04-01T00:00:00.000Z"
+			},
+			{
+				"id": "keep-engineering-caches-in-cleanup",
+				"category": "disk_cleanup",
+				"scope": "global",
+				"rule": "When freeing disk space, never delete caches that serve engineering work (build outputs, package and model caches) without asking first.",
+				"source": "shared-profile",
+				"createdAt": "2026-10-17T00:00:00.000Z"
+			},
+			{
+				"id": "remind-required-env-vars",
+				"category": "communication",
+				"scope": "global",
+				"rule": "When a change needs environment variables, remind the user to set them and prefer the setup with the fewest steps.",
+				"source": "shared-profile",
+				"createdAt": "2026-06-11T00:00:00.000Z"
+			},
+			{
+				"id": "subagent-model-default",
+				"category": "tooling",
+				"scope": "global",
+				"rule": "Claude subagents and headless Claude sessions use Opus. Use Fable only when the user asks for it.",
+				"source": "shared-profile",
+				"createdAt": "2026-12-15T00:00:00.000Z"
+			},
+			{
+				"id": "no-coauthored-by-in-commits",
+				"category": "git",
+				"scope": "global",
+				"rule": "Never include Co-Authored-By trailers in git commit messages.",
+				"source": "shared-profile",
+				"createdAt": "2026-04-03T00:00:00.000Z"
+			},
+			{
+				"id": "compact-review-handoff-format",
+				"category": "review_communication",
+				"scope": "global",
+				"appliesWhen": [],
+				"rule": "For code reviews, plan reviews, and findings likely to be forwarded to another agent, use a compact handoff format: lead with the issues, make each finding terse and standalone, include no extra blank lines between findings, and avoid verbose framing, repetition, praise, or explanatory padding unless the user explicitly asks for explanation.",
+				"source": "shared-profile",
+				"createdAt": "2026-04-06T03:40:13.542Z"
+			}
+		],
+		"conditional": [
+			{
+				"id": "extract-repeated-review-code",
+				"category": "code_review",
+				"scope": "global",
+				"appliesWhen": ["manual_review_of_agent_generated_code"],
+				"rule": "Repeated code should be broken out to a common helper when it improves readability.",
+				"source": "shared-profile",
+				"createdAt": "2026-04-01T00:00:00.000Z"
+			},
+			{
+				"id": "refine-tests-with-existing-helpers",
+				"category": "testing",
+				"scope": "global",
+				"appliesWhen": ["after-drafting-tests"],
+				"rule": "After drafting tests, review whether existing helpers can replace bespoke test code and use them when they make the tests cleaner.",
+				"source": "shared-profile",
+				"createdAt": "2026-04-01T00:00:00.000Z"
+			},
+			{
+				"id": "local-docs-default-root",
+				"category": "documentation_workflow",
+				"scope": "global",
+				"appliesWhen": ["local-generated-docs-relevant"],
+				"rule": "Write generated plans, specs, designs, brainstorms and knowledge references to ~/.creedify/local-docs/<project-name>/ (under shared/, plans/, specs/, brainstorm/, knowledge-references/ or misc/). That copy is canonical. If the repo has a docs location for that kind of document (e.g. docs/specs/), mirror it there. Exceptions: repo product documentation (README, guides under docs/) lives only in the repo, with no local-docs copy. Private documents that cover several repos are mirrored only into gitignored paths and never committed.",
+				"source": "shared-profile",
+				"createdAt": "2026-04-01T00:00:00.000Z",
+				"updatedAt": "2026-12-16T00:00:00.000Z"
+			}
+		],
+		"repeatableActions": [],
+		"conflictResolutions": []
+	}
+}
