@@ -20,6 +20,7 @@ import { BlockError, readBlock, writeBlock } from "./preferences/block.mjs";
 import {
 	cutDownReason,
 	declinedReason,
+	keptEarlier,
 	ownHookReason,
 	questionFor,
 	whatOf,
@@ -175,11 +176,19 @@ export const findItem = (store, { kind, target, location }) =>
 			item.location === location,
 	);
 
-const isKept = (store, entry) =>
-	store.data.kept.some((kept) => isDeepStrictEqual(kept, entry));
+const sameItem = (a, b) =>
+	a.kind === b.kind && a.target === b.target && a.location === b.location;
 
-function question(store, change, about) {
+// The answer "keep yours" about this item, while creedify still declares the value declined.
+const keptAnswer = (store, item) =>
+	store.data.kept.find(
+		(kept) =>
+			sameItem(kept, item) && isDeepStrictEqual(kept.declined, item.value),
+	);
+
+function question(change, about) {
 	const { item } = change;
+	// The spec has only skills asked about again.
 	const kept =
 		item.kind === "skill"
 			? null
@@ -187,9 +196,9 @@ function question(store, change, about) {
 					kind: item.kind,
 					target: item.target,
 					location: item.location,
+					part: change.part,
 					declined: item.value,
 				};
-	const known = kept !== null && isKept(store, kept);
 	const { text, options } = questionFor(change, about);
 	return {
 		id: `${item.kind}:${item.target}:${item.location}`,
@@ -201,8 +210,7 @@ function question(store, change, about) {
 		options,
 		change,
 		kept,
-		known,
-		why: declinedReason({ ...about, known, change }),
+		why: declinedReason({ ...about, change }),
 	};
 }
 
@@ -213,13 +221,21 @@ export const skip = (out, change, why) =>
 export function propose(world, out, change, recorded, action) {
 	const { item, seen } = change;
 	const { store } = world;
-	if (action === "none") return;
-	if (action === "install" || action === "update") {
-		out.changes.push({ ...change, op: action });
+	if (action === "none" || action === "adopt") {
+		// The machine holds creedify's value, so an earlier "no" to it says nothing any more.
+		for (const kept of store.data.kept.filter((k) => sameItem(k, item))) {
+			world.stale?.add(kept);
+		}
+		if (action === "adopt") out.changes.push({ ...change, op: "adopt" });
 		return;
 	}
-	if (action === "adopt") {
-		out.changes.push({ ...change, op: "adopt" });
+	// Also where the user has since deleted theirs: that is no yes to creedify's value.
+	if (keptAnswer(store, item)) {
+		skip(out, change, keptEarlier);
+		return;
+	}
+	if (action === "install" || action === "update") {
+		out.changes.push({ ...change, op: action });
 		return;
 	}
 	const deleted = action === "deleted";
@@ -242,9 +258,7 @@ export function propose(world, out, change, recorded, action) {
 		skip(out, change, cutDownReason(change));
 		return;
 	}
-	out.questions.push(
-		question(store, next, { recorded: Boolean(recorded), deleted }),
-	);
+	out.questions.push(question(next, { recorded: Boolean(recorded), deleted }));
 }
 
 // Proposes a change to one item of a file, which `at` locates.

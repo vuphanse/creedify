@@ -1,8 +1,8 @@
 // Works out what a run would change. Reads the machine and the record; writes nothing.
 import { basename, dirname, join, resolve } from "node:path";
 import { realPath } from "./context.mjs";
-import { homeRelative, ownFolder } from "./files.mjs";
-import { matcherKey } from "./json-settings.mjs";
+import { declaredItems, declares } from "./declared.mjs";
+import { ownFolder } from "./files.mjs";
 import { legacyNote, proposeBlock, recordsWithout } from "./plan-block.mjs";
 import { emptyOut, proposeItem, readState, reasonOf } from "./plan-item.mjs";
 import { planRemoval, unticked } from "./plan-removal.mjs";
@@ -23,51 +23,18 @@ export { planBundle, realPlace } from "./plan-skills.mjs";
 const targetOf = (id) => TARGETS.find((target) => target.id === id);
 
 function proposeSettings(world, out, part, targets) {
-	const { ctx } = world;
-	const fileItem = (kind, target, file, location, value, at) => {
-		const path = ctx.expand(file);
-		proposeItem(world, out, {
-			part,
-			kind,
-			target,
-			location: JSON.stringify([homeRelative(ctx, path), ...location]),
-			value,
-			at: { file: path, ...at },
-		});
-	};
-	const mine = (entries) =>
-		entries.filter((entry) => targets.includes(entry.target));
+	for (const item of declaredItems(world.ctx, part, targets)) {
+		proposeItem(world, out, { part, ...item });
+	}
+}
 
-	for (const { target, file, path, value } of mine(part.settings)) {
-		fileItem("key", target, file, path, value, { path });
-	}
-	for (const { target, file, path, add } of mine(part.lists)) {
-		for (const entry of add) {
-			fileItem("list", target, file, [...path, entry], entry, { path, entry });
-		}
-	}
-	for (const hook of targets.includes("claude") ? part.hooks : []) {
-		const path = ctx.expand("~/.claude/settings.json");
-		const { event, matcher } = hook;
-		proposeItem(world, out, {
-			part,
-			kind: "hook",
-			target: "claude",
-			location: JSON.stringify([event, matcherKey(matcher), hook.hook.command]),
-			value: hook.hook,
-			at: { file: path, hook },
-		});
-	}
-	for (const { target, name, entry } of mine(part.mcp)) {
-		proposeItem(world, out, {
-			part,
-			kind: "mcp",
-			target,
-			location: name,
-			value: entry,
-			at: {},
-		});
-	}
+// The remembered answers that nothing declares any more, of the parts that are loaded.
+function staleAnswers(ctx, store, parts) {
+	return store.data.kept.filter(
+		(entry) =>
+			parts.some((part) => part.id === entry.part) &&
+			!parts.some((part) => declares(ctx, part, entry)),
+	);
 }
 
 function proposeLink(world) {
@@ -332,6 +299,8 @@ export function makePlan({
 		corpus,
 		bundles,
 		handled: givenUp(ctx, store, gone.goes),
+		// Filled with the remembered answers that the machine has made needless.
+		stale: new Set(),
 	};
 	const failed = new Map();
 	const skippedParts = new Map(unmet);
@@ -415,6 +384,7 @@ export function makePlan({
 		],
 		...(removal && { removal: removal.removal }),
 		remember: [],
+		forget: [...world.stale, ...staleAnswers(ctx, store, parts)],
 		knownParts: parts.map((part) => part.id),
 		parts: applyOrder(listed).map((part) => ({
 			id: part.id,
@@ -454,9 +424,9 @@ export function settle(plan, answers) {
 			changes.push(asked.change);
 			continue;
 		}
-		const { part, change, why, kept, known } = asked;
+		const { part, change, why, kept } = asked;
 		skipped.push({ part, what: whatOf(change), why });
-		if (kept && !known) remember.push(kept);
+		if (kept) remember.push(kept);
 	}
 	// An install that parts share changes all of them. A part's notes are about what it adds.
 	const changing = new Set(

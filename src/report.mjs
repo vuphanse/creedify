@@ -455,10 +455,16 @@ export function questionFor(change, { recorded, deleted }) {
 	return { text, options: [option("theirs", keep), option("ours", use)] };
 }
 
-export function declinedReason({ recorded, deleted, known, change }) {
+const ASKED_AGAIN = "creedify asks again only when its own value changes";
+
+export const keptEarlier = `kept earlier, as you answered then; ${ASKED_AGAIN}`;
+
+// Only a skill is asked about on every run.
+export function declinedReason({ recorded, deleted, change }) {
 	const skill = change.item.kind === "skill";
-	const again = `to change that, run ./install.sh again and answer ${skill ? "replace" : "with creedify's"}`;
-	if (known) return `kept earlier, as you answered then`;
+	const again = skill
+		? "to change that, run ./install.sh again and answer replace"
+		: ASKED_AGAIN;
 	if (deleted) return `you deleted it, so it stays deleted; ${again}`;
 	if (!skill) return `kept yours; ${again}`;
 	const problem = recorded

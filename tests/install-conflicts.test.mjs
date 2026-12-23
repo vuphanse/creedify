@@ -177,23 +177,30 @@ test("a changed recorded value updates silently, a user's change asks", async ()
 			kind: "key",
 			target: "claude",
 			location: items(s, "key")[0].location,
+			part: "fx-settings",
 			declined: "max",
 		},
 		{
 			kind: "hook",
 			target: "claude",
 			location: hook.location,
+			part: "fx-settings",
 			declined: { type: "command", command: "echo fx", timeout: 20 },
 		},
 	]);
 
+	// Asked again once creedify's values change.
+	s.editPart("fx-settings", (part) => {
+		part.settings[0].value = "high";
+		part.hooks[0].hook.timeout = 30;
+	});
 	const again = await s.run(SETTING, {
 		[keyId("claude", "effortLevel")]: "ours",
 		[`hook:claude:${hook.location}`]: "ours",
 	});
 	assert.equal(again.code, 0, again.out);
-	assert.equal(s.json(SETTINGS).effortLevel, "max");
-	assert.equal(theHook(s.json(SETTINGS)).timeout, 20);
+	assert.equal(s.json(SETTINGS).effortLevel, "high");
+	assert.equal(theHook(s.json(SETTINGS)).timeout, 30);
 	assert.deepEqual(s.json(STATE).kept, []);
 });
 
@@ -437,7 +444,8 @@ test("the rules block is added, adopted, updated and asked about", async () => {
 
 	const edited = claude.replace(BEGIN, `${BEGIN}\nby hand`);
 	s.write(".claude/CLAUDE.md", edited);
-	const kept = await s.run([...RULES, "--yes"]);
+	// A dry run, so that the answer is not remembered and the question comes again.
+	const kept = await s.run([...RULES, "--yes", "--dry-run"]);
 	assert.equal(s.read(".claude/CLAUDE.md"), edited);
 	assert.match(kept.out, /CLAUDE\.md.*kept yours/);
 	const id = `block:claude:.claude/CLAUDE.md`;

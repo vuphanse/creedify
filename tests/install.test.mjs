@@ -188,7 +188,7 @@ test("report lists done, skipped and failed with reasons", async () => {
 	const [skipped, failed] = rest.split("Failed:");
 	assert.match(done, /fx-skills: .*shaping-specs/);
 	assert.match(done, /fx-settings: .*model/);
-	assert.match(skipped, /effortLevel.*kept yours.*run \.\/install\.sh again/);
+	assert.match(skipped, /effortLevel.*kept yours.*asks again/);
 	assert.match(failed, /fx-mcp: .*config\.toml.*array of tables/);
 });
 

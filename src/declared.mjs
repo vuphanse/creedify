@@ -1,0 +1,60 @@
+// The items that a part's definition asks for, found without looking at the machine. Skills are
+// apart: which part supplies one is settled with them.
+import { homeRelative } from "./files.mjs";
+import { matcherKey } from "./json-settings.mjs";
+import { TARGETS } from "./targets.mjs";
+
+const HOOKS_FILE = "~/.claude/settings.json";
+
+// Each as `{ kind, target, location, value, at }`, in the order the part declares them.
+export function declaredItems(ctx, part, targets) {
+	const found = [];
+	const fileItem = (kind, target, file, location, value, at) => {
+		const path = ctx.expand(file);
+		found.push({
+			kind,
+			target,
+			location: JSON.stringify([homeRelative(ctx, path), ...location]),
+			value,
+			at: { file: path, ...at },
+		});
+	};
+	const mine = (entries) =>
+		entries.filter((entry) => targets.includes(entry.target));
+
+	for (const { target, file, path, value } of mine(part.settings)) {
+		fileItem("key", target, file, path, value, { path });
+	}
+	for (const { target, file, path, add } of mine(part.lists)) {
+		for (const entry of add) {
+			fileItem("list", target, file, [...path, entry], entry, { path, entry });
+		}
+	}
+	for (const hook of targets.includes("claude") ? part.hooks : []) {
+		const { event, matcher } = hook;
+		found.push({
+			kind: "hook",
+			target: "claude",
+			location: JSON.stringify([event, matcherKey(matcher), hook.hook.command]),
+			value: hook.hook,
+			at: { file: ctx.expand(HOOKS_FILE), hook },
+		});
+	}
+	for (const { target, name, entry } of mine(part.mcp)) {
+		const location = name;
+		found.push({ kind: "mcp", target, location, value: entry, at: {} });
+	}
+	return found;
+}
+
+// Whether the definition of `part` asks for this item, the rules block included.
+export function declares(ctx, part, { kind, target, location }) {
+	if (!part.targets.includes(target)) return false;
+	if (kind === "block") {
+		const { instructions } = TARGETS.find((t) => t.id === target);
+		return part.rendersRules && location === instructions.slice("~/".length);
+	}
+	return declaredItems(ctx, part, [target]).some(
+		(item) => item.kind === kind && item.location === location,
+	);
+}

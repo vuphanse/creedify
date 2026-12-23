@@ -183,6 +183,9 @@ function recordRun(store, plan) {
 	store.data.knownParts = [
 		...new Set([...store.data.knownParts, ...plan.knownParts]),
 	];
+	store.data.kept = store.data.kept.filter(
+		(kept) => !plan.forget?.some((gone) => isDeepStrictEqual(gone, kept)),
+	);
 	for (const entry of plan.remember) {
 		const others = store.data.kept.filter((kept) => !sameItem(kept, entry));
 		store.data.kept = [...others, entry];

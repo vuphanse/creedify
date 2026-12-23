@@ -222,6 +222,8 @@ function dropParts(store, { drop }, broken, installing) {
 		} else {
 			gone.push(after[id]);
 			delete store.data.parts[id];
+			// So that installing it again asks again.
+			store.data.kept = store.data.kept.filter((kept) => kept.part !== id);
 		}
 	}
 	store.save();
