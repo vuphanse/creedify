@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 const HOME_PATH = /\/(?:Users|home)\/[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu;
 const ADDRESS = /[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})/g;
@@ -34,11 +35,13 @@ export function scanText(text) {
 }
 
 // Untracked files count too, so a leak is caught before it is committed.
-export function trackedFiles() {
+export function trackedFiles(root = ".") {
 	const listed = execFileSync(
 		"git",
 		["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-		{ encoding: "utf8" },
+		{ cwd: root, encoding: "utf8" },
 	);
-	return listed.split("\0").filter((file) => file && existsSync(file));
+	return listed
+		.split("\0")
+		.filter((file) => file && existsSync(join(root, file)));
 }

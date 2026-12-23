@@ -5,6 +5,7 @@ export default [
 	{
 		ignores: [
 			".ai-whisper/",
+			".worktrees/",
 			"docs/specs/",
 			"docs/superpowers/",
 			"parts/*/skills/",

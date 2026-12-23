@@ -1,7 +1,21 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { ESLint } from "eslint";
+import { getFileInfo } from "prettier";
 import { scanText, trackedFiles } from "./helpers/scan.mjs";
+
+const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
 test("no tracked file names the forbidden setting", () => {
 	const name = ["skipDangerousMode", "PermissionPrompt"].join("");
@@ -78,4 +92,30 @@ test("scanText leaves placeholders and ordinary words alone", () => {
 		"eslint@10.0.0 and @eslint/js",
 	];
 	for (const text of clean) assert.deepEqual(scanText(text), [], text);
+});
+
+test("a worktree under .worktrees/ is not listed for the guards", () => {
+	const root = mkdtempSync(join(tmpdir(), "g-"));
+	const nested = join(root, ".worktrees", "w");
+	mkdirSync(nested, { recursive: true });
+	for (const folder of [root, nested])
+		execFileSync("git", ["init", "--quiet"], { cwd: folder });
+	copyFileSync(join(repoRoot, ".gitignore"), join(root, ".gitignore"));
+	writeFileSync(join(nested, "inside.txt"), "");
+	writeFileSync(join(root, "z.txt"), "");
+	assert.deepEqual(trackedFiles(root), [".gitignore", "z.txt"]);
+});
+
+test("lint and format leave .worktrees/ alone", async () => {
+	const inside = join(repoRoot, ".worktrees", "w", "file.js");
+	assert.ok(
+		await new ESLint({ cwd: repoRoot }).isPathIgnored(inside),
+		"eslint",
+	);
+	const info = await getFileInfo(inside, {
+		ignorePath: [".gitignore", ".prettierignore"].map((name) =>
+			join(repoRoot, name),
+		),
+	});
+	assert.ok(info.ignored, "prettier");
 });
