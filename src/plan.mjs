@@ -19,6 +19,7 @@ import {
 	proposeItem,
 	readState,
 	reasonOf,
+	sameItem,
 	ABSENT,
 } from "./plan-item.mjs";
 import { planRemoval, recordedHeir, unticked } from "./plan-removal.mjs";
@@ -45,20 +46,17 @@ function proposeSettings(world, out, part, targets) {
 	}
 }
 
-// The remembered answers that nothing declares any more, of the parts that are loaded.
+// The remembered answers that nothing declares any more, of the parts that are loaded. One about an
+// item that is on record, or was left, goes with that.
 function staleAnswers(ctx, store, parts) {
-	const isDeclared = (entry) =>
-		parts.some((part) => {
-			// A block that the user kept stays in the file when its part names the agent no more.
-			const targets = entry.kind === "block" ? [entry.target] : part.targets;
-			return declares(ctx, { ...part, targets }, entry);
-		});
+	const items = [...store.data.items, ...store.data.left].filter(Boolean);
 	return store.data.kept.filter(
 		(entry) =>
 			// An answer about taking over a file is about no item.
 			entry.kind !== "import" &&
 			parts.some((part) => part.id === entry.part) &&
-			!isDeclared(entry),
+			!parts.some((part) => declares(ctx, part, entry)) &&
+			!items.some((item) => sameItem(item, entry)),
 	);
 }
 
@@ -640,6 +638,8 @@ export function makePlan({
 
 const YES = ["ours", "replace"];
 
+export const itemsOf = ({ item, also = [] }) => [item, ...also];
+
 // The plan with every question answered. Without an answer the user's things stay.
 export function settle(plan, answers) {
 	const changes = [...plan.changes];
@@ -653,7 +653,10 @@ export function settle(plan, answers) {
 		}
 		const { part, change, why, kept } = asked;
 		skipped.push({ part, what: whatOf(change), why });
-		if (kept) remember.push(kept);
+		// For each agent that reads the file, since it can be the file of any of them alone later.
+		for (const { target, location } of kept ? itemsOf(change) : []) {
+			remember.push({ ...kept, target, location });
+		}
 		takes.push(...(asked.takes ?? []));
 	}
 	// An install that parts share changes all of them. A part's notes are about what it adds.

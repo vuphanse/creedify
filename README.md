@@ -76,6 +76,11 @@ there and identical stays. It does not uninstall command line tools; it prints t
 Where a part goes and the rules block stays, the block is written again without the part's rules, and brought up to date
 if it was behind. A block you edited is left alone, and the rules to take out of it by hand are named.
 
+A rules block that you edited also stays in its file when its own part goes, or when you untick its agent, and creedify
+remembers that it is there. If the part comes back, the block is still yours: you are asked about it, and `--yes` keeps
+it. If you undo the edit, `remove` takes the block out. Once `remove` has taken out everything, nothing is remembered:
+the next install then replaces a block that stayed in a file, and the backup holds your version.
+
 It keeps `~/.creedify/backups/`, `~/.creedify/local-docs/` and `~/.creedify/preferences.local.json`. If you want a file
 exactly as it was before a run, copy it back from `~/.creedify/backups/<timestamp>/`, where it has the same path as
 under your home folder.
@@ -138,8 +143,8 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
 - What creedify installed and you left alone is updated without a question, and what a part no longer contains is
   removed, `--yes` included.
 - "Keep yours" is remembered until creedify's value changes or the part leaves that agent, and listed as "kept earlier".
-  For a rules block it is remembered until the part has left every agent, so that the block you kept is still yours when
-  the part comes back. A skipped skill is asked about every time.
+  For a rules block it is remembered also after the part has left, until `remove` has taken out everything. A skipped
+  skill is asked about every time.
 - A value you deleted is asked about again, and stays deleted under `--yes`.
 - What failed, was skipped for a missing need or was cut off is finished by running again. A run that was killed half way
   is settled by the next run.
@@ -284,10 +289,11 @@ says that nothing was saved. If that run removes creedify, the rule is saved and
 
 If you edit `preferences.local.json` by hand, `node ~/.creedify/repo/scripts/render-preferences.mjs` writes the blocks
 again without adding a rule. Where creedify installed them it works like the memorize command: it updates the installed
-blocks alone, with the rules that each installed part has there, and leaves one you edited or deleted. Where creedify
-installed no block, run it from the clone to write one for every agent it finds; `./install.sh remove` does not take
-those out. It waits for another creedify run in the same way, and writes nothing if the wait ends or if that run takes
-out the blocks.
+blocks alone, with the rules that each installed part has there, and leaves one you edited or deleted. Where the last
+block's part is gone and only one that you edited stayed, both commands write none, and say which file it is in and how
+to get one of creedify's again. Where creedify installed no block, run it from the clone to write one for every agent it
+finds; `./install.sh remove` does not take those out. It waits for another creedify run in the same way, and writes
+nothing if the wait ends or if that run takes out the blocks.
 
 When one agent's file cannot be updated, such as one with a broken BEGIN or END line, both commands still update the
 others, name that file and end with exit code 1.

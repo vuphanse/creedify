@@ -23,6 +23,7 @@ import {
 	removedMeanwhile,
 } from "../report.mjs";
 import { settleInterrupted } from "../settle.mjs";
+import { isBlock } from "../shared-file.mjs";
 import { writeBlock } from "./block.mjs";
 
 // For how many milliseconds a preference script waits for another run.
@@ -58,9 +59,11 @@ const isOurs = ({ seen }, { status, value, before }) =>
 	seen.value === value ||
 	(status !== "done" && before?.present && seen.value === before.value);
 
-// Whether creedify's own record says which agents have the block.
-export const holdsBlock = ({ data }) =>
-	data.items.some((item) => item?.kind === "block");
+const isInstalled = ({ data }) => data.items.some(isBlock);
+
+// Whether creedify's own record says which agents have the block, or had one that stayed there.
+export const holdsBlock = (store) =>
+	isInstalled(store) || store.data.left.length > 0;
 
 // Runs `work` under the lock and tells it whether the blocks are creedify's to write: `onRecord`
 // says so, or did when the script began, or a removal was at work since then. A home that a
@@ -79,7 +82,7 @@ export function updateBlocks(ctx, localFile) {
 	const problems = [];
 	const store = openRecord(ctx);
 	if (!store.exists) ctx.out(removedMeanwhile);
-	else if (!holdsBlock(store)) ctx.out(noBlockInstalled);
+	else if (!isInstalled(store)) ctx.out(noBlockInstalled(store.data.left));
 	else {
 		settleInterrupted(ctx, store);
 		const backup = createBackup(ctx);

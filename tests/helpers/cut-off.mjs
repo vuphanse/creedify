@@ -40,23 +40,43 @@ function outcome(s) {
 	};
 }
 
-// Runs `argv` in the sandbox, cut off after any write, and gives the number of states it left.
-export async function repeatAfterEachCut(s, argv) {
+// Runs `start` in the sandbox and gives the homes that it would leave, were it cut off at each write.
+async function cutRun(s, start) {
 	const home = s.path(".");
 	const copies = join(dirname(home), "cuts");
+	rmSync(copies, { recursive: true, force: true });
 	mkdirSync(copies);
-	const folders = await cutPoints(home, copies, () => runOk(s, argv));
+	return cutPoints(home, copies, start);
+}
+
+function putBack(s, folder) {
+	copyHome(folder, s.path("."));
+	// The lock names this process, which is still running.
+	if (!s.exists(".creedify")) return;
+	for (const name of readdirSync(s.path(".creedify"))) {
+		if (name.startsWith("lock")) rmSync(s.path(".creedify", name));
+	}
+}
+
+// Does `next` in each home that `start` leaves when it is cut off after any write, and gives their
+// number.
+export async function afterEachCut(s, start, next) {
+	const folders = await cutRun(s, start);
+	for (const folder of folders) {
+		putBack(s, folder);
+		await next();
+	}
+	return folders.length;
+}
+
+// Runs `argv` in the sandbox, cut off after any write, and gives the number of states it left.
+export async function repeatAfterEachCut(s, argv) {
+	const folders = await cutRun(s, () => runOk(s, argv));
 	const whole = outcome(s);
 
 	const wrong = [];
 	for (const [index, folder] of folders.entries()) {
-		copyHome(folder, home);
-		// The lock names this process, which is still running.
-		if (s.exists(".creedify")) {
-			for (const name of readdirSync(s.path(".creedify"))) {
-				if (name.startsWith("lock")) rmSync(s.path(".creedify", name));
-			}
-		}
+		putBack(s, folder);
 		const run = await s.run(argv);
 		try {
 			assert.equal(run.code, 0, run.out);

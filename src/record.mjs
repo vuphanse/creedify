@@ -19,8 +19,8 @@ import {
 	replaceFile,
 	utf8Text,
 } from "./files.mjs";
-import { isAbout } from "./plan-item.mjs";
-import { agreeOnShared } from "./shared-file.mjs";
+import { placeOf, sameItem } from "./plan-item.mjs";
+import { agreeOnShared, isBlock, leftAt } from "./shared-file.mjs";
 
 const VERSION = 1;
 const SHOWN_STATE = "~/.creedify/state.json";
@@ -52,6 +52,8 @@ const emptyRecord = () => ({
 	parts: {},
 	files: {},
 	items: [],
+	// The blocks that stayed in their file when their part left the agent, each as it was on record.
+	left: [],
 	kept: [],
 	commands: [],
 	// The parts that were chosen and are not done yet, each with the agents still to reach.
@@ -143,13 +145,16 @@ function parseRecord(bytes) {
 	if (data?.version !== VERSION) {
 		fail(`is not a version ${VERSION} record`);
 	}
-	// Absent from a record written before choices were kept.
+	// Absent from a record written before choices, or the blocks that were left, were kept.
 	data.chosen ??= {};
+	data.left ??= [];
 	for (const [key, empty] of Object.entries(emptyRecord())) {
 		if (empty !== null && kindOf(data[key]) !== kindOf(empty)) {
 			fail(`is damaged at "${key}"`);
 		}
 	}
+	// What is no block says nothing of one, and must not stop a removal.
+	data.left = data.left.filter(isBlock);
 	return data;
 }
 
@@ -168,8 +173,12 @@ function createStore(ctx, bytes) {
 				item.target === target &&
 				item.location === location,
 		);
+	const leftBeside = (item) =>
+		isBlock(item) ? leftAt(ctx, { data }, placeOf(ctx, item)) : [];
 	const recorded = (item) => {
-		const found = data.items[indexOf(item)];
+		const found =
+			data.items[indexOf(item)] ??
+			data.left.find((other) => sameItem(other, item));
 		if (!found) {
 			throw new RecordError(
 				`${item.kind} ${item.location} is not in the record`,
@@ -194,28 +203,46 @@ function createStore(ctx, bytes) {
 				delete earlier.before;
 				data.items[at] = { ...earlier, ...next, prior, origin };
 			}
+			data.left = data.left.filter((other) => !sameItem(other, item));
 			store.save();
 		},
 		finish(item) {
 			const found = recorded(item);
 			found.status = "done";
 			delete found.before;
+			const { value, separator } = found;
+			for (const other of leftBeside(item)) {
+				Object.assign(other, { value, separator });
+			}
 			store.save();
 		},
 		startRemoval(item) {
 			recorded(item).status = "removing";
 			store.save();
 		},
+		// Takes the answers about an item along. A block that is out of its file is left there for no
+		// other agent either.
 		drop(item) {
+			const gone = [item, ...leftBeside(item)];
+			const stays = (other) => !gone.some((each) => sameItem(each, other));
+			const at = indexOf(item);
+			if (at !== -1) data.items.splice(at, 1);
+			data.left = data.left.filter(stays);
+			data.kept = data.kept.filter(stays);
+			store.save();
+		},
+		// Takes a block off the record that stays in its file.
+		leave(item) {
 			const at = indexOf(item);
 			if (at === -1) return;
-			data.items.splice(at, 1);
+			data.left.push(...data.items.splice(at, 1));
 			store.save();
 		},
 		// An answer about a value is no longer of use once ours is in its place.
 		forgetAnswers(items) {
+			const about = items.flatMap((item) => [item, ...leftBeside(item)]);
 			const kept = data.kept.filter(
-				(answer) => !items.some((item) => isAbout(ctx, answer, item)),
+				(answer) => !about.some((item) => sameItem(answer, item)),
 			);
 			if (kept.length === data.kept.length) return;
 			data.kept = kept;

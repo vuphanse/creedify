@@ -366,8 +366,16 @@ export const blockMissing = (file) =>
 export const removedMeanwhile =
 	"creedify was removed meanwhile, so no rules block was written.";
 
-export const noBlockInstalled =
-	"No rules block is installed, so none was written; it comes with working-setup, through ./install.sh";
+// `left` are the blocks that stayed in their files when their part went.
+export function noBlockInstalled(left) {
+	const none = "No rules block is installed, so none was written";
+	if (!left.length) {
+		return `${none}; it comes with working-setup, through ./install.sh`;
+	}
+	const files = [...new Set(left.map(({ location }) => `~/${location}`))];
+	const parts = [...new Set(left.map(({ part }) => part))].join(", ");
+	return `${none}. One stayed in ${files.join(" and in ")} when ${parts} went. To have creedify look after it again, or to get a new one if you deleted it, run ./install.sh and choose ${parts}`;
+}
 
 export const importQuestion = (from, to, part) => ({
 	id: "import",

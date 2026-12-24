@@ -5,7 +5,7 @@ import { setImmediate as turn } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { homeRelative } from "./files.mjs";
 import { sameEntry, tablesBeside } from "./mcp.mjs";
-import { PlanError, readState } from "./plan.mjs";
+import { itemsOf, PlanError, readState } from "./plan.mjs";
 import { backupSkill, installSkill } from "./skills.mjs";
 
 // A signal that arrived while a command ran is acted on only when the event loop turns, which
@@ -22,8 +22,6 @@ export const findItem = (store, { kind, target, location }) =>
 			item.target === target &&
 			item.location === location,
 	);
-
-export const itemsOf = ({ item, also = [] }) => [item, ...also];
 
 // A skills folder that was not there is creedify's to take away once nothing is left in it.
 function noteNewFolder({ ctx, store }, folder) {

@@ -4,11 +4,17 @@ import { join } from "node:path";
 import { guardPath } from "./files.mjs";
 import { placeOf, readState } from "./plan-item.mjs";
 
-const isBlock = (item) => item?.kind === "block";
+export const isBlock = (item) => item?.kind === "block";
 
 // The recorded blocks that stand in the file at `place`, for whichever agent.
 export const recordedAt = (ctx, { data }, place) =>
 	data.items.filter((item) => isBlock(item) && placeOf(ctx, item) === place);
+
+// Those that went off the record and stayed in that file.
+export const leftAt = (ctx, { data }, place) =>
+	place === null
+		? []
+		: data.left.filter((item) => placeOf(ctx, item) === place);
 
 const isLink = (path) =>
 	lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
@@ -39,9 +45,8 @@ function heldIn(ctx, place) {
 // leave it with a line break too many. The block that the file holds speaks for all, and where the
 // blocks are alike, or none of them is there, the item whose own path it is.
 export function agreeOnShared(ctx, data) {
-	const files = Map.groupBy(data.items.filter(isBlock), (item) =>
-		placeOf(ctx, item),
-	);
+	const blocks = [...data.items, ...data.left].filter(isBlock);
+	const files = Map.groupBy(blocks, (item) => placeOf(ctx, item));
 	files.delete(null);
 	for (const [place, items] of files) {
 		if (items.length < 2) continue;

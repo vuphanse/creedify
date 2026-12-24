@@ -150,6 +150,7 @@ test("reading a record that is not there creates nothing", () => {
 		parts: {},
 		files: {},
 		items: [],
+		left: [],
 		kept: [],
 		commands: [],
 		chosen: {},

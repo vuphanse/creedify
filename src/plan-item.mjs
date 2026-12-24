@@ -210,17 +210,8 @@ export function placeOf(ctx, { location }) {
 	}
 }
 
-// Whether a remembered answer is about this item. One about a block is about the edit in its file,
-// whichever of the agents that read the file it was asked for.
-export function isAbout(ctx, answer, item) {
-	if (sameItem(answer, item)) return true;
-	if (answer.kind !== "block" || item.kind !== "block") return false;
-	const place = placeOf(ctx, item);
-	return place !== null && placeOf(ctx, answer) === place;
-}
-
 // The answer "keep yours" about this item, while creedify still declares the value declined.
-const keptAnswer = (store, item) =>
+export const keptAnswer = (store, item) =>
 	store.data.kept.find(
 		(kept) =>
 			sameItem(kept, item) && isDeepStrictEqual(kept.declined, item.value),
@@ -260,10 +251,10 @@ export const skip = (out, change, why) =>
 // Puts one item into the plan: as a change, a question, something left alone, or nothing.
 export function propose(world, out, change, recorded, action) {
 	const { item, seen } = change;
-	const { ctx, store } = world;
+	const { store } = world;
 	if (action === "none" || action === "adopt") {
 		// The machine holds creedify's value, so an earlier "no" to it says nothing any more.
-		for (const kept of store.data.kept.filter((k) => isAbout(ctx, k, item))) {
+		for (const kept of store.data.kept.filter((k) => sameItem(k, item))) {
 			world.stale?.add(kept);
 		}
 		if (action === "adopt") out.changes.push({ ...change, op: "adopt" });

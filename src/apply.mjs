@@ -5,7 +5,6 @@ import { applyRemoval } from "./apply-removal.mjs";
 import {
 	checkUnchanged,
 	findItem,
-	itemsOf,
 	letSignalsIn,
 	writeSkill,
 } from "./apply-shared.mjs";
@@ -27,6 +26,7 @@ import {
 	applyOrder,
 	blockText,
 	editText,
+	itemsOf,
 	planBundle,
 	realPlace,
 	reasonOf,
@@ -231,7 +231,7 @@ function dropReplaced({ ctx, store }, replaced) {
 		const taken = recordedAt(ctx, store, place).some(
 			({ target, status }) => status === "done" && !goes.includes(target),
 		);
-		if (place !== null && taken) store.drop(item);
+		if (place !== null && taken) store.leave(item);
 	}
 }
 

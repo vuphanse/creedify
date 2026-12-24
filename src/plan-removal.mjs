@@ -10,10 +10,10 @@ import { blockText, recordsWithout } from "./plan-block.mjs";
 import {
 	ABSENT,
 	holder,
-	isAbout,
 	PlanError,
 	readState,
 	reasonOf,
+	sameItem,
 	sha,
 } from "./plan-item.mjs";
 import { realPlace } from "./plan-skills.mjs";
@@ -427,7 +427,7 @@ function planRender(ctx, out, store, { drop, order, group, staying }) {
 	}
 	const { item, seen } = change;
 	const isAnswered = store.data.kept.some((answer) =>
-		isAbout(ctx, answer, item),
+		staying.some((other) => sameItem(answer, other.item)),
 	);
 	if (seen.value === value) {
 		const isRecorded = [item, ...change.also].every(
@@ -568,9 +568,12 @@ export function planRemoval(ctx, store, choose) {
 	} = choose ?? {};
 	const out = { changes: [], skipped: [], failed: [], held: [], replaced: [] };
 
+	// The `remove` command also looks again at the blocks that stayed when their part went. They come
+	// last, so that a file is named for an agent that has its block on record.
+	const again = choose?.goes ? [] : store.data.left.filter(goes);
 	// Newest first, so that what one item made for another is undone after it.
 	const located = [];
-	for (const item of store.data.items.toReversed()) {
+	for (const item of [...again, ...store.data.items].toReversed()) {
 		const single = !["skill", "block"].includes(item?.kind);
 		if (single && !goes(item)) continue;
 		// The others are located only to see what they share with those that go.
