@@ -432,6 +432,10 @@ export function leftReason(change, state) {
 	if (state === "deleted") {
 		return `you deleted it, so it stays deleted${earlier(change)}`;
 	}
+	if (state === "extended") {
+		const table = `[mcp_servers.${item.location}]`;
+		return `you added ${change.beside.join(", ")} under it, which Codex cannot read without the server, so the server and what you added stay; delete ${table} and all tables under it from ${where} by hand if you do not want them`;
+	}
 	const stays = (by) => `so it stays; ${by} if you do not want it`;
 	switch (item.kind) {
 		case "skill":

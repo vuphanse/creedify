@@ -605,12 +605,18 @@ test("codex changes transport without leaving a table that does not fit", () => 
 	assert.equal(s.read(CONFIG), http);
 });
 
-test("codex removes tool approvals added after our entry", () => {
+test("codex does not delete a server that has tool approvals added after our entry", () => {
 	const original = 'model = "m"\n\n[mcp_servers.x2]\ncommand = "keep"\n';
 	const { s, write, restore, items } = box();
 	s.write(CONFIG, original);
 	write("codex", "x", { ...OURS, env: { E: "1" } });
-	s.write(CONFIG, `${s.read(CONFIG)}\n${TOOLS}`);
+	const ours = s.read(CONFIG);
+	s.write(CONFIG, `${ours}\n${TOOLS}`);
+	assert.throws(() => restore("codex", "x", items()[0].prior), /tools\.a/);
+	assert.equal(s.read(CONFIG), `${ours}\n${TOOLS}`);
+	assert.equal(items()[0].status, "done");
+
+	s.write(CONFIG, ours);
 	restore("codex", "x", items()[0].prior);
 	assert.equal(s.read(CONFIG), original);
 });

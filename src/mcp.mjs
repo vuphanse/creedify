@@ -498,6 +498,19 @@ export function readEntry(ctx, target, name) {
 	throw new McpError(`no such target: ${target}`);
 }
 
+const namesBeside = ({ tables }) =>
+	tables
+		.filter((table) => !isEntryTable(table))
+		.map(({ path }) => path.join("."));
+
+// The tables under a server that are no part of its entry, such as the approval of a tool.
+// Creedify writes none, so they are the user's.
+export function tablesBeside(ctx, target, name) {
+	if (target !== "codex") return [];
+	const text = readManaged(ctx, codexFile(ctx)) ?? "";
+	return namesBeside(parseCodex(text, name));
+}
+
 function checkName(name) {
 	if (!NAME.test(name)) {
 		throw new McpError(
@@ -689,14 +702,18 @@ export function restoreEntry(ctx, io, target, name, prior) {
 		const path = codexFile(ctx);
 		const text = readManaged(ctx, path) ?? "";
 		const found = parseCodex(text, name);
+		const beside = namesBeside(found);
 		if (prior.present) refuseMisfit(name, found, prior.value.entry);
-		// With nothing to go back to, every table goes: one left without its server stops Codex.
+		else if (beside.length) {
+			// They are the user's, and one left without its server stops Codex.
+			throw new McpError(
+				`~/.codex/config.toml: MCP server ${name} is not deleted, because creedify did not write ${beside.join(", ")} under it`,
+			);
+		}
 		const next = inFile(ctx, path, () =>
-			prior.present
-				? spliceTables(text, found.owned, prior.value.text, {
-						verbatim: true,
-					})
-				: spliceTables(text, found.tables, null),
+			spliceTables(text, found.owned, prior.present ? prior.value.text : null, {
+				verbatim: true,
+			}),
 		);
 		io.store.startRemoval(key);
 		if (next !== text) {

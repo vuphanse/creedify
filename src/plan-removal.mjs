@@ -4,7 +4,7 @@ import { basename, isAbsolute, join, normalize } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { cachedCorpus } from "./corpus.mjs";
 import { guardPath, ownFolder } from "./files.mjs";
-import { cameBack, hasCopy, sameEntry } from "./mcp.mjs";
+import { cameBack, hasCopy, sameEntry, tablesBeside } from "./mcp.mjs";
 import { blockText, recordsWithout, rulesOf } from "./plan-block.mjs";
 import {
 	ABSENT,
@@ -168,7 +168,7 @@ function halfRestored(change) {
 }
 
 // "undo": the machine holds what creedify recorded. "same": it already holds what was there
-// before. "changed" and "deleted": the user did something since.
+// before. "changed", "extended" and "deleted": the user did something since.
 function classify(ctx, change) {
 	const { item, seen } = change;
 	const { prior, before, status } = item;
@@ -183,7 +183,10 @@ function classify(ctx, change) {
 	const ours =
 		(seen.present && holder(ctx, change)(item.value)) ||
 		(status !== "done" && before !== undefined && isAt(ctx, change, before));
-	if (ours) return isUncopied(item, prior) ? "same" : "undo";
+	if (ours && isUncopied(item, prior)) return "same";
+	// Tables that stand beside an entry from before creedify can stay when that one comes back.
+	if (ours && change.beside?.length && !prior.present) return "extended";
+	if (ours) return "undo";
 	return seen.present ? "changed" : "deleted";
 }
 
@@ -218,6 +221,10 @@ function skillRestore(ctx, { item }) {
 // Puts one item into the plan.
 function planItem(ctx, out, change) {
 	change.seen = readState(ctx, change);
+	if (change.item.kind === "mcp") {
+		const { target, location } = change.item;
+		change.beside = tablesBeside(ctx, target, location);
+	}
 	const state = classify(ctx, change);
 	if (state === "undo") {
 		const extra =

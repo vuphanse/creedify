@@ -80,6 +80,12 @@ under your home folder.
 If you had your own Claude Code MCP entry under a name creedify used, run `remove` in an ordinary terminal, outside a
 Claude Code session. Claude Code refuses to take the entry back from inside one.
 
+A table under one of creedify's servers in `~/.codex/config.toml`, such as `[mcp_servers.ai-cortex.tools.recall_memory]`
+with the approval of one tool, is yours. An update leaves it alone. `remove`, or unticking the part or Codex, then leaves
+the server too, because Codex cannot read the one without the other, and names the table. To be rid of both, delete
+`[mcp_servers.ai-cortex]` and every table under it by hand. If the server was yours before creedify, your version comes
+back and the table stays with it.
+
 If Claude Code is no longer on the machine, `remove` cannot take its MCP entry out, because creedify never edits
 `~/.claude.json` itself. The report names the entry. Delete it from `mcpServers` in that file by hand, or put your own
 earlier entry back where the report says so, and run `remove` again.

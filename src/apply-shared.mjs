@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { homeRelative } from "./files.mjs";
-import { sameEntry } from "./mcp.mjs";
+import { sameEntry, tablesBeside } from "./mcp.mjs";
 import { PlanError, readState } from "./plan.mjs";
 import { backupSkill, installSkill } from "./skills.mjs";
 
@@ -63,8 +63,18 @@ const sameState = ({ item }, a, b) =>
 		? sameEntry(a.value, b.value)
 		: isDeepStrictEqual(a, b);
 
+// Only a removal has them, because only a removal could take the user's tables with it.
+const sameBeside = (ctx, { item, beside }) =>
+	!beside ||
+	isDeepStrictEqual(tablesBeside(ctx, item.target, item.location), beside);
+
 export function checkUnchanged({ ctx, plan }, planned) {
-	if (sameState(planned, readState(ctx, planned), planned.seen)) return;
+	if (
+		sameState(planned, readState(ctx, planned), planned.seen) &&
+		sameBeside(ctx, planned)
+	) {
+		return;
+	}
 	const command = planned.removal ? plan.removal.command : "./install.sh";
 	throw new PlanError(
 		`changed after the preview, so it was left as it is; run ${command} again`,
