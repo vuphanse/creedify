@@ -283,7 +283,8 @@ If you edit `preferences.local.json` by hand, `node ~/.creedify/repo/scripts/ren
 again without adding a rule. Where creedify installed them it works like the memorize command: it updates the installed
 blocks alone, with the rules that each installed part has there, and leaves one you edited or deleted. Where creedify
 installed no block, run it from the clone to write one for every agent it finds; `./install.sh remove` does not take
-those out.
+those out. It waits for another creedify run in the same way, and writes nothing if the wait ends or if that run takes
+out the blocks.
 
 When one agent's file cannot be updated, such as one with a broken BEGIN or END line, both commands still update the
 others, name that file and end with exit code 1.

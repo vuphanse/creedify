@@ -1,6 +1,7 @@
 // The render script on a home that creedify set up, and both scripts while creedify is removed.
 import assert from "node:assert/strict";
-import { rmSync, symlinkSync, watch } from "node:fs";
+import fs, { rmSync, symlinkSync, watch } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { applyPlan } from "../src/apply.mjs";
@@ -168,16 +169,24 @@ test("both scripts name every file they cannot update, and still clear the old b
 });
 
 test("the render script waits for a lock and then gives up", async () => {
-	const s = await installedBox();
-	s.write(LOCK, String(process.pid));
-	s.write(LOCAL, localRules("own"));
-	const before = s.contents();
-	const from = Date.now();
-	const run = await render(s);
-	assert.equal(run.code, 1);
-	assert.ok(Date.now() - from >= 4000);
-	assert.ok(run.stderr.includes(`process ${process.pid}`), run.stderr);
-	assert.deepEqual(s.contents(), before);
+	const givesUp = async (s, word) => {
+		s.write(LOCK, `${process.pid}${word}`);
+		s.write(LOCAL, localRules("own"));
+		const before = s.contents();
+		const from = Date.now();
+		const run = await render(s);
+		assert.equal(run.code, 1, run.stdout);
+		assert.ok(Date.now() - from >= 4000);
+		assert.match(run.stderr, /^No rules block was written: /);
+		assert.ok(run.stderr.includes(`process ${process.pid}`), run.stderr);
+		assert.deepEqual(s.contents(), before);
+	};
+	// The second home has no block on record, so the script would write one for every agent.
+	await Promise.all([
+		givesUp(await installedBox(), ""),
+		givesUp(sandbox(), ""),
+		givesUp(sandbox(), " removing"),
+	]);
 });
 
 test("the render script still clears the block that Codex no longer reads", async () => {
@@ -222,28 +231,109 @@ async function startWaiting(s, start) {
 	return { run };
 }
 
+// Does `before`, starts the script, does `after` once it waits, and gives what the script said.
+// All of it is under one lock, as within one run of creedify.
+async function meanwhile(s, start, { before, after, removes }) {
+	const ctx = s.context();
+	let waiting;
+	const work = async () => {
+		await before?.(ctx);
+		waiting = await startWaiting(s, start);
+		await after?.(ctx);
+	};
+	await withLock(ctx, work, { removes });
+	const run = await waiting.run;
+	ctx.cleanup();
+	assert.equal(run.code, 0, run.stderr);
+	assert.ok(!s.exists(LOCK));
+	return run;
+}
+
+const removal = (what) => async (ctx) => {
+	const store = openRecord(ctx);
+	await applyPlan(ctx, store, planRemoval(ctx, store, what));
+};
+const removeRules = removal({ parts: ["fx-rules"] });
+const removeAll = removal(null);
+
 for (const [name, start] of [
 	["memorize", (s) => memorize(s, "late")],
 	["the render script", render],
 ]) {
-	test(`${name} that waits while creedify is removed writes no block`, async () => {
-		const s = await installedBox();
-		s.write(LOCAL, localRules("own"));
-		const ctx = s.context();
-		let waiting;
-		await withLock(ctx, async () => {
-			waiting = await startWaiting(s, start);
-			const store = openRecord(ctx);
-			await applyPlan(ctx, store, planRemoval(ctx, store, null));
-		});
-		const run = await waiting.run;
-		ctx.cleanup();
-		assert.equal(run.code, 0, run.stderr);
-		for (const file of [CLAUDE, CODEX, STATE, LOCK]) {
-			assert.ok(!s.exists(file), file);
-		}
-		assert.match(run.stdout, /creedify was removed meanwhile/);
+	const saved = (s) => {
 		assert.match(s.read(LOCAL), /Rule own\./);
 		if (start !== render) assert.match(s.read(LOCAL), /Rule late\./);
+	};
+
+	for (const [moment, steps] of Object.entries({
+		"before its first change": { after: removeAll },
+		"once no block is on record": { before: removeRules, after: removeAll },
+		"once the record is deleted": { before: removeAll },
+	})) {
+		test(`${name} started during a removal, ${moment}, writes no block`, async () => {
+			const s = await installedBox();
+			s.write(LOCAL, localRules("own"));
+			const run = await meanwhile(s, start, { ...steps, removes: true });
+			for (const file of [CLAUDE, CODEX, STATE]) {
+				assert.ok(!s.exists(file), file);
+			}
+			assert.match(run.stdout, /creedify was removed meanwhile/);
+			saved(s);
+		});
+	}
+
+	test(`${name} started while only the part with the block goes writes none`, async () => {
+		const s = await installedBox();
+		s.write(LOCAL, localRules("own"));
+		const steps = { before: removeRules, removes: true };
+		const run = await meanwhile(s, start, steps);
+		for (const file of [CLAUDE, CODEX]) assert.ok(!s.exists(file), file);
+		assert.ok(s.exists(STATE));
+		assert.match(run.stdout, /No rules block is installed/);
+		saved(s);
+	});
+
+	test(`${name} started during a first install writes only what that installs`, async () => {
+		const s = await installedBox();
+		const made = [STATE, CLAUDE].map((file) => [file, s.read(file)]);
+		for (const [file] of made) rmSync(s.path(file));
+		s.write(LOCAL, localRules("own"));
+		await meanwhile(s, start, {
+			after: () => made.forEach(([file, text]) => s.write(file, text)),
+		});
+		assert.match(s.read(CLAUDE), /Rule own\./);
+		assert.match(s.read(CLAUDE), /Do extra\./);
+		assert.ok(!s.exists(CODEX));
+		saved(s);
 	});
 }
+
+test("a run says in its lock whether it removes anything", async (t) => {
+	const s = sandbox();
+	const locks = [];
+	const link = fs.linkSync;
+	t.mock.method(fs, "linkSync", (from, to) => {
+		link(from, to);
+		if (to === s.path(LOCK)) locks.push(s.read(LOCK));
+	});
+	syncBuiltinESMExports();
+	const install = ["--parts", "fx-rules,fx-skills,fx-settings", "--yes"];
+	const plain = `${process.pid}`;
+	try {
+		for (const [argv, answers, word] of [
+			[install, {}, plain],
+			// What goes is known only from the answers.
+			[[], { parts: ["fx-rules", "fx-skills"] }, `${plain} removing`],
+			[["remove", "fx-rules", "--yes"], {}, `${plain} removing`],
+			[install, {}, plain],
+			[["remove", "--yes"], {}, `${plain} removing`],
+		]) {
+			await runOk(s, argv, answers);
+			assert.deepEqual(locks.splice(0), [word], argv.join(" "));
+		}
+	} finally {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	}
+	assert.ok(!s.exists(LOCK));
+});

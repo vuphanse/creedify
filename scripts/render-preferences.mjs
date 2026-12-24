@@ -6,6 +6,7 @@ import {
 	FileError,
 	guardPath,
 	isSameFile,
+	ownFolder,
 	ProtectedFileError,
 	readManaged,
 } from "../src/files.mjs";
@@ -17,8 +18,8 @@ import {
 } from "../src/preferences/block.mjs";
 import {
 	holdsBlock,
-	LOCK_WAIT,
 	updateBlocks,
+	withBlocks,
 } from "../src/preferences/installed.mjs";
 import {
 	getHomeDir,
@@ -26,7 +27,7 @@ import {
 	localPreferencesPath,
 	renderBody,
 } from "../src/preferences/layers.mjs";
-import { openRecord, withLock } from "../src/record.mjs";
+import { LockError, openRecord } from "../src/record.mjs";
 
 const AGENTS = [
 	{ name: "codex", marker: ".codex", file: ".codex/AGENTS.md" },
@@ -94,8 +95,11 @@ export function renderDetected(ctx, localFile) {
 // Where creedify installed the block it says which agents have it and what is in it, so the block
 // is written as the memorize command writes it.
 async function render(ctx, localFile) {
-	if (!holdsBlock(openRecord(ctx))) return renderDetected(ctx, localFile);
-	const work = () => {
+	// The lock would make the folder in a home that creedify has not touched.
+	if (!existsSync(ownFolder(ctx))) return renderDetected(ctx, localFile);
+	const onRecord = () => holdsBlock(openRecord(ctx));
+	return withBlocks(ctx, onRecord, (installed) => {
+		if (!installed) return renderDetected(ctx, localFile);
 		const problems = updateBlocks(ctx, localFile);
 		for (const problem of problems) {
 			console.error(`${problem}; left as it is`);
@@ -105,8 +109,7 @@ async function render(ctx, localFile) {
 		);
 		const cleared = !onCodex || clearLegacyBlock(ctx);
 		return cleared && !problems.length;
-	};
-	return withLock(ctx, work, { wait: LOCK_WAIT });
+	});
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
@@ -125,7 +128,11 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
 	try {
 		if (!(await render(ctx, localFile))) process.exitCode = 1;
 	} catch (error) {
-		console.error(`Not every rules block could be written: ${error.message}`);
+		const what =
+			error instanceof LockError
+				? "No rules block was written"
+				: "Not every rules block could be written";
+		console.error(`${what}: ${error.message}`);
 		process.exitCode = 1;
 	}
 }

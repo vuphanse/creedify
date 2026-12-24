@@ -12,6 +12,7 @@ import fs, {
 import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import {
+	isRemoving,
 	LockError,
 	openRecord,
 	RecordChangedError,
@@ -269,6 +270,44 @@ test("a second run is refused while the lock is held, and a dead process's lock 
 		assert.ok(ran, `lock holding '${stale}'`);
 		assert.deepEqual(readdirSync(s.path(".creedify")), []);
 	}
+});
+
+test("the lock says that its run removes something, and is still that run's own", async () => {
+	const { s, ctx } = box();
+	const word = `${process.pid} removing`;
+	assert.equal(isRemoving(ctx), false);
+	const seen = [];
+	await withLock(
+		ctx,
+		async () => {
+			assert.equal(s.read(LOCK), word);
+			assert.equal(isRemoving(ctx), true);
+			await assert.rejects(
+				withLock(ctx, () => assert.fail("ran"), {
+					onBusy: (error) => seen.push(error.removes),
+				}),
+				(error) =>
+					error instanceof LockError &&
+					error.message.includes(`process ${process.pid})`),
+			);
+		},
+		{ removes: true },
+	);
+	assert.deepEqual(seen, [true]);
+	assert.deepEqual(readdirSync(s.path(".creedify")), []);
+	await withLock(ctx, () => assert.equal(isRemoving(ctx), false));
+
+	// A run that was killed removes nothing any more, and its lock is taken over.
+	s.write(LOCK, `${deadPid()} removing`);
+	assert.equal(isRemoving(ctx), false);
+	let ran = false;
+	await withLock(ctx, () => (ran = s.read(LOCK) === String(process.pid)));
+	assert.ok(ran);
+	assert.deepEqual(readdirSync(s.path(".creedify")), []);
+
+	const others = `${process.ppid} removing`;
+	await withLock(ctx, () => s.write(LOCK, others), { removes: true });
+	assert.equal(s.read(LOCK), others);
 });
 
 // Stands in for what other runs do between one step of this one and the next.

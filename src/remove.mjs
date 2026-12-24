@@ -79,8 +79,10 @@ async function steps(command, ctx) {
 		return exitCode(plan);
 	}
 
-	const result = await withLock(ctx, () =>
-		applyPlan(ctx, reopenRecord(ctx, store), plan),
+	const result = await withLock(
+		ctx,
+		() => applyPlan(ctx, reopenRecord(ctx, store), plan),
+		{ removes: true },
 	);
 	ctx.out(removalReport(result));
 	return exitCode(result);

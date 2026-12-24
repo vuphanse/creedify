@@ -155,14 +155,17 @@ async function steps(command, ctx) {
 	if (altered) question = "Apply these changes?";
 	if (!(await confirmed(command, ctx, question))) return exitCode(plan);
 
-	const result = await withLock(ctx, async () => {
+	const work = async () => {
 		const locked = reopenRecord(ctx, store);
 		settleInterrupted(ctx, locked);
 		const applied = await applyPlan(ctx, locked, plan);
 		// A run that only had answers to remember writes the record and nothing else.
 		if (changes) keepWhatWasUsed(ctx, locked, corpus, applied);
 		return applied;
-	});
+	};
+	// The plan is the one that was confirmed, so what it removes is known before the lock is taken.
+	const removes = Boolean(plan.removal);
+	const result = await withLock(ctx, work, { removes });
 	ctx.out(plan.removal ? removalReport(result) : reportText(result));
 	return exitCode(result);
 }

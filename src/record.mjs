@@ -31,8 +31,14 @@ export class RecordChangedError extends Error {
 	name = "RecordChangedError";
 }
 
+// `removes` says that the run which holds the lock removes something.
 export class LockError extends Error {
 	name = "LockError";
+
+	constructor(message, { removes = false } = {}) {
+		super(message);
+		this.removes = removes;
+	}
 }
 
 const emptyRecord = () => ({
@@ -256,12 +262,27 @@ function isAlive(pid) {
 	}
 }
 
+const lockPath = (ctx) => join(ownFolder(ctx), "lock");
+
+// What a lock file says: its holder, and whether that run removes something. Once a removal has
+// taken the last block off the record, nothing else tells its home from one without creedify.
+const lockText = (removes) => `${process.pid}${removes ? " removing" : ""}`;
+
+function parseLock(bytes) {
+	const text = bytes?.toString("utf8") ?? "";
+	const found = /^([1-9]\d*)( removing)?$/.exec(text);
+	return {
+		holder: found && Number(found[1]),
+		removes: Boolean(found?.[2]),
+	};
+}
+
 // Linking a finished file means that no one ever sees a lock without its holder.
-function create(path) {
+function create(path, { removes = false } = {}) {
 	const temp = `${path}.${process.pid}`;
 	// One left by a killed run may be a second name of the lock, which writing into it would change.
 	rmSync(temp, { force: true });
-	writeFileSync(temp, String(process.pid), { mode: 0o600 });
+	writeFileSync(temp, lockText(removes), { mode: 0o600 });
 	try {
 		linkSync(temp, path);
 		return true;
@@ -274,9 +295,7 @@ function create(path) {
 }
 
 function release(path) {
-	if (readOptional(path)?.toString("utf8") === String(process.pid)) {
-		unlinkSync(path);
-	}
+	if (parseLock(readOptional(path)).holder === process.pid) unlinkSync(path);
 }
 
 // "gone" covers a file that changed while it was being judged: a holder may have released it and
@@ -284,25 +303,33 @@ function release(path) {
 function judge(path) {
 	const bytes = readOptional(path);
 	if (bytes === null) return { state: "gone" };
-	const text = bytes.toString("utf8");
-	const holder = /^[1-9]\d*$/.test(text) ? Number(text) : null;
-	if (holder !== null && isAlive(holder)) return { state: "alive", holder };
+	const { holder, removes } = parseLock(bytes);
+	if (holder !== null && isAlive(holder)) {
+		return { state: "alive", holder, removes };
+	}
 	const same = readOptional(path)?.equals(bytes) ?? false;
 	return { state: same ? "stale" : "gone" };
 }
 
-function refuseIfAlive({ state, holder }, shownPath) {
+// Whether a run that removes something holds the lock now.
+export const isRemoving = (ctx) =>
+	attempt(ctx, "read", lockPath(ctx), () => judge(lockPath(ctx))).removes ===
+	true;
+
+function refuseIfAlive({ state, holder, removes }, shownPath) {
 	if (state !== "alive") return;
 	throw new LockError(
 		`another creedify run (process ${holder}) holds ${shownPath}; if there is none, delete that file`,
+		{ removes },
 	);
 }
 
 // Takes the lock, or takes it over from a process that is gone, and returns its release.
-function takeLock(ctx) {
-	const path = join(makeOwnFolder(ctx), "lock");
+function takeLock(ctx, removes) {
+	makeOwnFolder(ctx);
+	const path = lockPath(ctx);
 	const guard = `${path}.takeover`;
-	while (!create(path)) {
+	while (!create(path, { removes })) {
 		const found = judge(path);
 		refuseIfAlive(found, ctx.tilde(path));
 		if (found.state === "gone") continue;
@@ -330,21 +357,24 @@ function takeLock(ctx) {
 	};
 }
 
-async function takeLockWithin(ctx, wait) {
+async function takeLockWithin(ctx, { wait = 0, removes = false, onBusy }) {
 	const until = Date.now() + wait;
 	for (;;) {
 		try {
-			return attempt(ctx, "lock", ownFolder(ctx), () => takeLock(ctx));
+			return attempt(ctx, "lock", ownFolder(ctx), () => takeLock(ctx, removes));
 		} catch (error) {
-			if (!(error instanceof LockError) || Date.now() >= until) throw error;
+			if (!(error instanceof LockError)) throw error;
+			onBusy?.(error);
+			if (Date.now() >= until) throw error;
 		}
 		await sleep(LOCK_RETRY);
 	}
 }
 
-// `wait` is for how many milliseconds a lock that another run holds is tried again.
-export async function withLock(ctx, fn, { wait = 0 } = {}) {
-	const unlock = await takeLockWithin(ctx, wait);
+// `wait` is for how many milliseconds a lock that another run holds is tried again; `onBusy` is
+// given the error of each try. A run that takes anything off the record says so with `removes`.
+export async function withLock(ctx, fn, options = {}) {
+	const unlock = await takeLockWithin(ctx, options);
 	try {
 		return await fn();
 	} finally {

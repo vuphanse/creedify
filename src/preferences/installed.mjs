@@ -8,7 +8,12 @@ import {
 	writeManaged,
 } from "../files.mjs";
 import { blockText } from "../plan-block.mjs";
-import { openRecord, withBlockAgents } from "../record.mjs";
+import {
+	isRemoving,
+	openRecord,
+	withBlockAgents,
+	withLock,
+} from "../record.mjs";
 import { PlanError, readState, sha } from "../plan-item.mjs";
 import { changeFor } from "../plan-removal.mjs";
 import {
@@ -21,7 +26,7 @@ import { settleInterrupted } from "../settle.mjs";
 import { writeBlock } from "./block.mjs";
 
 // For how many milliseconds a preference script waits for another run.
-export const LOCK_WAIT = 5_000;
+const LOCK_WAIT = 5_000;
 
 // Runs `work` for one file, so that what is wrong with it leaves the others to be written.
 function apart(problems, work) {
@@ -57,9 +62,19 @@ const isOurs = ({ seen }, { status, value, before }) =>
 export const holdsBlock = ({ data }) =>
 	data.items.some((item) => item?.kind === "block");
 
-// What both preference scripts do under the lock on a home that had a record when they began.
-// `localFile` is where the user's own rules are. Returns what is wrong with each file that could
-// not be updated.
+// Runs `work` under the lock and tells it whether the blocks are creedify's to write: `onRecord`
+// says so, or did when the script began, or a removal was at work since then. A home that a
+// removal has just emptied would else pass for one where creedify never installed anything.
+export async function withBlocks(ctx, onRecord, work) {
+	let installed = isRemoving(ctx) || onRecord();
+	return withLock(ctx, () => work(installed || onRecord()), {
+		wait: LOCK_WAIT,
+		onBusy: ({ removes }) => (installed ||= removes),
+	});
+}
+
+// What both preference scripts then do where the blocks are creedify's. `localFile` is where the
+// user's own rules are. Returns what is wrong with each file that could not be updated.
 export function updateBlocks(ctx, localFile) {
 	const problems = [];
 	const store = openRecord(ctx);

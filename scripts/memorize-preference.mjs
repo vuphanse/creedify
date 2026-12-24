@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { createContext } from "../src/context.mjs";
 import { attempt, guardPath, replaceFile } from "../src/files.mjs";
 import { holdsMarker } from "../src/preferences/block.mjs";
-import { LOCK_WAIT, updateBlocks } from "../src/preferences/installed.mjs";
+import { updateBlocks, withBlocks } from "../src/preferences/installed.mjs";
 import {
 	getHomeDir,
 	localPreferencesPath,
@@ -12,7 +12,7 @@ import {
 	readLocal,
 	renderBody,
 } from "../src/preferences/layers.mjs";
-import { hasRecord, LockError, withLock } from "../src/record.mjs";
+import { hasRecord, LockError } from "../src/record.mjs";
 import { renderDetected } from "./render-preferences.mjs";
 
 const KIND_TO_KEY = {
@@ -128,9 +128,9 @@ function save() {
 }
 
 // Once creedify has a record, only the agents it installed the block for get it.
-function render(wasInstalled) {
+function render(installed) {
 	const problem = "Not every rules block could be written";
-	if (wasInstalled || hasRecord(ctx)) {
+	if (installed) {
 		const problems = updateBlocks(ctx, file);
 		if (problems.length) throw new Error(`${problem}: ${problems.join("; ")}`);
 	} else if (!renderDetected(ctx, file)) throw new Error(`${problem}.`);
@@ -144,18 +144,19 @@ function failure(error) {
 }
 
 let saved = false;
-// Seen before the wait for the lock, during which a removal can take the record away.
-const wasInstalled = hasRecord(ctx);
 try {
 	// Two runs at once would each write the file without the other's rule, so the lock covers all
 	// of it, wherever the file is.
-	const work = () => {
-		save();
-		saved = true;
-		console.log(`Added ${kind}: ${nextEntry.id}`);
-		render(wasInstalled);
-	};
-	await withLock(ctx, work, { wait: LOCK_WAIT });
+	await withBlocks(
+		ctx,
+		() => hasRecord(ctx),
+		(installed) => {
+			save();
+			saved = true;
+			console.log(`Added ${kind}: ${nextEntry.id}`);
+			render(installed);
+		},
+	);
 } catch (error) {
 	console.error(failure(error));
 	process.exitCode = 1;
