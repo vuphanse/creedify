@@ -7,7 +7,7 @@ import { declaredItems, declares } from "./declared.mjs";
 import { movedEntries } from "./moves.mjs";
 import { ownFolder } from "./files.mjs";
 import { localDocsNote } from "./older-setup.mjs";
-import { hasRules, keepRules } from "./part-rules.mjs";
+import { keepRules } from "./part-rules.mjs";
 import {
 	legacyNote,
 	orderOn,
@@ -169,11 +169,11 @@ const meaningOf = (record) => ({
 });
 
 // Whether a part says something else of itself now than its record does. A new part that puts
-// nothing on the machine still has its rules to record, for a block that is installed later.
+// nothing on the machine is still to be recorded: for its rules, once there is a block, and for its
+// skills, once the part goes that supplies them now.
 function isOutdated({ data }, id, record) {
 	const earlier = data.parts[id];
-	if (!earlier) return hasRules(record);
-	return !isDeepStrictEqual(meaningOf(earlier), meaningOf(record));
+	return !earlier || !isDeepStrictEqual(meaningOf(earlier), meaningOf(record));
 }
 
 // The parts whose rules now stand elsewhere among those of an agent than its order on record says.
