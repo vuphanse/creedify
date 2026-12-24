@@ -333,7 +333,8 @@ Rules for a definition:
 - A field that is not listed above stops the run. The message names the file and the place, such as `settings[0]` or a
   line and column, and does not quote what the file holds.
 - `part.json` may be a link, unless it leads to a credential file or to a name that the list below rules out. The folder
-  you pass to `--extra-parts` may stand anywhere, also in one called `secrets`.
+  you pass to `--extra-parts` may stand anywhere, also in one called `secrets`, but a part folder in it that is itself
+  called `secrets` stops the run.
 - A value for a `.toml` file is a string, a boolean, a whole number or a list of strings.
 - An MCP `name` holds only letters, digits, `_` and hyphens.
 - Paths to files are written `~/…` and stay inside the home folder.
