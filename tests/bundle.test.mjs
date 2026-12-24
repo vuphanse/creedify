@@ -1,10 +1,13 @@
 // Skills that a CLI's own command writes, into an empty folder that is not anyone's home.
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
 import { test } from "node:test";
 import { BundleError, stageBundle } from "../src/bundle.mjs";
 import { loadParts } from "../src/definitions.mjs";
 import { bundleCases, isInside } from "./helpers/bundle-cases.mjs";
 import { items, questions, skillId, STATE } from "./helpers/install.mjs";
+import { SKILL_FOLDERS } from "./helpers/lived-in.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
 import { STAND_INS } from "./helpers/stubs/box.mjs";
 
@@ -26,6 +29,33 @@ test("a bundle with no skills is a failure", async () => {
 	assert.match(r.out, /fx-bundle: .*no skill/);
 	assert.ok(s.exists(skill("shaping-specs")));
 	assert.equal(s.json(STATE).parts["fx-bundle"], undefined);
+});
+
+test("a skill written elsewhere under HOME fails with the folder it belongs in", () => {
+	const s = cliBox();
+	const write = `
+		const { mkdirSync, writeFileSync } = require("node:fs");
+		const folder = process.env.HOME + "/skills/x";
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(folder + "/SKILL.md", "x");
+	`;
+	s.editPart("fx-bundle", (part) => {
+		delete part.cli;
+		part.skillCommand.run = ["node", "-e", write, "{target}"];
+	});
+	const ctx = s.context();
+	const part = loadParts(ctx, []).find(({ id }) => id === "fx-bundle");
+	for (const [target, folder] of Object.entries(SKILL_FOLDERS)) {
+		assert.throws(
+			() => stageBundle(ctx, part, [target]),
+			(error) =>
+				error instanceof BundleError &&
+				error.message.endsWith(
+					` wrote no skill to ${folder}/<name>/SKILL.md under its HOME`,
+				),
+		);
+	}
+	ctx.cleanup();
 });
 
 test("bundle skills come from the CLI, not the corpus", async () => {
@@ -110,9 +140,12 @@ test("the skill command is given no way back to the home", async () => {
 		s.calls("whisper").flatMap((c) => (c.args[0] === "skill" ? c.args[3] : [])),
 		["claude", "codex", "agy"],
 	);
-	assert.deepEqual(runs[0].held, []);
-	for (const { home, cwd, env } of runs) {
-		assert.equal(home, runs[0].home);
+	// Each agent has an empty home of its own, in the one folder that goes with the run.
+	assert.equal(new Set(runs.map(({ home }) => home)).size, 3);
+	assert.equal(new Set(runs.map(({ home }) => dirname(home))).size, 1);
+	assert.ok(!existsSync(dirname(runs[0].home)));
+	for (const { home, cwd, env, held } of runs) {
+		assert.deepEqual(held, []);
 		assert.equal(cwd, home);
 		assert.ok(!isInside(home, s.home));
 		assert.equal(env.HOME, home);

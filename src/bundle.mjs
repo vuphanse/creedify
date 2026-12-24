@@ -61,10 +61,14 @@ function emptyHomeEnv(ctx, home) {
 
 const statOf = (path) => lstatSync(path, { throwIfNoEntry: false });
 
-// The skills the command wrote for one target. A link counts, so that reading it refuses it.
-function stagedSkills(home, folder, shown) {
+// The skills the command wrote to one target's `place`, a path from home. A link counts, so that
+// reading it refuses it.
+function stagedSkills(home, place, shown) {
+	const folder = join(home, place);
 	const fail = () => {
-		throw new BundleError(`\`${shown}\` wrote no skills folder with a skill`);
+		throw new BundleError(
+			`\`${shown}\` wrote no skill to ${place}/<name>/SKILL.md under its HOME`,
+		);
 	};
 	// A link on the way could lead out of the empty folder.
 	if (!statOf(folder)?.isDirectory()) fail();
@@ -85,13 +89,13 @@ function stagedSkills(home, folder, shown) {
 
 // Gives, for each of `targets` that the part applies to, the folder of each skill by name.
 export function stageBundle(ctx, part, targets) {
-	const home = realPath(mkdtempSync(join(ctx.tmp(), "b-")));
-	const env = emptyHomeEnv(ctx, home);
 	const [command, ...args] = part.skillCommand.run;
 	const pkg = part.cli?.command === command ? part.cli.package : null;
 	const start = nodeEntry(ctx, command, pkg);
 	const staged = new Map();
 	for (const target of targets.filter((id) => part.targets.includes(id))) {
+		const home = realPath(mkdtempSync(join(ctx.tmp(), "b-")));
+		const env = emptyHomeEnv(ctx, home);
 		const name = part.skillCommand.targetNames[target] ?? target;
 		const rest = args.map((item) => item.replaceAll("{target}", name));
 		const shown = [command, ...rest].join(" ");
@@ -101,8 +105,7 @@ export function stageBundle(ctx, part, targets) {
 			throw new BundleError(commandFailure([command, ...rest], result));
 		}
 		const { skillsDir } = TARGETS.find((t) => t.id === target);
-		const folder = join(home, skillsDir.slice(2));
-		staged.set(target, stagedSkills(home, folder, shown));
+		staged.set(target, stagedSkills(home, skillsDir.slice(2), shown));
 	}
 	return staged;
 }

@@ -178,6 +178,12 @@ function fileId(path) {
 	}
 }
 
+// Whether two names lead to one file, which is there.
+export function isSameFile(a, b) {
+	const id = fileId(a);
+	return id !== null && id === fileId(b);
+}
+
 // The credential file that `path` is under another name, or undefined.
 function sameAsCredential(ctx, path) {
 	const id = fileId(path);

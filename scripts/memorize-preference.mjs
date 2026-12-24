@@ -1,8 +1,8 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { createContext } from "../src/context.mjs";
+import { attempt, guardPath, replaceFile } from "../src/files.mjs";
 import { renderInstalled } from "../src/preferences/installed.mjs";
 import {
 	getHomeDir,
@@ -10,8 +10,11 @@ import {
 	normalizePreferences,
 	readJson,
 } from "../src/preferences/layers.mjs";
-import { openRecord, withLock } from "../src/record.mjs";
+import { LockError, openRecord, withLock } from "../src/record.mjs";
 import { settleInterrupted } from "../src/settle.mjs";
+import { renderDetected } from "./render-preferences.mjs";
+
+const LOCK_WAIT = 5_000;
 
 const KIND_TO_KEY = {
 	hard: "hard",
@@ -86,59 +89,81 @@ if (kind === "conflict-resolution") {
 
 const homeDir = getHomeDir(values.home);
 const file = localPreferencesPath(homeDir, values.file);
-const data = normalizePreferences(
-	existsSync(file) ? readJson(file) : { selectedProfile: "personal" },
-);
-const entries = data.preferences[key];
-const index = entries.findIndex((entry) => entry.id === nextEntry.id);
-
-if (index !== -1 && !values.replace) {
-	throw new Error(`Preference id already exists: ${nextEntry.id}`);
-}
-if (index === -1) entries.push(nextEntry);
-else entries[index] = nextEntry;
-
-mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
-console.log(`Added ${kind}: ${nextEntry.id}`);
-
 const ctx = createContext({
 	home: homeDir,
 	env: process.env,
 	repoRoot: join(import.meta.dirname, ".."),
 });
 
-// Once creedify has a record, only the agents it installed the block for get it.
-async function renderBlocks() {
-	const record = openRecord(ctx);
-	if (!record.exists) return false;
-	if (!record.data.items.some((item) => item?.kind === "block")) {
+function readPreferences(path) {
+	if (!existsSync(path)) return { selectedProfile: "personal" };
+	try {
+		return readJson(path);
+	} catch (error) {
+		if (error.name !== "SyntaxError") throw error;
+		// The parser's own message can quote what the file holds.
+		throw new Error(`${ctx.tilde(file)} is not valid JSON`, { cause: error });
+	}
+}
+
+function save() {
+	// The file may be a link, which replacing it by its own name would undo.
+	const real = guardPath(ctx, file);
+	const data = normalizePreferences(readPreferences(real));
+	const entries = data.preferences[key];
+	const index = entries.findIndex((entry) => entry.id === nextEntry.id);
+	if (index !== -1 && !values.replace) {
+		throw new Error(`Preference id already exists: ${nextEntry.id}`);
+	}
+	if (index === -1) entries.push(nextEntry);
+	else entries[index] = nextEntry;
+
+	attempt(ctx, "write", file, () => {
+		mkdirSync(dirname(real), { recursive: true, mode: 0o700 });
+		const stat = statSync(real, { throwIfNoEntry: false });
+		const text = `${JSON.stringify(data, null, 2)}\n`;
+		replaceFile(real, text, stat && stat.mode & 0o7777);
+	});
+}
+
+function render() {
+	const store = openRecord(ctx);
+	if (!store.exists) {
+		if (renderDetected(homeDir, file)) return;
+		throw new Error("Not every rules block could be written.");
+	}
+	// Once creedify has a record, only the agents it installed the block for get it.
+	if (!store.data.items.some((item) => item?.kind === "block")) {
 		console.log(
 			"No rules block is installed, so none was written; it comes with working-setup, through ./install.sh",
 		);
-		return true;
+		return;
 	}
-	await withLock(ctx, async () => {
-		const store = openRecord(ctx);
-		settleInterrupted(ctx, store);
-		for (const target of renderInstalled(ctx, store, { localFile: file })) {
-			console.log(`Updated the rules block for ${target}`);
-		}
-	});
-	return true;
+	settleInterrupted(ctx, store);
+	for (const target of renderInstalled(ctx, store, { localFile: file })) {
+		console.log(`Updated the rules block for ${target}`);
+	}
 }
 
+function failure(error) {
+	if (saved) return `The preference is saved. ${error.message}`;
+	return error instanceof LockError
+		? `Nothing was saved, so run this again: ${error.message}`
+		: `Nothing was saved. ${error.message}`;
+}
+
+let saved = false;
 try {
-	if (!(await renderBlocks())) {
-		const renderScript = join(import.meta.dirname, "render-preferences.mjs");
-		const renderArgs = ["--home", homeDir, "--local-file", file];
-		// The render script reports its own failures, so only its exit code is passed on.
-		const render = spawnSync(process.execPath, [renderScript, ...renderArgs], {
-			stdio: "inherit",
-		});
-		process.exitCode = render.status ?? 1;
-	}
+	// Two runs at once would each write the file without the other's rule, so the lock covers all
+	// of it, wherever the file is.
+	const work = () => {
+		save();
+		saved = true;
+		console.log(`Added ${kind}: ${nextEntry.id}`);
+		render();
+	};
+	await withLock(ctx, work, { wait: LOCK_WAIT });
 } catch (error) {
-	console.error(`The preference is saved. ${error.message}`);
+	console.error(failure(error));
 	process.exitCode = 1;
 }

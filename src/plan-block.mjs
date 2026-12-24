@@ -1,6 +1,6 @@
 // The rules block: what it holds and which instruction files take it. Writes nothing.
 import { existsSync } from "node:fs";
-import { guardPath, homeRelative, readManaged } from "./files.mjs";
+import { guardPath, homeRelative, isSameFile, readManaged } from "./files.mjs";
 import { PlanError, proposeItem, sha } from "./plan-item.mjs";
 import { readBlock } from "./preferences/block.mjs";
 import {
@@ -109,7 +109,11 @@ export function proposeBlock(world, out, part, targets, records) {
 export function legacyNote(ctx) {
 	const file = ctx.expand("~/.codex/instructions.md");
 	try {
-		if (!readBlock(readManaged(ctx, file) ?? "")) return [];
+		// Through a link it can be a file that an agent does read, and whose block is the live one.
+		const live = TARGETS.some(({ instructions }) =>
+			isSameFile(file, ctx.expand(instructions)),
+		);
+		if (live || !readBlock(readManaged(ctx, file) ?? "")) return [];
 	} catch {
 		return [];
 	}

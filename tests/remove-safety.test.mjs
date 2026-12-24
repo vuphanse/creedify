@@ -8,7 +8,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { applyPlan } from "../src/apply.mjs";
 import { BEGIN, END, readBlock } from "../src/preferences/block.mjs";
@@ -248,6 +248,88 @@ test("a failure in the middle leaves a record with which a second remove finishe
 	assert.deepEqual(entry(s), OWN_ENTRY);
 	assert.ok(!s.exists(CONFIG));
 	assert.ok(!s.exists(STATE));
+});
+
+const uninstallClaude = (s) => rmSync(join(s.bin, "claude"));
+// A version manager can leave the name on PATH with nothing behind it.
+function leaveShim(s) {
+	uninstallClaude(s);
+	writeFileSync(join(s.bin, "claude"), "#!/bin/sh\nexit 127\n", {
+		mode: 0o755,
+	});
+}
+const BY_HAND =
+	"If Claude Code is no longer on this machine, delete `fx` from `mcpServers` in ~/.claude.json by hand and run this again.";
+const PUT_BACK =
+	"If Claude Code is no longer on this machine, put that entry back as `fx` in `mcpServers` in ~/.claude.json by hand and run this again.";
+
+test("without the claude command, remove says how to finish by hand, and then does", async () => {
+	for (const uninstall of [uninstallClaude, leaveShim]) {
+		const s = sandbox();
+		await runOk(s, ["--parts", PARTS, "--yes"]);
+		uninstall(s);
+		const file = s.read(".claude.json");
+		// Running it again changes nothing by itself.
+		for (let run = 0; run < 2; run++) {
+			const r = await s.run(["remove", "--yes"]);
+			assert.equal(r.code, 1, r.out);
+			assert.ok(r.out.includes(BY_HAND), r.out);
+			assert.equal(s.read(".claude.json"), file);
+			assert.ok(s.exists(STATE));
+		}
+		editJson(s, ".claude.json", (config) => delete config.mcpServers.fx);
+		await runOk(s, ["remove", "--yes"]);
+		assert.ok(!s.exists(STATE));
+	}
+});
+
+test("without the claude command, an entry from before creedify is to be put back by hand", async () => {
+	const { s } = await replacedEntry();
+	uninstallClaude(s);
+	const first = await s.run(["remove", "--yes"]);
+	assert.equal(first.code, 1, first.out);
+	assert.ok(first.out.includes(PUT_BACK), first.out);
+	assert.match(first.out, /is kept in ~\/\.creedify\/state\.json/);
+	// Neither can help where there is no such command.
+	assert.doesNotMatch(first.out, /plain terminal|give it that entry/);
+
+	// Taking creedify's entry out alone is not the end of it, and the way on is still named.
+	editJson(s, ".claude.json", (config) => delete config.mcpServers.fx);
+	const second = await s.run(["remove", "--yes"]);
+	assert.equal(second.code, 1, second.out);
+	assert.ok(second.out.includes(PUT_BACK), second.out);
+	assert.doesNotMatch(second.out, /plain terminal|give it that entry/);
+	assert.doesNotMatch(second.out, /mark-t/);
+
+	editJson(s, ".claude.json", (config) => (config.mcpServers.fx = OWN_ENTRY));
+	await runOk(s, ["remove", "--yes"]);
+	assert.deepEqual(entry(s), OWN_ENTRY);
+	assert.ok(!s.exists(STATE));
+});
+
+test("without the claude command, an install that takes an entry out says how to finish", async () => {
+	const undeclare = (s) =>
+		s.editPart("fx-mcp", (part) => {
+			part.mcp = part.mcp.filter(({ target }) => target !== "claude");
+		});
+	for (const [change, answers] of [
+		[() => {}, { parts: ["fx-skills"] }],
+		[undeclare, {}],
+	]) {
+		const s = sandbox();
+		await runOk(s, ["--parts", PARTS, "--yes"]);
+		uninstallClaude(s);
+		change(s);
+		const r = await s.run([], answers);
+		assert.equal(r.code, 1, r.out);
+		assert.ok(r.out.includes(BY_HAND), r.out);
+
+		editJson(s, ".claude.json", (config) => delete config.mcpServers.fx);
+		await runOk(s, [], answers);
+		assert.ok(
+			!state(s).items.some((i) => i.kind === "mcp" && i.target === "claude"),
+		);
+	}
 });
 
 test("inside a Claude Code session the earlier entry is refused and said to need a terminal", async () => {

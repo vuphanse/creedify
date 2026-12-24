@@ -209,6 +209,21 @@ test("phingoo part shows the notice and fetches nothing but the corpus", async (
 	}
 });
 
+test("phingoo part says which agents the app registers its server with", async () => {
+	const s = realSandbox();
+	const registers = /registers its own MCP entry with Claude Code and Codex/;
+	const lacksIt = /not.*with Antigravity.*no server/;
+	for (const target of AGENTS) {
+		const r = await s.run([
+			...["--parts", "phingoo", "--targets", target],
+			...["--dry-run", "--yes"],
+		]);
+		const notes = r.plan.notes.join("\n");
+		assert.match(notes, registers);
+		assert.equal(lacksIt.test(notes), target === "antigravity", notes);
+	}
+});
+
 test("the repo link points at the clone", async () => {
 	const s = realSandbox();
 	const r = await s.run(["--parts", "working-setup", "--yes"]);

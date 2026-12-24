@@ -148,7 +148,8 @@ const REMOVALS = {
 		try {
 			return restoreEntry(ctx, io, target, location, prior);
 		} catch (error) {
-			if (error.name === "McpError" && target === "claude" && prior.present) {
+			const needsTerminal = error.name === "McpError" && !error.commandMissing;
+			if (needsTerminal && target === "claude" && prior.present) {
 				error.message += `\nRun ${plan.removal.command} in a plain terminal, outside a Claude Code session.`;
 			}
 			throw error;

@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { main } from "../src/cli.mjs";
 import { checkCli, missingNeeds, nodeEntry } from "../src/tools.mjs";
 import { questions, SETTINGS, STATE } from "./helpers/install.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
@@ -242,6 +243,29 @@ test("--install-clis allows installs and upgrades", async () => {
 		["skill"],
 	);
 	assert.equal(installs(asking).length, 1);
+});
+
+test("an install's command is shown before it runs, and not by a dry run", async () => {
+	const s = cliBox({ clis: without("shakespii") });
+	// Any change to a part puts the parts in place, which the sandbox's own `run` would do.
+	s.editPart("fx-tool", () => {});
+	async function linesOf(argv) {
+		const lines = [];
+		const ctx = s.context({
+			prompter: s.prompter(argv),
+			out: (text) => lines.push({ text, installed: installs(s).length }),
+		});
+		assert.equal(await main(argv, ctx), 0);
+		ctx.cleanup();
+		return lines.filter(({ text }) => text.startsWith("Running "));
+	}
+	const argv = [...TOOL, "--yes", "--install-clis"];
+	assert.deepEqual(await linesOf([...argv, "--dry-run"]), []);
+	assert.deepEqual(await linesOf(argv), [
+		{ text: "Running bun add -g shakespii …", installed: 0 },
+	]);
+	assert.equal(installs(s).length, 1);
+	assert.deepEqual(await linesOf(argv), []);
 });
 
 test("a CLI that is still missing after its install fails the part", async () => {

@@ -8,7 +8,11 @@
 	],
 	"notes": [
 		{
-			"text": "The Phingoo skills need the Phingoo app, from phingoo.app. The app registers its own MCP entry; creedify does not install the app or add that entry."
+			"text": "The Phingoo skills need the Phingoo app, from phingoo.app. The app registers its own MCP entry with Claude Code and Codex; creedify does not install the app or add that entry."
+		},
+		{
+			"target": "antigravity",
+			"text": "The Phingoo app does not register its MCP entry with Antigravity, so the two Phingoo skills have no server to talk to there unless you add it."
 		}
 	]
 }

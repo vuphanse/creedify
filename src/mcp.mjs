@@ -22,9 +22,13 @@ import { spliceTables, tableBlock, tablesUnder } from "./toml-settings.mjs";
 // The only names that every agent takes and that no command can read as an option.
 const NAME = /^\w[\w-]*$/;
 const SHOWN_STATE = "~/.creedify/state.json";
+// Also what a version manager's shim gives once the command behind it is uninstalled.
+const COMMAND_NOT_FOUND = 127;
 
 export class McpError extends Error {
 	name = "McpError";
+	// Whether it is because there is no `claude` to run, which no other terminal would change.
+	commandMissing = false;
 }
 
 const isObject = (value) =>
@@ -246,6 +250,15 @@ function byHand(name, entry, occupied) {
 	return `outside the agent session, run ${first}${addByHand(name)} and give it that entry as input${without}`;
 }
 
+// How a removal can end once Claude Code is uninstalled. An entry from before creedify has to be
+// there again, because the next run would otherwise still have it to put back.
+function withoutClaude(name, to) {
+	const step = to.present
+		? `put that entry back as \`${name}\` in`
+		: `delete \`${name}\` from`;
+	return `If Claude Code is no longer on this machine, ${step} \`mcpServers\` in ~/.claude.json by hand and run this again.`;
+}
+
 function look(ctx, name) {
 	try {
 		return readClaude(ctx, name);
@@ -262,16 +275,18 @@ function changeClaude(ctx, io, name, { from, to, earlier, kept }) {
 	const place = earlier.present
 		? `the entry from before ${kept === "before" ? "this change" : "creedify"} is kept in ${SHOWN_STATE} (this item's "${kept}")`
 		: null;
-	const fail = (...lines) => {
-		throw new McpError(lines.filter(Boolean).join("\n"));
-	};
-
 	let action = "remove";
 	let ran = from.present ? removeClaude(ctx, io, name) : null;
 	if (!ran?.failed && to.present) {
 		action = "add-json";
 		ran = addClaude(ctx, io, name, to);
 	}
+	const commandMissing = ran.failed?.code === COMMAND_NOT_FOUND;
+	const wayOut = commandMissing && kept === "prior" && withoutClaude(name, to);
+	const fail = (...lines) => {
+		const error = new McpError(lines.filter(Boolean).join("\n"));
+		throw Object.assign(error, { commandMissing });
+	};
 	let now = look(ctx, name);
 	let problem = ran.failed
 		? `claude mcp ${action} failed for ${name}: ${reasonOf(name, action, ran.failed, guarded)}`
@@ -316,13 +331,14 @@ function changeClaude(ctx, io, name, { from, to, earlier, kept }) {
 			problem,
 			`what was there before ${stillThere ? "is still there" : "was put back"}${without}`,
 			place,
+			wayOut,
 		);
 	}
 	fail(
 		problem,
 		from.present && !now.present && notBack,
 		place,
-		place && byHand(name, earlier.value, now.present),
+		wayOut || (place && byHand(name, earlier.value, now.present)),
 	);
 }
 

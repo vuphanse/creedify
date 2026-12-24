@@ -199,6 +199,8 @@ function installer(run, plan, done) {
 			if (!failures.has(install)) {
 				await letSignalsIn();
 				let failure = null;
+				// Its output is held back, and it can take minutes.
+				ctx.out(`Running ${install.argv.join(" ")} …`);
 				try {
 					runInstall(ctx, install.argv);
 					store.command(id, install.argv);

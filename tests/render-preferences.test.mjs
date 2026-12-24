@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
 	existsSync,
+	linkSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -322,6 +323,32 @@ test("renderer keeps other content in a legacy .codex/instructions.md", () => {
 	render(home);
 
 	assert.equal(read(LEGACY), "# Keep me\n");
+});
+
+test("renderer keeps the block where .codex/instructions.md leads to a live file", () => {
+	const linkTo = (target) => (path) => symlinkSync(target, path);
+	for (const [file, make, live] of [
+		[LEGACY, linkTo("AGENTS.md"), CODEX],
+		[CODEX, linkTo("instructions.md"), LEGACY],
+		[LEGACY, linkTo("../.claude/CLAUDE.md"), CLAUDE],
+	]) {
+		const { home, read, write } = setup();
+		write(live, "mine\n");
+		make(join(home, file));
+		// The second run finds the block that the first one wrote.
+		for (const run of [1, 2]) {
+			render(home);
+			for (const name of [live, CODEX, LEGACY]) {
+				assert.ok(read(name).includes(BEGIN), `${file}, ${name}, run ${run}`);
+			}
+		}
+	}
+
+	const { home, read, write } = setup();
+	write(CODEX, "mine\n");
+	linkSync(join(home, CODEX), join(home, LEGACY));
+	render(home);
+	assert.ok(read(CODEX).includes(BEGIN));
 });
 
 test("renderer leaves a legacy file with broken markers and names it", () => {

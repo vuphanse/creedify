@@ -471,6 +471,29 @@ test("the rules block is added, adopted, updated and asked about", async () => {
 	assert.match(unchanged.out, /instructions\.md still holds/);
 });
 
+test("an instructions.md that leads to a live block is not called an old one", async () => {
+	const OLD = ".codex/instructions.md";
+	const agents = "claude,codex";
+	for (const [name, leadsTo] of [
+		[OLD, "AGENTS.md"],
+		[".codex/AGENTS.md", "instructions.md"],
+		[OLD, "../.claude/CLAUDE.md"],
+	]) {
+		const s = sandbox();
+		symlinkSync(leadsTo, s.path(name));
+		for (const run of [1, 2]) {
+			const r = await s.run([
+				...["--parts", "fx-rules"],
+				...["--targets", agents, "--yes"],
+			]);
+			assert.equal(r.code, 0, r.out);
+			assert.ok(s.read(OLD).includes(BEGIN));
+			const at = `${name} to ${leadsTo}, run ${run}`;
+			assert.doesNotMatch(r.out, /instructions\.md still holds/, at);
+		}
+	}
+});
+
 test("rules of a part are added only where the block is installed", async () => {
 	const rule = { id: "fx-rule", category: "testing", rule: "Run fx first." };
 	const s = sandbox();

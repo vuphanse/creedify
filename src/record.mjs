@@ -6,6 +6,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { onProcessEnd } from "./context.mjs";
 import {
 	attempt,
@@ -17,6 +18,7 @@ import {
 
 const VERSION = 1;
 const SHOWN_STATE = "~/.creedify/state.json";
+const LOCK_RETRY = 50;
 
 export class RecordError extends Error {
 	name = "RecordError";
@@ -320,8 +322,21 @@ function takeLock(ctx) {
 	};
 }
 
-export async function withLock(ctx, fn) {
-	const unlock = attempt(ctx, "lock", ownFolder(ctx), () => takeLock(ctx));
+async function takeLockWithin(ctx, wait) {
+	const until = Date.now() + wait;
+	for (;;) {
+		try {
+			return attempt(ctx, "lock", ownFolder(ctx), () => takeLock(ctx));
+		} catch (error) {
+			if (!(error instanceof LockError) || Date.now() >= until) throw error;
+		}
+		await sleep(LOCK_RETRY);
+	}
+}
+
+// `wait` is for how many milliseconds a lock that another run holds is tried again.
+export async function withLock(ctx, fn, { wait = 0 } = {}) {
+	const unlock = await takeLockWithin(ctx, wait);
 	try {
 		return await fn();
 	} finally {
