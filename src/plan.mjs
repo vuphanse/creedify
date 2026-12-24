@@ -534,6 +534,7 @@ export function makePlan({
 		all.changes.push(...out.changes);
 		all.questions.push(...out.questions);
 		all.skipped.push(...out.skipped);
+		all.takes.push(...out.takes);
 	}
 	if (all.changes.length || all.questions.length || store.data.items.length) {
 		const link = proposeLink(world);
@@ -599,6 +600,7 @@ export function settle(plan, answers) {
 	const changes = [...plan.changes];
 	const skipped = [...plan.skipped];
 	const remember = [...plan.remember];
+	const takes = [...plan.takes];
 	for (const asked of plan.questions) {
 		if (YES.includes(answers.get(asked))) {
 			changes.push(asked.change);
@@ -607,6 +609,7 @@ export function settle(plan, answers) {
 		const { part, change, why, kept } = asked;
 		skipped.push({ part, what: whatOf(change), why });
 		if (kept) remember.push(kept);
+		takes.push(...(asked.takes ?? []));
 	}
 	// An install that parts share changes all of them. A part's notes are about what it adds.
 	const changing = new Set(
@@ -620,6 +623,7 @@ export function settle(plan, answers) {
 		questions: [],
 		skipped,
 		remember,
+		takes,
 		notes: [
 			...plan.parts
 				.filter((part) => changing.has(part.id))

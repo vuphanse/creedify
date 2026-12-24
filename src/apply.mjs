@@ -1,5 +1,6 @@
 // Makes the changes of a settled plan. Each is recorded before it is made and marked after.
 import { symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { applyRemoval } from "./apply-removal.mjs";
 import {
@@ -13,6 +14,7 @@ import { stageBundle } from "./bundle.mjs";
 import {
 	createBackup,
 	FileError,
+	guardPath,
 	homeRelative,
 	makeOwnFolder,
 	markCreated,
@@ -30,6 +32,7 @@ import {
 	reasonOf,
 	sha,
 } from "./plan.mjs";
+import { recordedAt } from "./plan-block.mjs";
 import { updateChosen } from "./record.mjs";
 import { doneText, keptEdited, notAttempted, whatOf } from "./report.mjs";
 import { putInPlace } from "./skills.mjs";
@@ -237,6 +240,19 @@ function listSkills({ ctx, store, plan }, id, changes) {
 	};
 }
 
+// Takes the block off the record of the agents that others took it over from. Each stays there
+// unless another one has it now: a block on no record would pass for one that is not creedify's.
+function dropReplaced({ ctx, store }, replaced) {
+	const goes = replaced.map(({ target }) => target);
+	for (const item of replaced) {
+		const place = guardPath(ctx, join(ctx.home, item.location));
+		const taken = recordedAt(ctx, store, place).some(
+			({ target, status }) => status === "done" && !goes.includes(target),
+		);
+		if (taken) store.drop(item);
+	}
+}
+
 export async function applyPlan(ctx, store, plan) {
 	const run = { ctx, store, backup: createBackup(ctx), plan };
 	const done = [];
@@ -346,10 +362,13 @@ export async function applyPlan(ctx, store, plan) {
 		await apply(part.id, of(part.id, blocks));
 		finish(part);
 	}
-	// Only now that the block is on record for another agent, so that one of them always has it.
-	for (const item of plan.removal?.replaced ?? []) {
-		if (!broken.has(item.part)) store.drop(item);
+	for (const { item, made } of plan.takes ?? []) {
+		if (broken.has(item.part)) continue;
+		if (made) markCreated(store, [item.location]);
+		store.begin(item);
+		store.finish(item);
 	}
+	dropReplaced(run, plan.removal?.replaced ?? []);
 	await letSignalsIn();
 
 	// A part that left nothing behind must not count as installed.

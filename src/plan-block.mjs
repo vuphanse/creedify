@@ -72,7 +72,7 @@ const instructionsOf = (ctx, target) =>
 	ctx.expand(TARGETS.find((t) => t.id === target).instructions);
 
 // The recorded blocks that stand in the file at `place`, for whichever agent.
-const recordedAt = (ctx, { data }, place) =>
+export const recordedAt = (ctx, { data }, place) =>
 	data.items.filter((item) => {
 		if (item?.kind !== "block") return false;
 		try {
@@ -109,7 +109,19 @@ function proposeShared(world, out, { part, agents, body, known }) {
 		recorded = known.find((item) => item.value === seen.value) ?? known[0];
 	}
 
-	const before = out.changes.length + out.questions.length;
+	// Any of the agents can be the last one left, so each keeps what is known of the file.
+	const { separator } = known.find((item) => item.separator) ?? {};
+	const made = known.some((item) => store.data.files[item.location]?.created);
+	// What the agents without a record of the block get when the user keeps an edited one.
+	const takes = agents
+		.filter((other) => recorded && !findItem(store, itemOf(other)))
+		.map((other) => ({
+			item: { ...recorded, part: part.id, ...itemOf(other) },
+			made,
+		}));
+
+	const before = out.changes.length;
+	const asked = out.questions.length;
 	const { target, location } = itemOf(lead);
 	proposeItem(world, out, {
 		part,
@@ -120,15 +132,18 @@ function proposeShared(world, out, { part, agents, body, known }) {
 		at: { file: instructionsOf(ctx, target), body },
 		recorded,
 	});
-	if (before === out.changes.length + out.questions.length) return;
-	const change =
-		out.changes.at(-1)?.item.location === location
-			? out.changes.at(-1)
-			: out.questions.at(-1).change;
-	// Any of the agents can be the last one left, so each keeps what is known of the file.
-	const { separator } = known.find((item) => item.separator) ?? {};
+	let change = out.changes[before];
+	if (out.questions.length > asked) {
+		const question = out.questions.at(-1);
+		question.takes = takes;
+		({ change } = question);
+	}
+	if (!change) {
+		out.takes.push(...takes);
+		return;
+	}
 	if (seen.present && separator) change.item.separator = separator;
-	change.made = known.some((item) => store.data.files[item.location]?.created);
+	change.made = made;
 	change.also = agents
 		.filter((other) => other !== target)
 		.map((other) => ({ ...change.item, ...itemOf(other) }));

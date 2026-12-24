@@ -55,7 +55,13 @@ const present = (value) => ({ present: true, value });
 export const sha = (text) => createHash("sha256").update(text).digest("hex");
 const isToml = (file) => file.endsWith(".toml");
 
-export const emptyOut = () => ({ changes: [], questions: [], skipped: [] });
+// `takes` are blocks that stay as the user edited them, for the record of one more agent.
+export const emptyOut = () => ({
+	changes: [],
+	questions: [],
+	skipped: [],
+	takes: [],
+});
 
 // Names the file in what is found wrong with its text.
 function inFile(ctx, file, work) {

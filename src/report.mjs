@@ -225,8 +225,8 @@ const entryLine = ({ part, what, why, reason }) =>
 const section = (title, lines) => (lines.length ? [title, ...lines] : []);
 
 // Whether the record has something to learn from a run that changes nothing else.
-export const changesRecord = ({ unfinished, outdated, moves }) =>
-	Boolean(unfinished || outdated?.length || moves?.length);
+export const changesRecord = ({ unfinished, outdated, moves, takes }) =>
+	Boolean(unfinished || outdated?.length || moves?.length || takes?.length);
 
 export function previewText(plan) {
 	// Parts that are removed may have nothing left but their record.
