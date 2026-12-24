@@ -9,6 +9,7 @@ import { applyOrder, makePlan, reasonOf, settle } from "./plan.mjs";
 import { olderPreferences, rendererOf } from "./older-setup.mjs";
 import { openRecord, reopenRecord, withLock } from "./record.mjs";
 import {
+	changesRecord,
 	declinedImport,
 	importQuestion,
 	keptImport,
@@ -137,7 +138,7 @@ async function steps(command, ctx) {
 	// What changes the machine, or takes something off the record.
 	const altered =
 		plan.changes.length > 0 || Boolean(plan.removal?.parts.length);
-	const changes = altered || plan.unfinished || plan.moves.length > 0;
+	const changes = altered || changesRecord(plan);
 	const planned = plan.parts.map(({ id }) => id);
 	const chose = choiceToRecord(store, plan.choice, planned);
 	// Without changes the preview says nothing about what was left out.

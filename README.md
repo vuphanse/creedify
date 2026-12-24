@@ -150,6 +150,8 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
 - A skill that two parts supply stays when one of them goes, and the other part's copy takes its place.
 - A part's rules appear only where the working-setup block is installed; the run names the agents that lack it.
 - A setting or skill that moves to another part stays where it is; the preview says only the record changes.
+- When a part's definition changed in a way that changes none of your files, such as a rule while no block is installed,
+  the preview says that only the record changes and names the part.
 - If you move the clone, run `./install.sh` from its new place.
 
 ## Options

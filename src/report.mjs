@@ -224,10 +224,17 @@ const entryLine = ({ part, what, why, reason }) =>
 
 const section = (title, lines) => (lines.length ? [title, ...lines] : []);
 
+// Whether the record has something to learn from a run that changes nothing else.
+export const changesRecord = ({ unfinished, outdated, moves }) =>
+	Boolean(unfinished || outdated?.length || moves?.length);
+
 export function previewText(plan) {
 	// Parts that are removed may have nothing left but their record.
-	const recordOnly = plan.unfinished || plan.moves?.length;
-	if (!plan.changes.length && !plan.removal?.parts.length && !recordOnly) {
+	if (
+		!plan.changes.length &&
+		!plan.removal?.parts.length &&
+		!changesRecord(plan)
+	) {
 		return NOTHING;
 	}
 	const parts = new Map([["creedify", "creedify itself"]]);
@@ -253,9 +260,10 @@ export function previewText(plan) {
 				]
 			: []),
 	];
+	const of = plan.outdated?.length ? `, for ${plan.outdated.join(", ")}` : "";
 	return [
 		"Changes:",
-		...(groups.length ? groups : ["  only creedify's record changes"]),
+		...(groups.length ? groups : [`  only creedify's record changes${of}`]),
 		...section("Skipped:", plan.skipped.map(entryLine)),
 		...section("Cannot be done:", plan.failed.map(entryLine)),
 		...section(

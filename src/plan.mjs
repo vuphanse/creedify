@@ -1,5 +1,6 @@
 // Works out what a run would change. Reads the machine and the record; writes nothing.
 import { basename, dirname, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { realPath } from "./context.mjs";
 import { localPreferencesPath } from "./preferences/layers.mjs";
 import { declaredItems, declares } from "./declared.mjs";
@@ -108,6 +109,33 @@ function partRecord(store, part, targets) {
 			.filter((skill) => skill.from === "corpus")
 			.map(({ name, targets }) => ({ name, targets })),
 	};
+}
+
+const sorted = (list = []) => [...list].sort();
+
+// What later runs read of a part's record. Lists whose order says nothing are sorted; that of
+// the rules is their order in the block. A changed `source` is only a clone that was moved.
+const meaningOf = (record) => ({
+	label: record.label,
+	targets: sorted(record.targets),
+	requires: sorted(record.requires),
+	uninstall: record.uninstall,
+	rules: record.rules,
+	extra: record.extra,
+	corpusSkills: sorted(
+		record.corpusSkills?.map(({ name, targets }) =>
+			JSON.stringify([name, sorted(targets)]),
+		),
+	),
+});
+
+// Whether a part that is on record says something else of itself now.
+function isOutdated({ data }, id, record) {
+	const earlier = data.parts[id];
+	return (
+		Boolean(earlier) &&
+		!isDeepStrictEqual(meaningOf(earlier), meaningOf(record))
+	);
 }
 
 const hasSkill = (store, name, target) =>
@@ -428,6 +456,9 @@ export function makePlan({
 	const unfinished = [...planned.keys()].some((id) =>
 		finishedUnrecorded(store, world.store, id, records[id]),
 	);
+	const outdated = chosen
+		.filter(({ id }) => planned.has(id) && isOutdated(store, id, records[id]))
+		.map(({ label }) => label);
 	addInstalls(planned, installs);
 	if (older.from) addImport(ctx, planned, older);
 	// A part that failed keeps what it has.
@@ -521,6 +552,7 @@ export function makePlan({
 		...(removal && { removal: removal.removal }),
 		remember: older.remember,
 		unfinished,
+		outdated,
 		moves: [...moved.values()],
 		forget: [...world.stale, ...staleAnswers(ctx, store, parts)],
 		knownParts: parts.map((part) => part.id),
