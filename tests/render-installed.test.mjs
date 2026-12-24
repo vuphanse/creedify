@@ -9,9 +9,11 @@ import { BEGIN, END } from "../src/preferences/block.mjs";
 import { openRecord, withLock } from "../src/record.mjs";
 import { planRemoval } from "../src/remove.mjs";
 import { STATE } from "./helpers/install.mjs";
+import { moduleUrl, startModule } from "./helpers/module-child.mjs";
 import { runOk } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
 import { LOCAL, memorize, render } from "./helpers/scripts.mjs";
+import { repoRoot } from "./helpers/test-paths.mjs";
 
 const CLAUDE = ".claude/CLAUDE.md";
 const CODEX = ".codex/AGENTS.md";
@@ -289,6 +291,34 @@ for (const [name, start] of [
 		const run = await meanwhile(s, start, steps);
 		for (const file of [CLAUDE, CODEX]) assert.ok(!s.exists(file), file);
 		assert.ok(s.exists(STATE));
+		assert.match(run.stdout, /No rules block is installed/);
+		saved(s);
+	});
+
+	test(`${name} that waits for a removal which is killed writes no block`, async () => {
+		const s = await installedBox();
+		s.write(LOCAL, localRules("own"));
+		const ctx = s.context();
+		await removeRules(ctx);
+		ctx.cleanup();
+		const given = JSON.stringify({ home: s.home, env: {}, repoRoot });
+		const { child, done, firstLine } = startModule(`
+			import { createContext } from "${moduleUrl("src/context.mjs")}";
+			import { withLock } from "${moduleUrl("src/record.mjs")}";
+			const forever = async () => {
+				console.log("held");
+				setInterval(() => {}, 1000);
+				await new Promise(() => {});
+			};
+			await withLock(createContext(${given}), forever, { removes: true });
+		`);
+		await firstLine;
+		const waiting = await startWaiting(s, start);
+		child.kill("SIGKILL");
+		await done;
+		const run = await waiting.run;
+		assert.equal(run.code, 0, run.stderr);
+		for (const file of [CLAUDE, CODEX, LOCK]) assert.ok(!s.exists(file), file);
 		assert.match(run.stdout, /No rules block is installed/);
 		saved(s);
 	});
