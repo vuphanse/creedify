@@ -91,15 +91,36 @@ export function applyOrder(parts) {
 	return ordered;
 }
 
+// The skills of the corpus that a part has, each with its agents: as the definition says, and for
+// the agents `left` out of the run as the record from `before` it does.
+function corpusSkillsOf(part, before, left) {
+	const now = part.skills
+		.filter((skill) => skill.from === "corpus")
+		.map(({ name, targets }) => ({ name, targets }));
+	if (!before || !left.length) return now;
+	const has = (skills, name, id) =>
+		skills.some((skill) => skill.name === name && skill.targets.includes(id));
+	const names = new Set([...now, ...before].map(({ name }) => name));
+	return [...names]
+		.map((name) => ({
+			name,
+			targets: TARGETS.map((t) => t.id).filter((id) =>
+				has(left.includes(id) ? before : now, name, id),
+			),
+		}))
+		.filter(({ targets }) => targets.length);
+}
+
 // The record of a part once a run for the agents `covered` has done it. On an agent that the run
 // leaves out it stays as it is, although its definition may not name that one any more or give
-// other rules.
+// other rules and skills.
 function partRecord(store, part, covered) {
 	const earlier = store.data.parts[part.id];
 	const isCovered = (id) => covered.includes(id);
 	const targets = TARGETS.map((t) => t.id).filter((id) =>
 		(isCovered(id) ? part.targets : (earlier?.targets ?? [])).includes(id),
 	);
+	const left = targets.filter((id) => !isCovered(id));
 	const record = {
 		label: part.label,
 		source: part.dir,
@@ -109,11 +130,8 @@ function partRecord(store, part, covered) {
 		rules: part.rules,
 		// What a later run needs to know of a part whose definition it may not have.
 		extra: part.source === "extra",
-		corpusSkills: part.skills
-			.filter((skill) => skill.from === "corpus")
-			.map(({ name, targets }) => ({ name, targets })),
+		corpusSkills: corpusSkillsOf(part, earlier?.corpusSkills, left),
 	};
-	const left = targets.filter((id) => !isCovered(id));
 	return keepRules(record, earlier, left);
 }
 
@@ -129,9 +147,12 @@ const meaningOf = (record) => ({
 	rules: record.rules,
 	earlierRules: record.earlierRules ?? {},
 	extra: record.extra,
+	// For an agent that the part is not on, nothing reads them.
 	corpusSkills: sorted(
-		record.corpusSkills?.map(({ name, targets }) =>
-			JSON.stringify([name, sorted(targets)]),
+		record.corpusSkills?.flatMap(({ name, targets }) =>
+			targets
+				.filter((id) => record.targets.includes(id))
+				.map((id) => `${id} ${name}`),
 		),
 	),
 });

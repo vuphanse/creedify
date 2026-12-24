@@ -165,6 +165,37 @@ for (const [change, rules] of Object.entries({
 	});
 }
 
+test("a skill that a part has on an agent outlives another part, whatever a run for others changed", async () => {
+	const skills = [{ from: "corpus", name: "diagnosing-bugs" }];
+	for (const change of [
+		{ skills: [{ from: "corpus", name: "shaping-specs" }] },
+		{ skills: [{ ...skills[0], targets: ["claude"] }] },
+		{ targets: ["claude"] },
+	]) {
+		const s = sandbox();
+		const { id, define, flags } = KINDS["an extra part"](s);
+		define({ skills });
+		const both = ["--targets", "claude,codex", "--yes"];
+		const parts = ["--parts", `fx-skills,${id}`];
+		await runOk(s, [...flags, ...parts, ...both]);
+		s.editPart("fx-skills", (part) => Object.assign(part, change));
+		const forClaude = ["--parts", "fx-skills", "--targets", "claude", "--yes"];
+		await runOk(s, forClaude);
+		await silent(s, () => runOk(s, forClaude));
+
+		const { out } = await runOk(s, ["remove", id, "--yes"]);
+		const has = (agent) =>
+			s.exists(`.${agent}/skills/diagnosing-bugs/SKILL.md`);
+		assert.ok(has("codex"), out);
+		const stays = !change.skills || "targets" in change.skills[0];
+		assert.equal(has("claude"), stays);
+
+		await runOk(s, ["--parts", "fx-skills", ...both]);
+		assert.ok(!has("codex"));
+		await silent(s, () => runOk(s, ["--parts", "fx-skills", ...both]));
+	}
+});
+
 test("a block whose own part is narrowed takes the rules of other parts while it stays", async () => {
 	const s = sandbox();
 	const both = ["--targets", "claude,codex", "--yes"];
