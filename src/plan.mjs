@@ -7,7 +7,7 @@ import { declaredItems, declares } from "./declared.mjs";
 import { movedEntries } from "./moves.mjs";
 import { ownFolder } from "./files.mjs";
 import { localDocsNote } from "./older-setup.mjs";
-import { keepRules } from "./part-rules.mjs";
+import { hasRules, keepRules } from "./part-rules.mjs";
 import { legacyNote, proposeBlock, recordsWithout } from "./plan-block.mjs";
 import {
 	emptyOut,
@@ -157,13 +157,12 @@ const meaningOf = (record) => ({
 	),
 });
 
-// Whether a part that is on record says something else of itself now.
+// Whether a part says something else of itself now than its record does. A new part that puts
+// nothing on the machine still has its rules to record, for a block that is installed later.
 function isOutdated({ data }, id, record) {
 	const earlier = data.parts[id];
-	return (
-		Boolean(earlier) &&
-		!isDeepStrictEqual(meaningOf(earlier), meaningOf(record))
-	);
+	if (!earlier) return hasRules(record);
+	return !isDeepStrictEqual(meaningOf(earlier), meaningOf(record));
 }
 
 const hasSkill = (store, name, target) =>
@@ -557,7 +556,7 @@ export function makePlan({
 			all.skipped.push({
 				part: part.id,
 				what: `the rules of ${part.label}`,
-				why: `they go into the block of "${renderer.label}", which is not installed${where}`,
+				why: `they go into the block of "${renderer.label}", which is not installed${where}; creedify keeps them on record for it`,
 			});
 		}
 	}

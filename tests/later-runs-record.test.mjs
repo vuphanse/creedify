@@ -74,6 +74,80 @@ test("a rule that changed while no block is installed is the one rendered later"
 	assert.doesNotMatch(s.read(CLAUDE), /Old rule\./);
 });
 
+// An extra part that has nothing but this rule, in a home where no block is installed.
+function onlyRules(more) {
+	const s = sandbox();
+	const folder = join(s.root, "extra");
+	const { id, label, description, rules } = EXTRA;
+	s.addPart({ id, label, description, rules, ...more }, folder);
+	const run = (answers, ...argv) =>
+		runOk(s, ["--extra-parts", folder, ...argv], answers);
+	const install = ["--parts", id, "--targets", "claude"];
+	return { s, id, run, install };
+}
+
+test("a new part that has only a rule is put on record for the block to come", async () => {
+	// With nothing on record, and beside another part.
+	for (const before of [null, "fx-skills"]) {
+		const { s, id, run, install } = onlyRules();
+		if (before) {
+			await run({}, "--parts", before, "--targets", "claude", "--yes");
+		}
+		const clean = s.snapshot();
+		const dry = await run({}, ...install, "--dry-run");
+		assert.match(dry.out, ONLY_RECORD);
+		assert.match(
+			dry.out,
+			/the rules of My extra part: .*not installed; creedify keeps them on record/,
+		);
+		await run({ confirm: false }, ...install);
+		assert.deepEqual(s.snapshot(), clean);
+
+		await run({ confirm: true }, ...install);
+		assert.deepEqual(recordOf(s).targets, ["claude"]);
+		assert.ok(!s.exists(CLAUDE));
+		await silent(s, () => run({}, ...install));
+		await silent(s, () => run({}, "--yes"));
+
+		// Without the folder, so that only the record can say what the rule is.
+		await runOk(s, ["--parts", "fx-rules", "--targets", "claude", "--yes"]);
+		assert.match(s.read(CLAUDE), /Old rule\./);
+		await runOk(s, ["remove", id, "--yes"]);
+		assert.doesNotMatch(s.read(CLAUDE), /Old rule\./);
+	}
+});
+
+test("a part that has only a rule is ticked again, and unticking or removing it forgets it", async () => {
+	const { s, id, run, install } = onlyRules();
+	await run({}, "--parts", "fx-skills", "--targets", "claude", "--yes");
+	await run({}, ...install, "--yes");
+	const list = await run({ confirm: false });
+	const { items } = list.asked.find(({ name }) => name === "parts");
+	assert.deepEqual(
+		items.filter(({ ticked }) => ticked).map((item) => item.id),
+		["fx-skills", id],
+	);
+	await run({ parts: ["fx-skills"] });
+	assert.ok(!recordOf(s));
+	assert.ok(recordOf(s, "fx-skills"));
+
+	const alone = onlyRules();
+	await alone.run({}, ...install, "--yes");
+	assert.ok(alone.s.exists(STATE));
+	const { out } = await runOk(alone.s, ["remove", id, "--yes"]);
+	assert.match(out, /deleted ~\/\.creedify\/state\.json/);
+	assert.ok(!alone.s.exists(STATE));
+});
+
+test("a part with a rule whose need is missing is skipped whole, and not put on record", async () => {
+	const needs = [{ command: "no-such-command", hint: "Get it." }];
+	const { s, run, install } = onlyRules({ needs });
+	const { out } = await run({}, ...install, "--yes");
+	assert.match(out, /my-extra: .*no-such-command/);
+	assert.doesNotMatch(out, /on record/);
+	assert.ok(!s.exists(STATE));
+});
+
 test("a change of the record alone is asked about, and only shown by a dry run", async () => {
 	const { s, define, run } = await extraBox();
 	define(withRule("New rule."));
