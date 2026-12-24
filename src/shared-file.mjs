@@ -57,6 +57,17 @@ export function blocksNow(ctx) {
 export const isFromBefore = ({ data: { blocksBefore } }, value) =>
 	blocksBefore === null || blocksBefore.includes(value);
 
+// The files with a block that creedify cannot account for, by their paths below the home folder.
+export function unknownFiles(ctx, store) {
+	const home = guardPath(ctx, ctx.home);
+	const isKnown = (place) =>
+		recordedAt(ctx, store, place).length || leftAt(ctx, store, place).length;
+	return blocksNow(ctx)
+		.filter(({ value }) => !isFromBefore(store, value))
+		.filter(({ place }) => !isKnown(place))
+		.map(({ place }) => relative(home, place));
+}
+
 // Whether the block with this hash is one that creedify wrote, in whatever file. That says nothing of
 // the line breaks above it, which can be the user's.
 export const isOwnText = ({ data }, value) =>

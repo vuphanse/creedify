@@ -448,6 +448,52 @@ test("a record without the blocks from before creedify counts a block on it as t
 	}
 });
 
+const NAMED =
+	/rules block in ~\/\.claude\/CLAUDE\.md: creedify has no record of it/;
+
+// Blocks of Claude Code's on no record that were not there before creedify's first one.
+const STRANGE = {
+	"an edit": (s) => edit(s, FILES.claude),
+	"a copy of creedify's own": () => {},
+	async "a kept edit"(s) {
+		edit(s, FILES.claude);
+		await yes(s, "claude");
+	},
+	async "an edit where no block is installed"(s) {
+		edit(s, FILES.claude);
+		await runOk(s, ["--parts", "fx-skills", "--targets", "claude", "--yes"]);
+		await runOk(s, ["remove", "fx-rules", "--yes"]);
+	},
+};
+
+for (const [what, prepare] of Object.entries(STRANGE)) {
+	test(`a full removal leaves and names a block on no record that is ${what}`, async () => {
+		const s = await movedBox(false);
+		unlink(s, "codex");
+		await prepare(s);
+		const text = s.read(FILES.claude);
+		for (const how of ["--dry-run", "--yes"]) {
+			assert.match((await runOk(s, ["remove", how])).out, NAMED);
+		}
+		assert.equal(s.read(FILES.claude), text);
+	});
+}
+
+test("a removal names no block that is from before creedify, or while other parts stay", async () => {
+	const before = olderBox();
+	await yes(before, "codex");
+	const moved = await movedBox(false);
+	edit(moved, FILES.claude);
+	unlink(moved, "codex");
+	const usual = sandbox({ targets: ALL });
+	await yes(usual, ALL.join());
+	for (const [s, ...parts] of [[before], [moved, "fx-rules"], [usual]]) {
+		await runOk(s, ["--parts", "fx-skills", "--targets", "codex", "--yes"]);
+		const { out } = await runOk(s, ["remove", ...parts, "--yes"]);
+		assert.doesNotMatch(out, /creedify has no record of it/);
+	}
+});
+
 test("after a full removal the next install replaces a block that stayed", async () => {
 	const s = await movedBox(false);
 	edit(s, FILES.claude);

@@ -363,6 +363,9 @@ export const blockEdited = (file) =>
 export const blockMissing = (file) =>
 	`${file}: the rules block is no longer there, so nothing was written; run ./install.sh to settle it`;
 
+export const unknownStays =
+	"creedify has no record of it, so it may be yours and stays; delete it by hand if you do not want it";
+
 export const removedMeanwhile =
 	"creedify was removed meanwhile, so no rules block was written.";
 

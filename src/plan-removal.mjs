@@ -26,9 +26,11 @@ import {
 	leftReason,
 	namesCopy,
 	staysNote,
+	unknownStays,
 	whatOf,
 	willBeSaved,
 } from "./report.mjs";
+import { unknownFiles } from "./shared-file.mjs";
 import { readSkill, readSource } from "./skills.mjs";
 import { TARGETS } from "./targets.mjs";
 
@@ -586,7 +588,13 @@ export function planRemoval(ctx, store, choose) {
 	}
 	planSkills(ctx, out, located, { goes, heir });
 	planBlocks(ctx, out, store, located, { drop, goes, renders });
-	if (!choose) planOwn(ctx, out, store);
+	if (!choose) {
+		// Once the record is gone, nothing can tell these from blocks that were there before creedify.
+		for (const file of unknownFiles(ctx, store)) {
+			out.skipped.push({ what: `rules block in ~/${file}`, why: unknownStays });
+		}
+		planOwn(ctx, out, store);
+	}
 
 	const parts = Object.keys(drop);
 	// Block renders are of parts that stay, so their part is labelled too.
