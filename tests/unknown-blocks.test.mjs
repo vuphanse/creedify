@@ -245,6 +245,31 @@ test("a copy of an edit is asked about although a run was cut off that was to re
 	assert.ok(pending);
 });
 
+test("a copy of an edit is asked about although the edit was to be replaced by a link that is gone", async () => {
+	const s = sandbox({ targets: ALL });
+	s.write(FILES.codex, "orig\n");
+	link(s, "claude", FILES.codex);
+	await yes(s, "claude");
+	const edited = edit(s, FILES.codex);
+	giveRule(s, "fx-rules", "A new rule.");
+	const answers = { [QUESTION]: "ours", confirm: true };
+	let pending = 0;
+	await afterEachCut(
+		s,
+		() => runOk(s, flags("claude"), answers),
+		async () => {
+			if (s.read(FILES.codex) !== edited) return;
+			if (items(s, "block")[0].status === "pending") pending++;
+			unlink(s, "claude");
+			s.write(FILES.antigravity, edited);
+			const { out } = await yes(s, "antigravity");
+			assert.match(out, /the rules block: kept yours/);
+			assert.equal(s.read(FILES.antigravity), edited);
+		},
+	);
+	assert.ok(pending);
+});
+
 test("the answer 'creedify's' about a block on no record replaces it", async () => {
 	const s = await movedBox(false);
 	edit(s, FILES.claude);

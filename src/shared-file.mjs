@@ -114,13 +114,15 @@ function handOver(ctx, data, item, { place, value }) {
 		...structuredClone(item),
 		target: id,
 		location: homeRelative(ctx, ctx.expand(instructions)),
-		status: "done",
 	})).filter((other) => placeOf(ctx, other) === place);
 	const next = ownerOf(ctx, readers, place) ?? readers[0];
 	if (!next) return false;
-	// The run that was to change it was cut off before it did.
-	if (item.before?.value === value) next.value = value;
-	delete next.before;
+	// Where a run was cut off before it changed the block, that is still to be done. What stands there
+	// can be an edit, so it is not put on record as creedify's.
+	if (item.before?.value !== value) {
+		next.status = "done";
+		delete next.before;
+	}
 	noteFile(ctx, next);
 
 	const { location } = next;

@@ -244,7 +244,8 @@ function createStore(ctx, bytes) {
 			delete found.before;
 			const { value, separator } = found;
 			for (const other of leftBeside(item)) {
-				Object.assign(other, { value, separator });
+				Object.assign(other, { value, separator, status: "done" });
+				delete other.before;
 			}
 			store.save();
 		},
