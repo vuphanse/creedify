@@ -117,7 +117,8 @@ export function createContext({
 	onPlan,
 }) {
 	const home = resolve(givenHome);
-	const env = { ...givenEnv, HOME: home };
+	// A command that is only asked something must not leave Node's compile cache under home.
+	const env = { ...givenEnv, HOME: home, NODE_DISABLE_COMPILE_CACHE: "1" };
 	const ignoredEnv = OVERRIDES.filter((name) => env[name] !== undefined);
 	for (const name of ignoredEnv) delete env[name];
 

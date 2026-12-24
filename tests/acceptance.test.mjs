@@ -78,6 +78,8 @@ test("dry run of every part leaves the home folder untouched", async () => {
 		[MANAGERS, ["--install-clis"]],
 	]) {
 		const s = livedInHome(realSandbox(clis && { clis }));
+		// The commands that are only asked something are often Node's too.
+		s.env.NODE_COMPILE_CACHE = s.path(".cache", "node");
 		const before = s.snapshot();
 		const r = await s.run(["--dry-run", "--yes", ...flags]);
 		assert.equal(r.code, 0, r.out);

@@ -7,6 +7,9 @@ if ! command -v node >/dev/null 2>&1; then
 	exit 1
 fi
 
+# With NODE_COMPILE_CACHE set, Node would write files as it starts, in a dry run too.
+export NODE_DISABLE_COMPILE_CACHE=1
+
 case $0 in
 */*) root=${0%/*} ;;
 *) root=. ;;

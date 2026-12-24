@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { nodeProblem } from "../src/main.mjs";
+import { sandbox } from "./helpers/sandbox.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const tempDir = () => mkdtempSync(join(tmpdir(), "w-"));
@@ -82,6 +83,32 @@ test("wrapper works from another folder and passes arguments and the exit code t
 		assert.equal(r.status, 7, r.stderr);
 		assert.deepEqual(JSON.parse(r.stdout), args);
 	}
+});
+
+test("the wrapper lets Node write no cache on a dry run or a run without changes", () => {
+	const s = sandbox();
+	const flags = ["--parts", "ai-cortex,ai-whisper", "--targets", "codex"];
+	const install = (...more) => {
+		const r = spawnSync(
+			join(repoRoot, "install.sh"),
+			[...flags, "--yes", ...more],
+			{
+				env: { ...s.env, NODE_COMPILE_CACHE: s.path(".cache", "node") },
+				encoding: "utf8",
+			},
+		);
+		assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+		return r.stdout;
+	};
+	const before = s.snapshot();
+	assert.match(install("--dry-run"), /^Changes:$/m);
+	assert.deepEqual(s.snapshot(), before);
+
+	install();
+	const installed = s.snapshot();
+	assert.match(install(), /^Nothing to change\.$/m);
+	assert.deepEqual(s.snapshot(), installed);
+	s.assertClean();
 });
 
 test("an old Node is refused with the version needed", () => {
