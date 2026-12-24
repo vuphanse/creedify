@@ -8,7 +8,13 @@ import {
 	ProtectedFileError,
 	readManaged,
 } from "./files.mjs";
-import { PlanError, proposeItem, sha } from "./plan-item.mjs";
+import {
+	findItem,
+	PlanError,
+	proposeItem,
+	readState,
+	sha,
+} from "./plan-item.mjs";
 import { readBlock } from "./preferences/block.mjs";
 import {
 	loadLayers,
@@ -62,8 +68,74 @@ export function blockText(ctx, { order, records, localFile: given }, targets) {
 	}
 }
 
+const instructionsOf = (ctx, target) =>
+	ctx.expand(TARGETS.find((t) => t.id === target).instructions);
+
+// The recorded blocks that stand in the file at `place`, for whichever agent.
+const recordedAt = (ctx, { data }, place) =>
+	data.items.filter((item) => {
+		if (item?.kind !== "block") return false;
+		try {
+			return guardPath(ctx, instructionsOf(ctx, item.target)) === place;
+		} catch {
+			// Not the file at `place`, which passed the guard.
+			return false;
+		}
+	});
+
+// Proposes the block of one file that all of `agents` read. `known` are the blocks on record for
+// it, those that this run takes off the record included.
+function proposeShared(world, out, { part, agents, body, known }) {
+	const { ctx, store } = world;
+	const value = sha(body);
+	const itemOf = (target) => ({
+		kind: "block",
+		target,
+		location: homeRelative(ctx, instructionsOf(ctx, target)),
+	});
+	const file = instructionsOf(ctx, agents[0]);
+	const seen = readState(ctx, { item: { kind: "block" }, at: { file } });
+	let lead = agents[0];
+	let recorded;
+	if (seen.present && seen.value === value) {
+		// One whose record lacks this value, so that it is brought up to date with the others.
+		const isCurrent = (target) => {
+			const found = findItem(store, itemOf(target));
+			return found?.status === "done" && found.value === value;
+		};
+		lead = agents.find((target) => !isCurrent(target)) ?? lead;
+	} else if (seen.present) {
+		// What creedify wrote for one agent is not the user's edit for another.
+		recorded = known.find((item) => item.value === seen.value) ?? known[0];
+	}
+
+	const before = out.changes.length + out.questions.length;
+	const { target, location } = itemOf(lead);
+	proposeItem(world, out, {
+		part,
+		kind: "block",
+		target,
+		location,
+		value,
+		at: { file: instructionsOf(ctx, target), body },
+		recorded,
+	});
+	if (before === out.changes.length + out.questions.length) return;
+	const change =
+		out.changes.at(-1)?.item.location === location
+			? out.changes.at(-1)
+			: out.questions.at(-1).change;
+	// Any of the agents can be the last one left, so each keeps what is known of the file.
+	const { separator } = known.find((item) => item.separator) ?? {};
+	if (seen.present && separator) change.item.separator = separator;
+	change.made = known.some((item) => store.data.files[item.location]?.created);
+	change.also = agents
+		.filter((other) => other !== target)
+		.map((other) => ({ ...change.item, ...itemOf(other) }));
+}
+
 export function proposeBlock(world, out, part, targets, records) {
-	const { ctx, parts, store } = world;
+	const { ctx, parts, store, before } = world;
 	// Parts that are not loaded come after, as they do when the block is written without them.
 	const order = [
 		...new Set([...parts.map(({ id }) => id), ...store.data.knownParts]),
@@ -71,38 +143,23 @@ export function proposeBlock(world, out, part, targets, records) {
 	// Instruction files that are one file, by a link, take one block.
 	const places = new Map();
 	for (const target of targets) {
-		const { instructions } = TARGETS.find((t) => t.id === target);
-		const file = ctx.expand(instructions);
-		const key = guardPath(ctx, file);
-		if (!places.has(key)) places.set(key, []);
-		places.get(key).push({ target, file });
+		const place = guardPath(ctx, instructionsOf(ctx, target));
+		if (!places.has(place)) places.set(place, []);
+		places.get(place).push(target);
 	}
-	for (const [first, ...others] of places.values()) {
+	for (const [place, reading] of places) {
+		// Agents that are not in this run read the file all the same.
+		const others = recordedAt(ctx, store, place)
+			.filter((item) => item.part === part.id)
+			.map(({ target }) => target);
+		const agents = [...new Set([...reading, ...others])];
 		const body = blockText(
 			ctx,
 			{ order, records, localFile: world.localFile },
-			[first, ...others].map((p) => p.target),
+			agents,
 		);
-		const location = homeRelative(ctx, first.file);
-		const before = out.changes.length + out.questions.length;
-		proposeItem(world, out, {
-			part,
-			kind: "block",
-			target: first.target,
-			location,
-			value: sha(body),
-			at: { file: first.file, body },
-		});
-		if (before === out.changes.length + out.questions.length) continue;
-		const change =
-			out.changes.at(-1)?.item.location === location
-				? out.changes.at(-1)
-				: out.questions.at(-1).change;
-		change.also = others.map(({ target, file }) => ({
-			...change.item,
-			target,
-			location: homeRelative(ctx, file),
-		}));
+		const known = recordedAt(ctx, before, place);
+		proposeShared(world, out, { part, agents, body, known });
 	}
 }
 

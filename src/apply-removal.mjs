@@ -117,7 +117,7 @@ function rewrite({ ctx, store, backup }, change, undo) {
 	if (!gone && tidy.text !== current) {
 		writeManaged(ctx, store, backup, at.file, tidy.text);
 	}
-	if (gone) writeManaged(ctx, store, backup, at.file, null);
+	if (gone) writeManaged(ctx, store, backup, at.file, null, rels);
 	const entry = store.data.files[rels[0]];
 	if (entry && tidy.containers.length !== entry.containers?.length) {
 		entry.containers = tidy.containers;

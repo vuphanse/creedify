@@ -15,6 +15,7 @@ import {
 	FileError,
 	homeRelative,
 	makeOwnFolder,
+	markCreated,
 	readManaged,
 	writeManaged,
 	attempt,
@@ -75,13 +76,14 @@ const WRITES = {
 		for (const item of itemsOf(change)) {
 			const next = { ...item, before: seen };
 			next.prior ??= seen;
-			// Only a block that creedify adds to the file has a separator of its own.
-			if (item.kind === "block" && (!seen.present || !findItem(store, item))) {
+			// A block that is replaced keeps the separator it was added with.
+			if (item.kind === "block" && !seen.present) {
 				next.separator = edit.separator;
 			}
 			store.begin(next);
 		}
-		writeManaged(ctx, store, backup, at.file, edit.text);
+		const shared = change.also ? itemsOf(change).map((i) => i.location) : [];
+		writeManaged(ctx, store, backup, at.file, edit.text, shared);
 		if (edit.containers?.length) {
 			const { containers } = store.data.files[homeRelative(ctx, at.file)];
 			for (const path of edit.containers) {
@@ -132,6 +134,10 @@ function make(run, planned) {
 		planned.op === "import" ? "import" : (planned.item?.kind ?? "link");
 	const change = kind === "block" ? blockAtItsTurn(run, planned) : planned;
 	if (!change) return null;
+	if (change.made) {
+		const names = itemsOf(change).map(({ location }) => location);
+		markCreated(run.store, names);
+	}
 	const write = change.op === "adopt" ? adopt : (WRITES[kind] ?? WRITES.file);
 	const kept = write(run, change)?.kept;
 	forgetKept(run.store, change);
@@ -339,6 +345,10 @@ export async function applyPlan(ctx, store, plan) {
 		if (broken.has(part.id)) continue;
 		await apply(part.id, of(part.id, blocks));
 		finish(part);
+	}
+	// Only now that the block is on record for another agent, so that one of them always has it.
+	for (const item of plan.removal?.replaced ?? []) {
+		if (!broken.has(item.part)) store.drop(item);
 	}
 	await letSignalsIn();
 

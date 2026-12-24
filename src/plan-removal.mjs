@@ -421,14 +421,24 @@ function planRender(ctx, out, store, drop, staying) {
 // `renders` are the agents whose block the run writes itself.
 function planBlocks(ctx, out, store, changes, { drop, goes, renders }) {
 	const keyOf = ({ at }) => guardPath(ctx, at.file);
+	// By file, because the run can write it for an agent that has no block on record yet.
+	const rendered = new Set(
+		[...renders].map((id) =>
+			guardPath(ctx, ctx.expand(targetOf(id).instructions)),
+		),
+	);
 	for (const group of shared(ctx, out, changes, "block", keyOf)) {
 		const going = group.filter(({ item }) => goes(item));
 		const staying = group.filter(({ item }) => !goes(item));
 		const [first] = going.length ? going : staying;
 		guarded(out, first.item, () => {
-			const written = group.some(({ target }) => renders.has(target));
+			const written = rendered.has(keyOf(first));
 			if (!staying.length && !written) {
 				planItem(ctx, out, { ...first, also: alsoOf(going) });
+				return;
+			}
+			if (written && !staying.length) {
+				out.replaced.push(...going.map(({ item }) => item));
 				return;
 			}
 			out.changes.push(...going.map(quietly));
@@ -521,7 +531,7 @@ export function planRemoval(ctx, store, choose) {
 		// Without names, `remove` would take everything, so targets alone point to the install.
 		command = choose && !named ? "./install.sh" : removeCommand(named),
 	} = choose ?? {};
-	const out = { changes: [], skipped: [], failed: [], held: [] };
+	const out = { changes: [], skipped: [], failed: [], held: [], replaced: [] };
 
 	// Newest first, so that what one item made for another is undone after it.
 	const located = [];
@@ -545,7 +555,7 @@ export function planRemoval(ctx, store, choose) {
 	const groups = [...new Set([...parts, ...out.changes.map((c) => c.part)])]
 		.filter((id) => id !== "creedify")
 		.map((id) => ({ id, label: store.data.parts[id]?.label ?? id }));
-	const { held, ...found } = out;
+	const { held, replaced, ...found } = out;
 	return {
 		...found,
 		questions: [],
@@ -553,6 +563,6 @@ export function planRemoval(ctx, store, choose) {
 		remember: [],
 		knownParts: store.data.knownParts,
 		parts: [],
-		removal: { drop, parts, groups, held, command },
+		removal: { drop, parts, groups, held, replaced, command },
 	};
 }

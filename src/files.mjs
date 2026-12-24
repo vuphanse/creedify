@@ -389,7 +389,20 @@ function newFileMode(ctx, ...paths) {
 	return top.some((name) => PRIVATE_FOLDERS.includes(name)) ? 0o600 : undefined;
 }
 
-export function writeManaged(ctx, store, backup, path, text) {
+// Records under each of these names of a file, by its path from home, that creedify made it.
+export function markCreated(store, names) {
+	for (const name of names) {
+		store.data.files[name] = {
+			containers: [],
+			...store.data.files[name],
+			created: true,
+		};
+	}
+	store.save();
+}
+
+// `names` are all the names on record of a file that agents share by a link.
+export function writeManaged(ctx, store, backup, path, text, names = []) {
 	const real = guardPath(ctx, path);
 	const rel = homeRelative(ctx, path);
 	const stat = attempt(ctx, "read", path, () =>
@@ -400,13 +413,15 @@ export function writeManaged(ctx, store, backup, path, text) {
 
 	if (text === null) {
 		attempt(ctx, "delete", path, () => unlinkSync(real));
-		if (Object.hasOwn(store.data.files, rel)) {
-			delete store.data.files[rel];
-			store.save();
-		}
+		const known = [rel, ...names].filter((name) =>
+			Object.hasOwn(store.data.files, name),
+		);
+		for (const name of known) delete store.data.files[name];
+		if (known.length) store.save();
 		return;
 	}
 
+	if (!stat && names.length) markCreated(store, names);
 	const known = store.data.files[rel];
 	const created = !stat || (known?.created ?? false);
 	if (known?.created !== created) {

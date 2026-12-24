@@ -425,6 +425,7 @@ export function makePlan({
 	const world = {
 		ctx,
 		store: recordAfter(store, { goes, drop: gone.drop, moved }),
+		before: store,
 		parts,
 		corpus,
 		bundles,

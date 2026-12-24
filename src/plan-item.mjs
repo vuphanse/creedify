@@ -275,18 +275,19 @@ export function propose(world, out, change, recorded, action) {
 	out.questions.push(question(next, { recorded: Boolean(recorded), deleted }));
 }
 
-// Proposes a change to one item of a file, which `at` locates.
+// Proposes a change to one item of a file, which `at` locates. `recorded` stands in for the
+// item's own record.
 export function proposeItem(
 	world,
 	out,
-	{ part, kind, target, location, value, at },
+	{ part, kind, target, location, value, at, recorded: given },
 ) {
 	const { ctx, store } = world;
 	const item = { kind, target, location, part: part.id, value };
 	const change = { part: part.id, target, item, at };
 	change.where = kind === "mcp" ? MCP_FILES[target] : ctx.tilde(at.file);
 	change.seen = readState(ctx, change);
-	const recorded = findItem(store, item);
+	const recorded = given ?? findItem(store, item);
 	item.origin = kind === "block" ? "added" : "already-there";
 	const action = decide(change, recorded, holder(ctx, change));
 	if (action !== "adopt") item.origin = "added";
