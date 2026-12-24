@@ -173,8 +173,9 @@ function parseRecord(bytes) {
 	if (!Object.values(data.ruleOrders).every(Array.isArray)) {
 		fail('is damaged at "ruleOrders"');
 	}
-	// What is no block says nothing of one, and must not stop a removal.
+	// What is no block or no answer says nothing of one, and must not stop a removal.
 	data.left = data.left.filter(isBlock);
+	data.kept = data.kept.filter((answer) => answer !== null);
 	// An earlier version kept no such list. Where it wrote a block, any other can be the user's.
 	const hasWritten = [...data.items, ...data.left].some(isBlock);
 	data.blocksBefore ??= hasWritten ? [] : null;

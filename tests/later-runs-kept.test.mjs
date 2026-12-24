@@ -261,6 +261,19 @@ test("an answer about an agent that creedify does not know stops no run and is f
 	assert.deepEqual(s.json(STATE).kept, []);
 });
 
+test("a kept answer that is none stops no run", async () => {
+	for (const argv of [
+		["--parts", "fx-rules", "--targets", "claude"],
+		["remove", "fx-skills"],
+		["remove"],
+	]) {
+		const s = await installed("fx-rules,fx-skills");
+		editJson(s, STATE, ({ kept }) => kept.push(null));
+		s.editPart("fx-rules", (part) => (part.rules = [RULE]));
+		await runOk(s, [...argv, "--yes"]);
+	}
+});
+
 test("unchanged later runs with skipped things write nothing", async () => {
 	const s = sandbox();
 	s.write(SETTINGS, `{"effortLevel":"low"}`);
