@@ -355,6 +355,12 @@ export const blockEdited = (file) =>
 export const blockMissing = (file) =>
 	`${file}: the rules block is no longer there, so nothing was written; run ./install.sh to settle it`;
 
+export const removedMeanwhile =
+	"creedify was removed meanwhile, so no rules block was written.";
+
+export const noBlockInstalled =
+	"No rules block is installed, so none was written; it comes with working-setup, through ./install.sh";
+
 export const importQuestion = (from, to, part) => ({
 	id: "import",
 	type: "import",

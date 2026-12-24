@@ -6,11 +6,20 @@ import {
 	writeManaged,
 } from "../files.mjs";
 import { blockText } from "../plan-block.mjs";
-import { withBlockAgents } from "../record.mjs";
+import { openRecord, withBlockAgents } from "../record.mjs";
 import { readState, sha } from "../plan-item.mjs";
 import { changeFor } from "../plan-removal.mjs";
-import { blockEdited, blockMissing } from "../report.mjs";
+import {
+	blockEdited,
+	blockMissing,
+	noBlockInstalled,
+	removedMeanwhile,
+} from "../report.mjs";
+import { settleInterrupted } from "../settle.mjs";
 import { writeBlock } from "./block.mjs";
+
+// For how many milliseconds a preference script waits for another run.
+export const LOCK_WAIT = 5_000;
 
 // Instruction files that are one file, by a link, hold one block for several agents.
 function blocksByFile(ctx, store) {
@@ -29,9 +38,27 @@ const isOurs = ({ seen }, { status, value, before }) =>
 	seen.value === value ||
 	(status !== "done" && before?.present && seen.value === before.value);
 
-// Returns the agents whose block was written. `localFile` is where the user's own rules are,
-// when not in the usual place.
-export function renderInstalled(ctx, store, { localFile } = {}) {
+// Whether creedify's own record says which agents have the block.
+export const holdsBlock = ({ data }) =>
+	data.items.some((item) => item?.kind === "block");
+
+// What both preference scripts do under the lock on a home that had a record when they began.
+export function updateBlocks(ctx, localFile) {
+	const store = openRecord(ctx);
+	if (!store.exists) ctx.out(removedMeanwhile);
+	else if (!holdsBlock(store)) ctx.out(noBlockInstalled);
+	else {
+		settleInterrupted(ctx, store);
+		const rendered = renderInstalled(ctx, store, localFile);
+		for (const target of rendered) {
+			ctx.out(`Updated the rules block for ${target}`);
+		}
+		if (!rendered.length) ctx.out("No rules block was changed.");
+	}
+}
+
+// Returns the agents whose block was written. `localFile` is where the user's own rules are.
+function renderInstalled(ctx, store, localFile) {
 	const backup = createBackup(ctx);
 	const rendered = [];
 	for (const changes of blocksByFile(ctx, store)) {

@@ -16,11 +16,17 @@ import {
 	writeBlock,
 } from "../src/preferences/block.mjs";
 import {
+	holdsBlock,
+	LOCK_WAIT,
+	updateBlocks,
+} from "../src/preferences/installed.mjs";
+import {
 	getHomeDir,
 	loadLayers,
 	localPreferencesPath,
 	renderBody,
 } from "../src/preferences/layers.mjs";
+import { openRecord, withLock } from "../src/record.mjs";
 
 const AGENTS = [
 	{ name: "codex", marker: ".codex", file: ".codex/AGENTS.md" },
@@ -47,6 +53,22 @@ function editFile(ctx, file, change) {
 	}
 }
 
+// Codex reads AGENTS.md; a block left in instructions.md would be a stale copy, unless that name
+// leads to a file that an agent does read. Gives false when the file was left as it is.
+function clearLegacyBlock(ctx) {
+	const legacyFile = join(ctx.home, ".codex", "instructions.md");
+	const live = AGENTS.some(({ file }) =>
+		isSameFile(legacyFile, join(ctx.home, file)),
+	);
+	if (live || !existsSync(legacyFile)) return true;
+	return editFile(ctx, legacyFile, (text) => {
+		const found = readBlock(text);
+		if (!found) return text;
+		const rest = removeBlock(text, found.before.endsWith("\n\n") ? "\n" : "");
+		return rest.trim() ? rest : null;
+	});
+}
+
 // Writes the block for every agent that is found, and says whether every file could be edited.
 export function renderDetected(ctx, localFile) {
 	const body = renderBody(loadLayers(ctx, { localFile }));
@@ -56,24 +78,8 @@ export function renderDetected(ctx, localFile) {
 	const rendered = detected.filter(({ file }) =>
 		editFile(ctx, join(ctx.home, file), (text) => writeBlock(text, body).text),
 	);
-	let complete = rendered.length === detected.length;
-
-	// Codex reads AGENTS.md; a block left in instructions.md would be a stale copy, unless that
-	// name leads to a file that an agent does read.
-	const legacyFile = join(ctx.home, ".codex", "instructions.md");
-	if (
-		detected.some(({ name }) => name === "codex") &&
-		existsSync(legacyFile) &&
-		!AGENTS.some(({ file }) => isSameFile(legacyFile, join(ctx.home, file)))
-	) {
-		const cleared = editFile(ctx, legacyFile, (text) => {
-			const found = readBlock(text);
-			if (!found) return text;
-			const rest = removeBlock(text, found.before.endsWith("\n\n") ? "\n" : "");
-			return rest.trim() ? rest : null;
-		});
-		complete &&= cleared;
-	}
+	const cleared =
+		!detected.some(({ name }) => name === "codex") || clearLegacyBlock(ctx);
 
 	if (detected.length === 0) {
 		console.log("No supported assistant homes detected. Nothing rendered.");
@@ -82,7 +88,21 @@ export function renderDetected(ctx, localFile) {
 			`Rendered preferences for: ${rendered.map(({ name }) => name).join(", ")}`,
 		);
 	}
-	return complete;
+	return cleared && rendered.length === detected.length;
+}
+
+// Where creedify installed the block it says which agents have it and what is in it, so the block
+// is written as the memorize command writes it.
+async function render(ctx, localFile) {
+	if (!holdsBlock(openRecord(ctx))) return renderDetected(ctx, localFile);
+	const work = () => {
+		updateBlocks(ctx, localFile);
+		const onCodex = openRecord(ctx).data.items.some(
+			(item) => item?.kind === "block" && item.target === "codex",
+		);
+		return !onCodex || clearLegacyBlock(ctx);
+	};
+	return withLock(ctx, work, { wait: LOCK_WAIT });
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
@@ -99,7 +119,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
 	});
 	const localFile = localPreferencesPath(ctx.home, values["local-file"]);
 	try {
-		if (!renderDetected(ctx, localFile)) process.exitCode = 1;
+		if (!(await render(ctx, localFile))) process.exitCode = 1;
 	} catch (error) {
 		console.error(`Not every rules block could be written: ${error.message}`);
 		process.exitCode = 1;

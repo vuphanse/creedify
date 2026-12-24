@@ -3,18 +3,15 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { createContext } from "../src/context.mjs";
 import { attempt, guardPath, replaceFile } from "../src/files.mjs";
-import { renderInstalled } from "../src/preferences/installed.mjs";
+import { LOCK_WAIT, updateBlocks } from "../src/preferences/installed.mjs";
 import {
 	getHomeDir,
 	localPreferencesPath,
 	normalizePreferences,
 	readLocal,
 } from "../src/preferences/layers.mjs";
-import { LockError, openRecord, withLock } from "../src/record.mjs";
-import { settleInterrupted } from "../src/settle.mjs";
+import { hasRecord, LockError, withLock } from "../src/record.mjs";
 import { renderDetected } from "./render-preferences.mjs";
-
-const LOCK_WAIT = 5_000;
 
 const KIND_TO_KEY = {
 	hard: "hard",
@@ -117,22 +114,11 @@ function save() {
 	});
 }
 
-function render() {
-	const store = openRecord(ctx);
-	if (!store.exists) {
-		if (renderDetected(ctx, file)) return;
+// Once creedify has a record, only the agents it installed the block for get it.
+function render(wasInstalled) {
+	if (wasInstalled || hasRecord(ctx)) updateBlocks(ctx, file);
+	else if (!renderDetected(ctx, file)) {
 		throw new Error("Not every rules block could be written.");
-	}
-	// Once creedify has a record, only the agents it installed the block for get it.
-	if (!store.data.items.some((item) => item?.kind === "block")) {
-		console.log(
-			"No rules block is installed, so none was written; it comes with working-setup, through ./install.sh",
-		);
-		return;
-	}
-	settleInterrupted(ctx, store);
-	for (const target of renderInstalled(ctx, store, { localFile: file })) {
-		console.log(`Updated the rules block for ${target}`);
 	}
 }
 
@@ -144,6 +130,8 @@ function failure(error) {
 }
 
 let saved = false;
+// Seen before the wait for the lock, during which a removal can take the record away.
+const wasInstalled = hasRecord(ctx);
 try {
 	// Two runs at once would each write the file without the other's rule, so the lock covers all
 	// of it, wherever the file is.
@@ -151,7 +139,7 @@ try {
 		save();
 		saved = true;
 		console.log(`Added ${kind}: ${nextEntry.id}`);
-		render();
+		render(wasInstalled);
 	};
 	await withLock(ctx, work, { wait: LOCK_WAIT });
 } catch (error) {

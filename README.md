@@ -267,10 +267,16 @@ node ~/.creedify/repo/scripts/memorize-preference.mjs \
 
 It updates only blocks that are installed. It does not overwrite a block you edited or put back one you deleted; run
 `./install.sh` to settle that. While another creedify run is making its changes it waits up to five seconds, and then
-says that nothing was saved.
+says that nothing was saved. If that run removes creedify, the rule is saved and no block is written.
 
-There are two profiles in `preferences/profiles/`. The installer always uses `personal`. `minimal` holds a single rule
-and is for the standalone `scripts/render-preferences.mjs` and the tests.
+If you edit `preferences.local.json` by hand, `node ~/.creedify/repo/scripts/render-preferences.mjs` writes the blocks
+again without adding a rule. Where creedify installed them it works like the memorize command: it updates the installed
+blocks alone, with the rules of every installed part, and leaves one you edited or deleted. Where creedify installed no
+block, run it from the clone to write one for every agent it finds; `./install.sh remove` does not take those out.
+
+There are two profiles in `preferences/profiles/`. Every block that creedify installs, or that a script updates for it,
+uses `personal`. `minimal` holds a single rule. `"selectedProfile": "minimal"` in `preferences.local.json` picks it only
+for a block that `scripts/render-preferences.mjs` writes where creedify installed none.
 
 ## Coming from ai-pref-nsync
 

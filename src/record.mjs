@@ -1,4 +1,5 @@
 import {
+	existsSync,
 	linkSync,
 	readFileSync,
 	rmSync,
@@ -95,6 +96,8 @@ export function withBlockAgents({ parts, items }) {
 }
 
 const stateFile = (ctx) => join(ownFolder(ctx), "state.json");
+
+export const hasRecord = (ctx) => existsSync(stateFile(ctx));
 
 function readOptional(path) {
 	try {
