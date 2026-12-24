@@ -69,15 +69,27 @@ function withMissing(order, ids) {
 }
 
 // The order that the last run for each of these agents gave the parts. Where they have different ones,
-// that of the first group goes first, and the others add the parts that only they know. A record from
-// before each agent had its own holds one for all.
-export function orderOn({ ruleOrders, knownParts }, ...groups) {
-	const orders = groups.flatMap((agents) =>
-		TARGETS.filter(({ id }) => agents.includes(id) && ruleOrders[id]).map(
-			({ id }) => ruleOrders[id],
+// that of the first group goes first, and the others say where the parts go that only they know or
+// have. A record from before each agent had its own holds one for all.
+export function orderOn({ ruleOrders, knownParts, parts }, ...groups) {
+	const agents = groups.flatMap((group) =>
+		TARGETS.map(({ id }) => id).filter(
+			(id) => group.includes(id) && ruleOrders[id],
 		),
 	);
-	return orders.length ? orders.reduce(withMissing) : knownParts;
+	if (!agents.length) return knownParts;
+	const [first, ...others] = [...new Set(agents)];
+	const placed = [first];
+	const isOn = (ids, part) =>
+		ids.some((id) => parts[part]?.targets.includes(id));
+	return others.reduce((order, id) => {
+		// Agents without a part can have it in their order since they shared a block with one that has it.
+		const settled = order.filter(
+			(part) => isOn(placed, part) || !isOn([id], part),
+		);
+		placed.push(id);
+		return withMissing(settled, ruleOrders[id]);
+	}, ruleOrders[first]);
 }
 
 // The block for agents that read one instruction file, from the rules of the parts whose records

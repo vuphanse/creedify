@@ -204,7 +204,7 @@ async function twinBox(prepare = () => {}) {
 }
 
 // Neither part is in the clone. `both` makes a run with a folder that holds the two, `one` with a
-// folder that holds bbb alone.
+// folder that holds bbb alone, and `other` with one that holds aaa.
 function folderBox() {
 	const s = sandbox();
 	const runWith = (name, ids) => {
@@ -214,7 +214,12 @@ function folderBox() {
 		return (parts, targets) =>
 			runOk(s, [...extra, "--parts", parts, "--targets", targets]);
 	};
-	return { s, both: runWith("both", TWINS), one: runWith("one", ["bbb"]) };
+	return {
+		s,
+		both: runWith("both", TWINS),
+		one: runWith("one", ["bbb"]),
+		other: runWith("other", ["aaa"]),
+	};
 }
 
 // What gives the parts of a run for Claude Code another order, and what its block shows then.
@@ -351,6 +356,22 @@ test("an agent that joins a block brings along the order of the parts that only 
 	await run(s, "fx-rules", "claude");
 	assert.match(s.read(CLAUDE), /Of bbb\./);
 	await assertSilent(s, () => run(s, "fx-rules", BOTH_AGENTS));
+});
+
+test("an agent has no say in the place of a part that only another one has", async () => {
+	const { s, both, one, other } = folderBox();
+	lead(s);
+	await other(`fx-rules,${PART},aaa`, "codex");
+	// No list has said yet which of the two goes first.
+	await one(`fx-rules,${PART},bbb`, "claude");
+	await dropBlock(s, "claude");
+	await both("aaa,bbb", "claude");
+	await run(s, "fx-rules", "claude");
+	assert.match(s.read(CLAUDE), /Of bbb\./);
+	assert.doesNotMatch(s.read(CLAUDE), /Of aaa\./);
+	await assertSilent(s, () => run(s, "fx-rules", BOTH_AGENTS));
+	await ok(memorize(s, "memo"));
+	assert.match(s.read(CLAUDE), /Of bbb\./);
 });
 
 test("an agent's order of the parts goes with its last part", async () => {
