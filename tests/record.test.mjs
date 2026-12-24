@@ -365,15 +365,18 @@ test("many runs over stale locks never hold one together", async () => {
 	const { s } = box();
 	s.write(LOCK, String(deadPid()));
 	const stale = deadPid();
-	const until = Date.now() + 1500;
-	// Each holder leaves a stale lock behind, as a killed run would.
+	const goal = 5;
+	// Each holder leaves a stale lock behind, as a killed run would. On a busy machine a fixed time
+	// can pass with hardly a turn for anyone, so each also goes on until it has had `goal` of them.
 	const contender = `
 		import { renameSync, rmSync, writeFileSync } from "node:fs";
 		import { createContext } from "${moduleUrl("src/context.mjs")}";
 		import { LockError, withLock } from "${moduleUrl("src/record.mjs")}";
 		const ctx = createContext(${JSON.stringify({ home: s.home, env: {}, repoRoot })});
 		let held = 0;
-		while (Date.now() < ${until}) {
+		const from = Date.now();
+		const passed = () => Date.now() - from;
+		while (passed() < 1500 || (held < ${goal} && passed() < 60_000)) {
 			try {
 				await withLock(ctx, () => {
 					writeFileSync(ctx.expand("~/inside"), "", { flag: "wx" });
@@ -393,9 +396,10 @@ test("many runs over stale locks never hold one together", async () => {
 	const results = await Promise.all(
 		Array.from({ length: 6 }, () => startModule(contender).done),
 	);
-	for (const { code, stderr } of results) assert.equal(code, 0, stderr);
-	const held = results.reduce((sum, { stdout }) => sum + Number(stdout), 0);
-	assert.ok(held > 20, `held only ${held} times`);
+	for (const { code, stdout, stderr } of results) {
+		assert.equal(code, 0, stderr);
+		assert.ok(Number(stdout) >= goal, `held only ${stdout.trim()} times`);
+	}
 });
 
 test("a second name of the lock left by a killed run does not change it", async () => {

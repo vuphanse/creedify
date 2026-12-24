@@ -39,12 +39,12 @@ test("part rules render only with working-setup", async () => {
 	assert.ok(!s.exists(CLAUDE));
 
 	await runOk(s, ["--parts", "working-setup", "--yes"]);
-	const rule = /ai-cortex `record_memory`|ai-cortex/;
+	// The profile's own rules name ai-cortex too, so the match is on the part's words.
+	const rule = /use ai-cortex for codebase search/;
 	assert.match(s.read(CLAUDE), rule);
-	const withCortex = s.read(CLAUDE);
 
 	await runOk(s, ["remove", "ai-cortex", "--yes"]);
-	assert.notEqual(s.read(CLAUDE), withCortex);
+	assert.doesNotMatch(s.read(CLAUDE), rule);
 	assert.match(s.read(CLAUDE), /PERSONAL-PREFERENCES/);
 	const later = await s.run([]);
 	assert.deepEqual(later.plan.changes, []);

@@ -16,18 +16,20 @@ import { fileURLToPath } from "node:url";
 
 const runner = fileURLToPath(new URL("run.mjs", import.meta.url));
 
-// A stand-in test that writes what it was given to the file named by MARK.
+// A stand-in test that writes what it was given to the file named by MARK, which is whole from the
+// moment it is there.
 const report = `
-import { readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 test("report", () => {
 	const { HOME, TMPDIR, MARK, CLAUDE_CONFIG_DIR, CODEX_HOME } = process.env;
-	writeFileSync(MARK, JSON.stringify({
+	writeFileSync(MARK + ".tmp", JSON.stringify({
 		HOME, TMPDIR, tmp: tmpdir(), real: realpathSync(TMPDIR), inHome: readdirSync(HOME),
 		agentDirs: [CLAUDE_CONFIG_DIR ?? null, CODEX_HOME ?? null],
 		gitVars: Object.keys(process.env).filter((name) => name.startsWith("GIT_")),
 	}));
+	renameSync(MARK + ".tmp", MARK);
 });
 `;
 
@@ -105,7 +107,7 @@ test("a run that would test nothing, or misses a named file, fails", () => {
 test("an interrupted run removes its temporary root", async () => {
 	const p = project({
 		"a.test.mjs": `${report}
-test("hang", async () => new Promise((done) => setTimeout(done, 20_000)));
+test("hang", async () => new Promise((done) => setTimeout(done, 120_000)));
 `,
 	});
 	const child = spawn(process.execPath, ["tests/run.mjs"], {
@@ -114,9 +116,9 @@ test("hang", async () => new Promise((done) => setTimeout(done, 20_000)));
 		stdio: "ignore",
 	});
 	const closed = new Promise((done) => child.on("close", done));
-	for (let i = 0; i < 200 && !existsSync(p.mark); i += 1) await sleep(50);
-	const { TMPDIR } = p.seen();
+	for (let i = 0; i < 1200 && !existsSync(p.mark); i += 1) await sleep(50);
+	// Before anything can fail here, which would leave the run going.
 	child.kill("SIGINT");
 	assert.notEqual(await closed, 0);
-	assert.ok(!existsSync(TMPDIR));
+	assert.ok(!existsSync(p.seen().TMPDIR));
 });
