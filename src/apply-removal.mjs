@@ -29,7 +29,7 @@ import {
 } from "./json-settings.mjs";
 import { keepEdited, keepEntry, restoreEntry } from "./mcp.mjs";
 import { hasRules } from "./part-rules.mjs";
-import { recordsWithout } from "./plan-block.mjs";
+import { orderOn, recordsWithout } from "./plan-block.mjs";
 import { sameItem } from "./plan-item.mjs";
 import { blockText, itemsOf, reasonOf, sha } from "./plan.mjs";
 import { updateChosen, withBlockAgents } from "./record.mjs";
@@ -160,8 +160,8 @@ const REMOVALS = {
 
 function renderBlock({ ctx, store, backup }, change, records) {
 	const { at, seen } = change;
-	const order = store.data.knownParts;
 	const agents = itemsOf(change).map((item) => item.target);
+	const order = orderOn(store.data, agents);
 	const body = blockText(ctx, { order, records }, agents);
 	const value = sha(body);
 	const items = itemsOf(change).map((item) => ({ ...item, value }));

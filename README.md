@@ -159,8 +159,11 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
 - A skill that two parts supply stays when one of them goes, and the other part's copy takes its place.
 - A part's rules appear only where the working-setup block is installed; the run names the agents that lack it.
   creedify keeps the rules on record and writes them once the block is there, those of a part with nothing else too.
-- With `--targets`, a part's rules change only for the agents you name. Another agent keeps the ones it has, whatever
-  writes its block meanwhile, until a run covers it. Agents that share one block get the new ones together.
+- With `--targets`, a part's rules change only for the agents you name. Another agent keeps the ones it has, in their
+  order, whatever writes its block meanwhile, until a run covers it. Agents that share one block get the new ones
+  together.
+- The rules stand in the order of the parts in the list. Where two parts have a rule with the same id, the block shows
+  that of the later part. A part from a folder that you did not name this time keeps its place.
 - If one agent's instruction file is a link to another's, both share one block with the rules of both. It stays until the
   last of them goes.
 - A setting or skill that moves to another part stays where it is; the preview says only the record changes.

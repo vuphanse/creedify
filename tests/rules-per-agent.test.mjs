@@ -1,7 +1,8 @@
 // A part has, on each agent, the rules that the last run covering that agent gave it: whatever
 // writes a block later, a run for one agent does not change what another one reads.
 import assert from "node:assert/strict";
-import { symlinkSync } from "node:fs";
+import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { items, STATE } from "./helpers/install.mjs";
 import { editState, runOk } from "./helpers/remove.mjs";
@@ -168,6 +169,151 @@ test("a shared block loses the rules of an agent whose block goes", async () => 
 	assert.deepEqual(recordOf(s).targets, ["codex"]);
 	assert.match(s.read(CLAUDE), /PERSONAL-PREFERENCES/);
 	assert.doesNotMatch(s.read(CLAUDE), /Old rule\./);
+});
+
+// Of two rules with one id a block shows that of the later part.
+const TWINS = ["aaa", "bbb"];
+const twin = (id) => ({
+	...{ id, label: `Part ${id}`, description: "A rule of two parts" },
+	rules: [ruleOf(TWINS.includes(id) ? "same" : id, `Of ${id}.`)],
+});
+const shown = (s) =>
+	[CLAUDE, CODEX].map((file) =>
+		s
+			.read(file)
+			.match(/Of (aaa|bbb)\./g)
+			.join(),
+	);
+const ordersOf = (s) => s.json(STATE).ruleOrders;
+const EVERYWHERE = ["fx-rules,third,aaa,bbb", "claude,codex"];
+
+function newOrder(s) {
+	const file = join(s.partsDir, "order.json");
+	const ids = JSON.parse(readFileSync(file, "utf8"));
+	writeFileSync(file, JSON.stringify(ids.toReversed()));
+}
+
+// Both parts on both agents, and a third one with a rule.
+async function twinBox(prepare = () => {}) {
+	const s = sandbox();
+	prepare(s);
+	for (const id of [...TWINS, "third"]) s.addPart(twin(id));
+	await run(s, ...EVERYWHERE);
+	assert.deepEqual(shown(s), ["Of bbb.", "Of bbb."]);
+	return s;
+}
+
+// What gives the parts of a run for Claude Code another order, and what its block shows then.
+const REORDERS = {
+	"a new order of the list": async () => {
+		const s = await twinBox();
+		newOrder(s);
+		await run(s, "aaa", "claude");
+		return { s, claude: "Of aaa." };
+	},
+	"a folder that holds one of the two parts": async () => {
+		const s = sandbox();
+		const [both, one] = ["both", "one"].map((name) => join(s.root, name));
+		for (const id of TWINS) s.addPart(twin(id), both);
+		s.addPart(twin("bbb"), one);
+		s.addPart(twin("third"));
+		await runOk(s, [
+			...["--extra-parts", both, "--parts", EVERYWHERE[0]],
+			...["--targets", EVERYWHERE[1], "--yes"],
+		]);
+		await runOk(s, [
+			...["--extra-parts", one, "--parts", "bbb"],
+			...["--targets", "claude", "--yes"],
+		]);
+		return { s, claude: "Of bbb." };
+	},
+};
+
+const WRITERS = {
+	"the memorize command": LATER["the memorize command"],
+	"the render script": LATER["the render script"],
+	"the removal of another part": (s) => runOk(s, ["remove", "third", "--yes"]),
+};
+
+for (const [what, reorder] of Object.entries(REORDERS)) {
+	for (const [name, write] of Object.entries(WRITERS)) {
+		test(`${name} leaves each agent its order of the parts after ${what}`, async () => {
+			const { s, claude } = await reorder();
+			assert.deepEqual(shown(s), [claude, "Of bbb."]);
+			const before = s.read(CODEX);
+			await write(s);
+			assert.notEqual(s.read(CODEX), before);
+			assert.deepEqual(shown(s), [claude, "Of bbb."]);
+		});
+	}
+}
+
+test("a new order of the list reaches an agent with the run that covers it", async () => {
+	const s = await twinBox();
+	newOrder(s);
+	await run(s, "aaa", "claude");
+	await run(s, "aaa", "codex");
+	assert.deepEqual(shown(s), ["Of aaa.", "Of aaa."]);
+	const before = s.snapshot();
+	const again = await run(s, ...EVERYWHERE);
+	assert.match(again.out, /^Nothing to change\.$/m);
+	assert.deepEqual(s.snapshot(), before);
+});
+
+test("agents that read one block have one order of the parts", async () => {
+	const s = await twinBox(lead);
+	newOrder(s);
+	await run(s, "aaa", "claude");
+	assert.deepEqual(shown(s), ["Of aaa.", "Of aaa."]);
+	const { claude, codex } = ordersOf(s);
+	assert.deepEqual(codex, claude);
+	assert.ok(claude.indexOf("bbb") < claude.indexOf("aaa"));
+});
+
+test("an agent's order of the parts goes with its last part", async () => {
+	const s = await twinBox();
+	const untick = (parts) =>
+		runOk(s, ["--targets", "codex"], { parts, confirm: true });
+	await untick(["aaa"]);
+	assert.deepEqual(Object.keys(ordersOf(s)), ["claude", "codex"]);
+	await untick([]);
+	assert.deepEqual(Object.keys(ordersOf(s)), ["claude"]);
+});
+
+test("a record from before each agent had its order is as good", async () => {
+	const s = await twinBox();
+	editState(s, (state) => delete state.ruleOrders);
+	const before = s.snapshot();
+	const again = await run(s, ...EVERYWHERE);
+	assert.match(again.out, /^Nothing to change\.$/m);
+	assert.deepEqual(s.snapshot(), before);
+	newOrder(s);
+	await run(s, "aaa", "claude");
+	await ok(memorize(s, "memo"));
+	assert.deepEqual(shown(s), ["Of aaa.", "Of bbb."]);
+});
+
+test("damaged orders of the parts end no run in an error of its own", async () => {
+	for (const [orders, isWhole] of [
+		[5, false],
+		[[], false],
+		[{ claude: 5 }, false],
+		[{ codex: null }, false],
+		[{ claude: [null, 5, {}, "no-part"], other: ["aaa"] }, true],
+	]) {
+		for (const argv of [
+			["--parts", "aaa", "--targets", "claude", "--yes"],
+			["remove", "third", "--yes"],
+			["remove", "--yes"],
+		]) {
+			const s = await twinBox();
+			editState(s, (state) => (state.ruleOrders = orders));
+			newOrder(s);
+			const { code, out } = await s.run(argv);
+			assert.equal(code, isWhole ? 0 : 1, `${argv}: ${out}`);
+			if (!isWhole) assert.match(out, /state\.json is damaged at "ruleOrders"/);
+		}
+	}
 });
 
 // The user's edit kept the old rule in the block while an update took it off the record.

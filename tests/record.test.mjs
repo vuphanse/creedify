@@ -146,6 +146,7 @@ test("reading a record that is not there creates nothing", () => {
 		version: 1,
 		corpusCommit: null,
 		knownParts: [],
+		ruleOrders: {},
 		link: null,
 		parts: {},
 		files: {},

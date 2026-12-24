@@ -1,6 +1,6 @@
 // Which agents and parts a run is for: the two lists, the flags that stand for them, and what was
 // unticked.
-import { installedAgents, recordedIds } from "./record.mjs";
+import { agentsInUse, installedAgents, recordedIds } from "./record.mjs";
 import { detectTargets, TARGETS } from "./targets.mjs";
 
 export class SelectionError extends Error {
@@ -24,7 +24,7 @@ const anyOf = (labels) =>
 export function defaultTicks(store, detected, parts) {
 	const { chosen, knownParts } = store.data;
 	const wanted = new Set([
-		...recordedIds(store).flatMap((id) => installedAgents(store.data, id)),
+		...agentsInUse(store),
 		// A part that is not loaded cannot be finished in this run, so its agents would only draw
 		// the other parts to them.
 		...parts.flatMap(({ id }) => chosen[id] ?? []),
@@ -166,9 +166,7 @@ function removals(command, store, parts, detected, { targets, install }) {
 					store.data.parts[id]?.extra === false &&
 					!parts.some((part) => part.id === id),
 			);
-	const onTargets = new Set(
-		recordedIds(store).flatMap((id) => installedAgents(store.data, id)),
-	);
+	const onTargets = agentsInUse(store);
 	return {
 		parts: [...unticked, ...dropped],
 		targets:

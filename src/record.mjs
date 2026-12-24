@@ -48,6 +48,8 @@ const emptyRecord = () => ({
 	version: VERSION,
 	corpusCommit: null,
 	knownParts: [],
+	// By agent, the order of the parts in which the last run that covered it wrote their rules.
+	ruleOrders: {},
 	link: null,
 	parts: {},
 	files: {},
@@ -92,6 +94,10 @@ export const installedAgents = ({ parts, items }, id) => [
 		...items.flatMap((item) => (item?.part === id ? [item.target] : [])),
 	]),
 ];
+
+// The agents that any part is installed on.
+export const agentsInUse = (store) =>
+	new Set(recordedIds(store).flatMap((id) => installedAgents(store.data, id)));
 
 // The part records with every agent on which a part's own block stands. A run that failed for
 // one agent leaves the part unrecorded on the others too.
@@ -145,13 +151,17 @@ function parseRecord(bytes) {
 	if (data?.version !== VERSION) {
 		fail(`is not a version ${VERSION} record`);
 	}
-	// Absent from a record written before choices, or the blocks that were left, were kept.
+	// Absent from a record of a version that did not keep them yet.
 	data.chosen ??= {};
 	data.left ??= [];
+	data.ruleOrders ??= {};
 	for (const [key, empty] of Object.entries(emptyRecord())) {
 		if (empty !== null && kindOf(data[key]) !== kindOf(empty)) {
 			fail(`is damaged at "${key}"`);
 		}
+	}
+	if (!Object.values(data.ruleOrders).every(Array.isArray)) {
+		fail('is damaged at "ruleOrders"');
 	}
 	// What is no block says nothing of one, and must not stop a removal.
 	data.left = data.left.filter(isBlock);

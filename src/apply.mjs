@@ -21,6 +21,7 @@ import {
 } from "./files.mjs";
 import { writeEntry, keepEdited } from "./mcp.mjs";
 import { withEarlierRules } from "./part-rules.mjs";
+import { orderOn } from "./plan-block.mjs";
 import { placeOf, sameItem } from "./plan-item.mjs";
 import {
 	applyOrder,
@@ -32,9 +33,9 @@ import {
 	reasonOf,
 	sha,
 } from "./plan.mjs";
-import { updateChosen } from "./record.mjs";
+import { agentsInUse, updateChosen } from "./record.mjs";
 import { doneText, keptEdited, notAttempted, whatOf } from "./report.mjs";
-import { recordedAt } from "./shared-file.mjs";
+import { isBlock, recordedAt } from "./shared-file.mjs";
 import { putInPlace } from "./skills.mjs";
 import { InstallError, runInstall, stillLacking } from "./tools.mjs";
 
@@ -106,11 +107,9 @@ function blockAtItsTurn({ ctx, store, plan }, change) {
 	// Its own part is done only with the block, which holds that part's rules too.
 	const own = plan.parts.find(({ id }) => id === change.part);
 	const records = { ...store.data.parts, [own.id]: own.record };
-	const body = blockText(
-		ctx,
-		{ order: store.data.knownParts, records },
-		itemsOf(change).map((item) => item.target),
-	);
+	const agents = itemsOf(change).map((item) => item.target);
+	const order = orderOn(store.data, agents);
+	const body = blockText(ctx, { order, records }, agents);
 	const value = sha(body);
 	const next = {
 		...change,
@@ -166,7 +165,19 @@ function recordRun(store, plan) {
 			earlierRules,
 		);
 	}
-	// The loaded parts in list order, then those that were not: the order of the rules.
+	// On an agent whose block this run does not write the order stays as it is, also where it was only
+	// that of all agents so far.
+	const blocks = store.data.items.filter(isBlock);
+	const present = blocks.map(({ target }) => [
+		target,
+		orderOn(store.data, [target]),
+	]);
+	Object.assign(
+		store.data.ruleOrders,
+		Object.fromEntries(present),
+		plan.orders,
+	);
+	// The loaded parts in list order, then those that were not.
 	store.data.knownParts = [
 		...new Set([...plan.knownParts, ...store.data.knownParts]),
 	];
@@ -357,6 +368,10 @@ export async function applyPlan(ctx, store, plan) {
 	const present = new Set(store.data.items.map((item) => item?.part));
 	for (const id of broken) {
 		if (!installed.has(id) && !present.has(id)) delete store.data.parts[id];
+	}
+	const inUse = agentsInUse(store);
+	for (const agent of Object.keys(store.data.ruleOrders)) {
+		if (!inUse.has(agent)) delete store.data.ruleOrders[agent];
 	}
 	// Saving would bring a deleted record back.
 	if (store.exists) store.save();

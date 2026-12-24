@@ -7,7 +7,7 @@ import {
 	readManaged,
 	writeManaged,
 } from "../files.mjs";
-import { blockText } from "../plan-block.mjs";
+import { blockText, orderOn } from "../plan-block.mjs";
 import {
 	isRemoving,
 	openRecord,
@@ -93,7 +93,7 @@ export function updateBlocks(ctx, localFile) {
 			const body = blockText(
 				ctx,
 				{
-					order: store.data.knownParts,
+					order: orderOn(store.data, agents),
 					records: withBlockAgents(store.data),
 					localFile,
 				},

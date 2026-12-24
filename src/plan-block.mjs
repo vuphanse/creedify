@@ -42,11 +42,26 @@ export function recordsWithout(records, drop) {
 	return left;
 }
 
-// The order that a run with these parts puts on record, in which it writes the rules: parts that are
-// not loaded come after those that are.
-export const ruleOrder = (parts, { data }) => [
-	...new Set([...parts.map(({ id }) => id), ...data.knownParts]),
-];
+// The order in which a run with these parts writes the rules of a block, given the one from before
+// it. A part that is not loaded keeps its place, and a new one goes behind the one it follows in the
+// list.
+function ruleOrder(parts, earlier) {
+	const loaded = parts.map(({ id }) => id);
+	const known = loaded.filter((id) => earlier.includes(id));
+	const order = earlier.map((id) => (loaded.includes(id) ? known.shift() : id));
+	for (const [i, id] of loaded.entries()) {
+		if (order.includes(id)) continue;
+		order.splice(order.indexOf(loaded[i - 1]) + 1, 0, id);
+	}
+	return order;
+}
+
+// The order that the last run for one of these agents gave the rules in their block. A record from
+// before each agent had its own holds one for all.
+export function orderOn({ ruleOrders, knownParts }, agents) {
+	const first = TARGETS.find(({ id }) => agents.includes(id) && ruleOrders[id]);
+	return first ? ruleOrders[first.id] : knownParts;
+}
 
 // The block for agents that read one instruction file, from the rules of the parts whose records
 // name one of them: in the order of the list, then those no longer listed.
@@ -144,10 +159,10 @@ function proposeShared(world, out, { part, agents, body, known }) {
 }
 
 // `inRun` are the parts of this run, whose `records` are brought up to date for the agents that
-// read a block along with one of `targets`.
+// read a block along with one of `targets`. Gives the order of the rules for each agent.
 export function proposeBlock(world, out, part, targets, { records, inRun }) {
 	const { ctx, parts, store, before } = world;
-	const order = ruleOrder(parts, store);
+	const orders = {};
 	// Instruction files that are one file, by a link, take one block.
 	const places = new Map();
 	for (const target of targets) {
@@ -164,17 +179,21 @@ export function proposeBlock(world, out, part, targets, { records, inRun }) {
 			records[id] = shareRules(records[id], reading, others);
 		}
 		const agents = [...new Set([...reading, ...others])];
+		const known = [
+			...recordedAt(ctx, before, place),
+			...leftAt(ctx, before, place),
+		];
+		const had = known.length ? known.map(({ target }) => target) : agents;
+		const order = ruleOrder(parts, orderOn(store.data, had));
+		for (const target of agents) orders[target] = order;
 		const body = blockText(
 			ctx,
 			{ order, records, localFile: world.localFile },
 			agents,
 		);
-		const known = [
-			...recordedAt(ctx, before, place),
-			...leftAt(ctx, before, place),
-		];
 		proposeShared(world, out, { part, agents, body, known });
 	}
+	return orders;
 }
 
 // An older renderer wrote to this file, which Codex does not read.

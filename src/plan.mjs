@@ -8,12 +8,7 @@ import { movedEntries } from "./moves.mjs";
 import { ownFolder } from "./files.mjs";
 import { localDocsNote } from "./older-setup.mjs";
 import { hasRules, keepRules } from "./part-rules.mjs";
-import {
-	legacyNote,
-	proposeBlock,
-	recordsWithout,
-	ruleOrder,
-} from "./plan-block.mjs";
+import { legacyNote, proposeBlock, recordsWithout } from "./plan-block.mjs";
 import {
 	emptyOut,
 	proposeItem,
@@ -283,6 +278,7 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 
 	const notes = [];
 	const renders = new Set();
+	const orders = {};
 	const installedOn = ({ id }) =>
 		installedAgents({ parts: records, items: store.data.items }, id);
 	const renderers = parts.filter(
@@ -298,10 +294,9 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 			installedOn(part).includes(id),
 		);
 		try {
-			proposeBlock(world, planned.get(part.id), part, targets, {
-				records,
-				inRun,
-			});
+			const out = planned.get(part.id);
+			const by = { records, inRun };
+			Object.assign(orders, proposeBlock(world, out, part, targets, by));
 			for (const target of targets) renders.add(target);
 			if (targets.includes("codex")) notes.push(...legacyNote(ctx));
 			if (targets.length) notes.push(...localDocsNote(ctx));
@@ -320,6 +315,7 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 		notes,
 		renderers,
 		renders,
+		orders,
 		sources: skills.places,
 	};
 }
@@ -504,7 +500,8 @@ export function makePlan({
 		failures = failed.size;
 		result = draft(world, { chosen, selection, failed, skippedParts });
 	} while (failed.size !== failures);
-	const { planned, records, notes, renderers, renders, sources } = result;
+	const { planned, records, notes, renderers, renders, orders, sources } =
+		result;
 	const unfinished = [...planned.keys()].some((id) =>
 		finishedUnrecorded(store, world.store, id, records[id]),
 	);
@@ -529,7 +526,6 @@ export function makePlan({
 					goes: removed,
 					drop: gone.drop,
 					renders,
-					order: ruleOrder(parts, store),
 					heir: (change) => supplier(change) ?? heirByRecord(change, isOut),
 					command: "./install.sh",
 				})
@@ -610,6 +606,7 @@ export function makePlan({
 		moves: [...moved.values()],
 		forget: [...world.stale, ...staleAnswers(ctx, store, parts)],
 		knownParts: parts.map((part) => part.id),
+		orders,
 		parts: applyOrder(listed).map((part) => ({
 			id: part.id,
 			label: part.label,
