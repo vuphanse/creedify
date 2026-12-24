@@ -45,22 +45,34 @@ export function recordsWithout(records, drop) {
 // The order in which a run with these parts writes the rules of a block, given the one from before
 // it. A part that is not loaded keeps its place, and a new one goes behind the one it follows in the
 // list.
-function ruleOrder(parts, earlier) {
+export function ruleOrder(parts, earlier) {
 	const loaded = parts.map(({ id }) => id);
 	const known = loaded.filter((id) => earlier.includes(id));
-	const order = earlier.map((id) => (loaded.includes(id) ? known.shift() : id));
-	for (const [i, id] of loaded.entries()) {
-		if (order.includes(id)) continue;
-		order.splice(order.indexOf(loaded[i - 1]) + 1, 0, id);
-	}
-	return order;
+	return withMissing(
+		earlier.map((id) => (loaded.includes(id) ? known.shift() : id)),
+		loaded,
+	);
 }
 
-// The order that the last run for one of these agents gave the rules in their block. A record from
+function withMissing(order, ids) {
+	const all = [...order];
+	for (const [i, id] of ids.entries()) {
+		if (all.includes(id)) continue;
+		all.splice(all.indexOf(ids[i - 1]) + 1, 0, id);
+	}
+	return all;
+}
+
+// The order that the last run for each of these agents gave the parts. Where they have different ones,
+// that of the first group goes first, and the others add the parts that only they know. A record from
 // before each agent had its own holds one for all.
-export function orderOn({ ruleOrders, knownParts }, agents) {
-	const first = TARGETS.find(({ id }) => agents.includes(id) && ruleOrders[id]);
-	return first ? ruleOrders[first.id] : knownParts;
+export function orderOn({ ruleOrders, knownParts }, ...groups) {
+	const orders = groups.flatMap((agents) =>
+		TARGETS.filter(({ id }) => agents.includes(id) && ruleOrders[id]).map(
+			({ id }) => ruleOrders[id],
+		),
+	);
+	return orders.length ? orders.reduce(withMissing) : knownParts;
 }
 
 // The block for agents that read one instruction file, from the rules of the parts whose records
@@ -179,12 +191,10 @@ export function proposeBlock(world, out, part, targets, { records, inRun }) {
 			records[id] = shareRules(records[id], reading, others);
 		}
 		const agents = [...new Set([...reading, ...others])];
-		const known = [
-			...recordedAt(ctx, before, place),
-			...leftAt(ctx, before, place),
-		];
-		const had = known.length ? known.map(({ target }) => target) : agents;
-		const order = ruleOrder(parts, orderOn(store.data, had));
+		const recorded = recordedAt(ctx, before, place);
+		const known = [...recorded, ...leftAt(ctx, before, place)];
+		const had = recorded.map(({ target }) => target);
+		const order = ruleOrder(parts, orderOn(store.data, had, agents));
 		for (const target of agents) orders[target] = order;
 		const body = blockText(
 			ctx,

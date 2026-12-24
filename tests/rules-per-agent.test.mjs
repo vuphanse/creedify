@@ -1,7 +1,7 @@
 // A part has, on each agent, the rules that the last run covering that agent gave it: whatever
 // writes a block later, a run for one agent does not change what another one reads.
 import assert from "node:assert/strict";
-import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { items, STATE } from "./helpers/install.mjs";
@@ -203,6 +203,20 @@ async function twinBox(prepare = () => {}) {
 	return s;
 }
 
+// Neither part is in the clone. `both` makes a run with a folder that holds the two, `one` with a
+// folder that holds bbb alone.
+function folderBox() {
+	const s = sandbox();
+	const runWith = (name, ids) => {
+		const folder = join(s.root, name);
+		for (const id of ids) s.addPart(twin(id), folder);
+		const extra = ["--extra-parts", folder, "--yes"];
+		return (parts, targets) =>
+			runOk(s, [...extra, "--parts", parts, "--targets", targets]);
+	};
+	return { s, both: runWith("both", TWINS), one: runWith("one", ["bbb"]) };
+}
+
 // What gives the parts of a run for Claude Code another order, and what its block shows then.
 const REORDERS = {
 	"a new order of the list": async () => {
@@ -212,19 +226,10 @@ const REORDERS = {
 		return { s, claude: "Of aaa." };
 	},
 	"a folder that holds one of the two parts": async () => {
-		const s = sandbox();
-		const [both, one] = ["both", "one"].map((name) => join(s.root, name));
-		for (const id of TWINS) s.addPart(twin(id), both);
-		s.addPart(twin("bbb"), one);
+		const { s, both, one } = folderBox();
 		s.addPart(twin("third"));
-		await runOk(s, [
-			...["--extra-parts", both, "--parts", EVERYWHERE[0]],
-			...["--targets", EVERYWHERE[1], "--yes"],
-		]);
-		await runOk(s, [
-			...["--extra-parts", one, "--parts", "bbb"],
-			...["--targets", "claude", "--yes"],
-		]);
+		await both(...EVERYWHERE);
+		await one("bbb", "claude");
 		return { s, claude: "Of bbb." };
 	},
 };
@@ -268,6 +273,84 @@ test("agents that read one block have one order of the parts", async () => {
 	const { claude, codex } = ordersOf(s);
 	assert.deepEqual(codex, claude);
 	assert.ok(claude.indexOf("bbb") < claude.indexOf("aaa"));
+});
+
+const BOTH_AGENTS = "claude,codex";
+const dropBlock = (s, target) =>
+	runOk(s, ["--targets", target], { parts: [PART], confirm: true });
+
+async function assertSilent(s, run) {
+	const before = s.snapshot();
+	assert.match((await run()).out, /^Nothing to change\.$/m);
+	assert.deepEqual(s.snapshot(), before);
+}
+
+test("an agent that left a shared block has no say in the order of its parts", async () => {
+	const { s, both, one } = folderBox();
+	lead(s);
+	await one(`fx-rules,${PART},bbb`, BOTH_AGENTS);
+	await dropBlock(s, "claude");
+	await both("aaa,bbb", "codex");
+	assert.match(s.read(CLAUDE), /Of bbb\./);
+	await assertSilent(s, () => both("aaa,bbb", "codex"));
+	await assertSilent(s, () => run(s, "fx-rules", "codex"));
+	const before = s.read(CLAUDE);
+	// This one gives Claude Code the block's part again.
+	await runOk(s, ["--yes"]);
+	assert.equal(s.read(CLAUDE), before);
+	await ok(memorize(s, "memo"));
+	assert.match(s.read(CLAUDE), /Of bbb\./);
+});
+
+test("a block that comes back has the order of the last run for its agent", async () => {
+	const { s, both, one } = folderBox();
+	await one(`fx-rules,${PART},bbb`, "claude");
+	await dropBlock(s, "claude");
+	await both("aaa,bbb", "claude");
+	await run(s, "fx-rules", "claude");
+	assert.match(s.read(CLAUDE), /Of bbb\./);
+	assert.doesNotMatch(s.read(CLAUDE), /Of aaa\./);
+	await assertSilent(s, () => run(s, "fx-rules", "claude"));
+});
+
+test("an agent's first block has the order of the last run for it", async () => {
+	const { s, both, one } = folderBox();
+	await both(`aaa,bbb,${PART}`, BOTH_AGENTS);
+	await run(s, "fx-rules", "claude");
+	s.addPart({ ...twin("bbb"), label: "Another label" }, join(s.root, "one"));
+	assert.doesNotMatch((await one("bbb", "claude")).out, /^Nothing to change/m);
+	await run(s, "fx-rules", "codex");
+	assert.deepEqual(shown(s), ["Of bbb.", "Of bbb."]);
+	await assertSilent(s, () => run(s, "fx-rules", BOTH_AGENTS));
+});
+
+test("agents whose files become one know each other's parts in the order of them", async () => {
+	for (const next of [
+		(s) => run(s, "fx-rules", BOTH_AGENTS),
+		(s) => ok(memorize(s, "memo")),
+		(s) => runOk(s, ["remove", PART, "--yes"]),
+	]) {
+		const { s, both, one } = folderBox();
+		await one(`fx-rules,${PART},bbb`, "claude");
+		await both(`fx-rules,${PART},aaa,bbb`, "codex");
+		rmSync(s.path(CODEX));
+		lead(s);
+		await next(s);
+		assert.match(s.read(CLAUDE), /Of bbb\./);
+		assert.doesNotMatch(s.read(CLAUDE), /Of aaa\./);
+	}
+});
+
+test("an agent that joins a block brings along the order of the parts that only it knows", async () => {
+	const { s, both, one } = folderBox();
+	lead(s);
+	await one(`fx-rules,${PART},bbb`, BOTH_AGENTS);
+	await dropBlock(s, "claude");
+	await both("aaa,bbb", "claude");
+	assert.match(s.read(CLAUDE), /Of bbb\./);
+	await run(s, "fx-rules", "claude");
+	assert.match(s.read(CLAUDE), /Of bbb\./);
+	await assertSilent(s, () => run(s, "fx-rules", BOTH_AGENTS));
 });
 
 test("an agent's order of the parts goes with its last part", async () => {

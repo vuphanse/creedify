@@ -8,7 +8,13 @@ import { movedEntries } from "./moves.mjs";
 import { ownFolder } from "./files.mjs";
 import { localDocsNote } from "./older-setup.mjs";
 import { hasRules, keepRules } from "./part-rules.mjs";
-import { legacyNote, proposeBlock, recordsWithout } from "./plan-block.mjs";
+import {
+	legacyNote,
+	orderOn,
+	proposeBlock,
+	recordsWithout,
+	ruleOrder,
+} from "./plan-block.mjs";
 import {
 	emptyOut,
 	proposeItem,
@@ -278,7 +284,13 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 
 	const notes = [];
 	const renders = new Set();
-	const orders = {};
+	// Also for an agent without a block, which can get one in a run that does not load all its parts.
+	const orders = Object.fromEntries(
+		selection.targets.map((id) => [
+			id,
+			ruleOrder(parts, orderOn(store.data, [id])),
+		]),
+	);
 	const installedOn = ({ id }) =>
 		installedAgents({ parts: records, items: store.data.items }, id);
 	const renderers = parts.filter(

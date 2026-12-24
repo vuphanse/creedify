@@ -35,7 +35,7 @@ import {
 } from "./plan.mjs";
 import { agentsInUse, updateChosen } from "./record.mjs";
 import { doneText, keptEdited, notAttempted, whatOf } from "./report.mjs";
-import { isBlock, recordedAt } from "./shared-file.mjs";
+import { recordedAt } from "./shared-file.mjs";
 import { putInPlace } from "./skills.mjs";
 import { InstallError, runInstall, stillLacking } from "./tools.mjs";
 
@@ -165,10 +165,9 @@ function recordRun(store, plan) {
 			earlierRules,
 		);
 	}
-	// On an agent whose block this run does not write the order stays as it is, also where it was only
-	// that of all agents so far.
-	const blocks = store.data.items.filter(isBlock);
-	const present = blocks.map(({ target }) => [
+	// On an agent that this run does not cover the order stays as it is, also where it was only that
+	// of all agents so far.
+	const present = [...agentsInUse(store)].map((target) => [
 		target,
 		orderOn(store.data, [target]),
 	]);
