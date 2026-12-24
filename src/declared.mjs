@@ -75,8 +75,9 @@ export function declares(ctx, part, item, staged) {
 	if (!part.targets.includes(target)) return false;
 	if (kind === "skill") return declaresSkill(part, item, staged);
 	if (kind === "block") {
-		const { instructions } = TARGETS.find((t) => t.id === target);
-		return part.rendersRules && location === instructions.slice("~/".length);
+		// A damaged record can name an agent that there is not.
+		const { instructions } = TARGETS.find((t) => t.id === target) ?? {};
+		return part.rendersRules && instructions === `~/${location}`;
 	}
 	return declaredItems(ctx, part, [target]).some(
 		(item) => item.kind === kind && item.location === location,

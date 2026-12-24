@@ -244,6 +244,23 @@ test("an answer about a setting goes from the agent that the part leaves, and fr
 	assert.match(again.out, /model: kept earlier/);
 });
 
+test("an answer about an agent that creedify does not know stops no run and is forgotten", async () => {
+	const s = await installed("fx-rules");
+	editJson(s, STATE, ({ kept }) =>
+		kept.push({
+			kind: "block",
+			target: "other",
+			location: ".other/AGENTS.md",
+			part: "fx-rules",
+			declined: "x",
+		}),
+	);
+	s.editPart("fx-rules", (part) => (part.rules = [RULE]));
+	await runOk(s, ["--parts", "fx-rules", "--targets", "claude", "--yes"]);
+	assert.match(s.read(".claude/CLAUDE.md"), /A fixture rule\./);
+	assert.deepEqual(s.json(STATE).kept, []);
+});
+
 test("unchanged later runs with skipped things write nothing", async () => {
 	const s = sandbox();
 	s.write(SETTINGS, `{"effortLevel":"low"}`);
