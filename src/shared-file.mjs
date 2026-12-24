@@ -134,6 +134,23 @@ export function followLinks(ctx, data) {
 	);
 }
 
+// Gives the last answer about the block of a file to every agent that has or had it there, because any
+// of them can be the only one to read the file later.
+export function shareAnswers(ctx, data) {
+	const blocks = [...data.items, ...data.left].filter(isBlock);
+	const files = Map.groupBy(blocks, (item) => placeOf(ctx, item));
+	files.delete(null);
+	for (const items of files.values()) {
+		const isAbout = (answer) => items.some((item) => sameItem(answer, item));
+		const last = data.kept.findLast(isAbout);
+		if (!last) continue;
+		data.kept = [
+			...data.kept.filter((answer) => !isAbout(answer)),
+			...items.map(({ target, location }) => ({ ...last, target, location })),
+		];
+	}
+}
+
 // Files that were two when the block went into each can be one now, by a link. What is on record
 // of the other file is then of one that is gone, and would pass this one's block for edited, or
 // leave it with a line break too many. The block that the file holds speaks for all, and where the

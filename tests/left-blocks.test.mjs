@@ -471,6 +471,33 @@ test("an edit in a file that two agents share is asked about once", async () => 
 	}
 });
 
+test("an answer about an edit holds for every agent that has or had the block in its file", async () => {
+	const answers = { ...THEIRS, confirm: true };
+	const ask = (s, targets) => runOk(s, flags(targets), answers);
+	const sequences = {
+		async "one that left before the edit"(s) {
+			await dropPart(s, "claude");
+			edit(s);
+			assert.equal(questions(await ask(s, "codex")).length, 1);
+			rmSync(s.path(FILES.codex));
+			return ask(s, "claude");
+		},
+		async "one that joins later"(s) {
+			await dropPart(s, "codex");
+			edit(s);
+			assert.equal(questions(await ask(s, "claude")).length, 1);
+			await ask(s, "codex");
+			await dropPart(s, "claude");
+			return ask(s, "codex");
+		},
+	};
+	for (const [who, play] of Object.entries(sequences)) {
+		const { s } = await blockBox({ targets: ALL, links: { codex: "claude" } });
+		assert.deepEqual(questions(await play(s)), [], who);
+		assert.match(s.read(FILE), /BY HAND/);
+	}
+});
+
 // The other agent's block is the file's too, so an answer given under the first one's name has
 // nothing more to say once the block is creedify's.
 test("an answer goes with the edit when another agent still reads the file", async () => {

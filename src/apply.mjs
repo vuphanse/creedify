@@ -35,7 +35,7 @@ import {
 } from "./plan.mjs";
 import { agentsInUse, updateChosen } from "./record.mjs";
 import { doneText, keptEdited, notAttempted, whatOf } from "./report.mjs";
-import { recordedAt } from "./shared-file.mjs";
+import { recordedAt, shareAnswers } from "./shared-file.mjs";
 import { putInPlace } from "./skills.mjs";
 import { InstallError, runInstall, stillLacking } from "./tools.mjs";
 
@@ -372,6 +372,7 @@ export async function applyPlan(ctx, store, plan) {
 	for (const agent of Object.keys(store.data.ruleOrders)) {
 		if (!inUse.has(agent)) delete store.data.ruleOrders[agent];
 	}
+	shareAnswers(ctx, store.data);
 	// Saving would bring a deleted record back.
 	if (store.exists) store.save();
 	const backup = run.backup.dir && ctx.tilde(run.backup.dir);
