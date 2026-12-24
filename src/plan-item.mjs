@@ -196,7 +196,7 @@ export const findItem = (store, { kind, target, location }) =>
 			item.location === location,
 	);
 
-const sameItem = (a, b) =>
+export const sameItem = (a, b) =>
 	a.kind === b.kind && a.target === b.target && a.location === b.location;
 
 // The answer "keep yours" about this item, while creedify still declares the value declined.

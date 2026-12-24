@@ -19,6 +19,7 @@ import {
 	replaceFile,
 	utf8Text,
 } from "./files.mjs";
+import { sameItem } from "./plan-item.mjs";
 import { agreeOnShared } from "./shared-file.mjs";
 
 const VERSION = 1;
@@ -209,6 +210,15 @@ function createStore(ctx, bytes) {
 			const at = indexOf(item);
 			if (at === -1) return;
 			data.items.splice(at, 1);
+			store.save();
+		},
+		// An answer about a value is no longer of use once ours is in its place.
+		forgetAnswers(items) {
+			const kept = data.kept.filter(
+				(answer) => !items.some((item) => sameItem(item, answer)),
+			);
+			if (kept.length === data.kept.length) return;
+			data.kept = kept;
 			store.save();
 		},
 		command(part, argv) {

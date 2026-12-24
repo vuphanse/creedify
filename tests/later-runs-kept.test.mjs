@@ -1,5 +1,6 @@
 // "Keep yours" is remembered until creedify's value changes, so that later runs stay quiet.
 import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
 import { test } from "node:test";
 import {
 	installed,
@@ -9,7 +10,9 @@ import {
 	STATE,
 	under,
 } from "./helpers/install.mjs";
+import { runOk } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
+import { LOCAL, memorize, render } from "./helpers/scripts.mjs";
 
 const EFFORT_QUESTION = keyId("claude", "effortLevel");
 const RULE = { id: "fx-rule", category: "workflow", rule: "A fixture rule." };
@@ -139,6 +142,106 @@ test("removing a part forgets the answers about it", async () => {
 	const removed = await s.run(["remove", "fx-settings", "--yes"]);
 	assert.equal(removed.code, 0, removed.out);
 	assert.deepEqual(s.json(STATE).kept, []);
+});
+
+const MEMORY = ".claude/CLAUDE.md";
+const install = (s, parts, targets = "claude") =>
+	runOk(s, ["--parts", parts, "--targets", targets, "--yes"]);
+
+// The user keeps an edit of the block against the rule that fx-skills brings, then undoes the edit.
+async function undoneBox(first, targets) {
+	const s = sandbox();
+	for (const id of ["fx-skills", "fx-settings"]) {
+		s.editPart(id, (part) => {
+			part.rules = [{ ...RULE, id, rule: `Of ${id}.` }];
+		});
+	}
+	await install(s, first, targets);
+	const unedited = s.read(MEMORY);
+	s.write(MEMORY, unedited.replace("Priority:", "My priority:"));
+	await runOk(s, ["--parts", "fx-skills", "--targets", "claude"], THEIRS);
+	assert.equal(s.json(STATE).kept.length, 1);
+	s.write(MEMORY, unedited);
+	return s;
+}
+
+const LOCAL_RULES = JSON.stringify({
+	preferences: { hard: [{ ...RULE, id: "memo", rule: "Rule memo." }] },
+});
+
+// In each of these creedify's own block is in the file again, with another value than the declined.
+const OWN_AGAIN = {
+	"a removal that leaves the block as it is": {
+		change: (s) => runOk(s, ["remove", "fx-skills", "--yes"]),
+	},
+	"a removal that writes the block": {
+		first: "fx-rules,fx-settings",
+		change: (s) => runOk(s, ["remove", "fx-settings", "--yes"]),
+	},
+	"the memorize command": { change: (s) => memorize(s, "memo") },
+	"the render script": {
+		change(s) {
+			s.write(LOCAL, LOCAL_RULES);
+			return render(s);
+		},
+	},
+};
+
+for (const [name, { first = "fx-rules", change }] of Object.entries(
+	OWN_AGAIN,
+)) {
+	test(`${name} forgets the answer about an edit that is undone`, async () => {
+		const s = await undoneBox(first);
+		const { code } = await change(s);
+		assert.equal(code, 0);
+		rmSync(s.path(LOCAL), { force: true });
+		// The value that was declined is due once more.
+		const again = await install(s, `${first},fx-skills`);
+		assert.doesNotMatch(again.out, /kept earlier/);
+		assert.match(s.read(MEMORY), /Of fx-skills\./);
+		assert.doesNotMatch(s.read(MEMORY), /Rule memo\./);
+	});
+}
+
+test("a removal keeps the answer about an edit that is still there", async () => {
+	const s = await undoneBox("fx-rules");
+	s.write(MEMORY, s.read(MEMORY).replace("Priority:", "My priority:"));
+	const edited = s.read(MEMORY);
+	await runOk(s, ["remove", "fx-skills", "--yes"]);
+	assert.equal(s.json(STATE).kept.length, 1);
+	const again = await install(s, "fx-skills");
+	assert.match(again.out, /the rules block: kept earlier/);
+	assert.equal(s.read(MEMORY), edited);
+});
+
+test("a part that leaves one agent forgets the answers about it there", async () => {
+	const s = await undoneBox("fx-rules", "claude,codex");
+	const parts = ["fx-skills"];
+	await runOk(s, ["--targets", "claude"], { parts, confirm: true });
+	assert.ok(!s.exists(MEMORY));
+	const again = await install(s, "fx-rules");
+	assert.doesNotMatch(again.out, /kept earlier/);
+	assert.match(s.read(MEMORY), /Of fx-skills\./);
+});
+
+test("an answer about a setting goes from the agent that the part leaves, and from no other", async () => {
+	const s = sandbox();
+	s.write(SETTINGS, `{"effortLevel":"low"}`);
+	s.write(".codex/config.toml", 'model = "mine"\n');
+	await install(s, "fx-settings,fx-skills", "claude,codex");
+	const targetsKept = () => s.json(STATE).kept.map(({ target }) => target);
+	assert.deepEqual(targetsKept().sort(), ["claude", "codex"]);
+
+	const parts = ["fx-skills"];
+	await runOk(s, ["--targets", "claude"], { parts, confirm: true });
+	assert.deepEqual(targetsKept(), ["codex"]);
+	const again = await s.run(
+		["--parts", "fx-settings", "--targets", "claude,codex"],
+		{ [EFFORT_QUESTION]: "theirs", confirm: true },
+	);
+	assert.equal(again.code, 0, again.out);
+	assert.ok(asked(again).includes(EFFORT_QUESTION));
+	assert.match(again.out, /model: kept earlier/);
 });
 
 test("unchanged later runs with skipped things write nothing", async () => {

@@ -123,13 +123,15 @@ function writeAgain({ ctx, store, backup }, changes, body) {
 		return false;
 	}
 	const onRecord = changes.every(({ item }) => item.value === value);
-	if (current && onRecord) return false;
 	const items = changes.map(({ item }) => ({ ...item, value }));
-	for (const item of items) store.begin({ ...item, before: seen });
-	if (!current) {
-		const { text } = writeBlock(readManaged(ctx, file), body);
-		writeManaged(ctx, store, backup, file, text);
+	if (!current || !onRecord) {
+		for (const item of items) store.begin({ ...item, before: seen });
+		if (!current) {
+			const { text } = writeBlock(readManaged(ctx, file), body);
+			writeManaged(ctx, store, backup, file, text);
+		}
+		for (const item of items) store.finish(item);
 	}
-	for (const item of items) store.finish(item);
+	store.forgetAnswers(items);
 	return !current;
 }

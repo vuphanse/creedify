@@ -13,6 +13,7 @@ import {
 	PlanError,
 	readState,
 	reasonOf,
+	sameItem,
 	sha,
 } from "./plan-item.mjs";
 import { realPlace } from "./plan-skills.mjs";
@@ -426,11 +427,17 @@ function planRender(ctx, out, store, drop, { group, staying }) {
 		throw error;
 	}
 	const { item, seen } = change;
-	if (value === item.value) return;
+	const isAnswered = store.data.kept.some((answer) =>
+		[item, ...change.also].some((each) => sameItem(each, answer)),
+	);
 	if (seen.value === value) {
-		out.changes.push({ ...change, quiet: true });
+		// Also only to forget what the user answered about an edit that is no longer there.
+		if (value !== item.value || isAnswered) {
+			out.changes.push({ ...change, quiet: true });
+		}
 		return;
 	}
+	if (value === item.value) return;
 	const cutOff =
 		item.status !== "done" &&
 		item.before !== undefined &&

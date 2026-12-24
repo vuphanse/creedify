@@ -22,6 +22,7 @@ import {
 } from "./files.mjs";
 import { writeEntry, keepEdited } from "./mcp.mjs";
 import { withEarlierRules } from "./part-rules.mjs";
+import { sameItem } from "./plan-item.mjs";
 import {
 	applyOrder,
 	blockText,
@@ -142,31 +143,9 @@ function make(run, planned) {
 	}
 	const write = change.op === "adopt" ? adopt : (WRITES[kind] ?? WRITES.file);
 	const kept = write(run, change)?.kept;
-	forgetKept(run.store, change);
+	if (change.item) run.store.forgetAnswers(itemsOf(change));
 	return { ...change, kept };
 }
-
-// An answer about a value is no longer of use once ours is in its place.
-function forgetKept(store, change) {
-	if (!change.item) return;
-	const about = itemsOf(change);
-	const kept = store.data.kept.filter(
-		(entry) =>
-			!about.some(
-				(item) =>
-					item.kind === entry.kind &&
-					item.target === entry.target &&
-					item.location === entry.location,
-			),
-	);
-	if (kept.length !== store.data.kept.length) {
-		store.data.kept = kept;
-		store.save();
-	}
-}
-
-const sameItem = (a, b) =>
-	a.kind === b.kind && a.target === b.target && a.location === b.location;
 
 // What is known about the run before its first change, so that a run that is cut off leaves it.
 function recordRun(store, plan) {

@@ -172,6 +172,7 @@ function renderBlock({ ctx, store, backup }, change, records) {
 		writeManaged(ctx, store, backup, at.file, text);
 	}
 	for (const item of items) store.finish(item);
+	store.forgetAnswers(items);
 	return { unwritten: !wrote };
 }
 
@@ -246,14 +247,17 @@ function dropParts(store, { drop }, broken, installing) {
 	for (const id of Object.keys(drop)) {
 		if (broken.has(id) || !after[id]) continue;
 		const left = store.data.items.some((item) => item?.part === id);
-		if (left || installing.has(id) || after[id].targets.length) {
-			store.data.parts[id] = after[id];
-		} else {
+		const stays = left || installing.has(id) || after[id].targets.length > 0;
+		if (stays) store.data.parts[id] = after[id];
+		else {
 			gone.push(after[id]);
 			delete store.data.parts[id];
-			// So that installing it again asks again.
-			store.data.kept = store.data.kept.filter((kept) => kept.part !== id);
 		}
+		// So that installing it again asks again.
+		store.data.kept = store.data.kept.filter(
+			({ part, target }) =>
+				part !== id || (stays && !drop[id]?.includes(target)),
+		);
 	}
 	store.save();
 	const used = Object.values(store.data.parts).map(({ uninstall }) =>
