@@ -1,6 +1,5 @@
 // Makes the changes of a settled plan. Each is recorded before it is made and marked after.
 import { symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { applyRemoval } from "./apply-removal.mjs";
 import {
@@ -14,7 +13,6 @@ import { stageBundle } from "./bundle.mjs";
 import {
 	createBackup,
 	FileError,
-	guardPath,
 	homeRelative,
 	makeOwnFolder,
 	markCreated,
@@ -32,9 +30,9 @@ import {
 	reasonOf,
 	sha,
 } from "./plan.mjs";
-import { recordedAt } from "./plan-block.mjs";
 import { updateChosen } from "./record.mjs";
 import { doneText, keptEdited, notAttempted, whatOf } from "./report.mjs";
+import { placeOf, recordedAt } from "./shared-file.mjs";
 import { putInPlace } from "./skills.mjs";
 import { InstallError, runInstall, stillLacking } from "./tools.mjs";
 
@@ -245,11 +243,11 @@ function listSkills({ ctx, store, plan }, id, changes) {
 function dropReplaced({ ctx, store }, replaced) {
 	const goes = replaced.map(({ target }) => target);
 	for (const item of replaced) {
-		const place = guardPath(ctx, join(ctx.home, item.location));
+		const place = placeOf(ctx, item);
 		const taken = recordedAt(ctx, store, place).some(
 			({ target, status }) => status === "done" && !goes.includes(target),
 		);
-		if (taken) store.drop(item);
+		if (place !== null && taken) store.drop(item);
 	}
 }
 

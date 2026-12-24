@@ -1,7 +1,7 @@
 // One instruction file that two agents read through a link: what creedify knows of it does not
 // depend on which of them it was installed for first, or which goes first.
 import assert from "node:assert/strict";
-import { lstatSync, symlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { test } from "node:test";
 import { items } from "./helpers/install.mjs";
 import { runOk } from "./helpers/remove.mjs";
@@ -88,6 +88,153 @@ test("a block added again after the user deleted it gives its separator to both"
 	await remove(s);
 	assertAsBefore(s, "claude", "changed\n");
 });
+
+// Each agent has a file of its own at first, and `owner`'s becomes that of both. What was known of
+// the other one, which is gone, says nothing of it.
+async function linkedLater(owner, order, text, gone, between = () => {}) {
+	const s = sandbox();
+	s.write(FILES[owner], text);
+	if (gone !== null) s.write(FILES[other(owner)], gone);
+	await installFor(s, order);
+	between(s);
+	await installFor(s, other(order));
+	rmSync(s.path(FILES[other(owner)]));
+	symlinkSync(s.path(FILES[owner]), s.path(FILES[other(owner)]));
+	return s;
+}
+
+test("a file that a link makes the file of both is as before when they go one by one", async () => {
+	for (const owner of ["claude", "codex"]) {
+		for (const [text, gone] of [
+			["orig", "mine\n"],
+			["", null],
+		]) {
+			for (const order of [owner, other(owner)]) {
+				for (const first of [owner, other(owner)]) {
+					const s = await linkedLater(owner, order, text, gone);
+					await untick(s, first);
+					assert.match(s.read(FILES[owner]), /PERSONAL-PREFERENCES/);
+					await remove(s);
+					assertAsBefore(s, owner, text);
+				}
+			}
+		}
+	}
+});
+
+test("a file that a linked folder makes the file of both is as before", async () => {
+	const file = "AGENTS.md";
+	for (const [own, linked] of [
+		[".codex", ".gemini"],
+		[".gemini", ".codex"],
+	]) {
+		for (const order of [
+			["codex", "antigravity"],
+			["antigravity", "codex"],
+		]) {
+			const s = sandbox();
+			mkdirSync(s.path(".gemini/config"), { recursive: true });
+			s.write(`${own}/${file}`, "orig");
+			s.write(`${linked}/${file}`, "mine\n");
+			for (const agent of order) await installFor(s, agent);
+			rmSync(s.path(linked), { recursive: true });
+			symlinkSync(s.path(own), s.path(linked));
+			await remove(s);
+			assert.equal(s.read(`${own}/${file}`), "orig");
+		}
+	}
+});
+
+const addRule = (s) =>
+	s.editPart("fx-rules", (part) => {
+		part.rules = [{ id: "z", category: "t", rule: "A new rule." }];
+	});
+
+test("a block that differed from the other agent's is not taken for an edited one", async () => {
+	for (const owner of ["claude", "codex"]) {
+		for (const order of [owner, other(owner)]) {
+			for (const first of [null, owner, other(owner)]) {
+				const s = await linkedLater(owner, order, "orig", "mine\n", addRule);
+				if (first) await untick(s, first);
+				const { out } = await remove(s);
+				assert.doesNotMatch(out, /you edited/);
+				assertAsBefore(s, owner, "orig");
+			}
+		}
+	}
+});
+
+// The blocks differ, so what the file holds says which of the two it is.
+test("a block that moved to the other agent's file with its file is still creedify's", async () => {
+	const TEXTS = [
+		["orig", "mine\n"],
+		["orig\n", "mine"],
+		["orig", ""],
+	];
+	for (const owner of ["claude", "codex"]) {
+		for (const [text, moved] of TEXTS) {
+			for (const order of [owner, other(owner)]) {
+				for (const update of [false, true]) {
+					const s = sandbox();
+					s.write(FILES[owner], text);
+					s.write(FILES[other(owner)], moved);
+					await installFor(s, order);
+					addRule(s);
+					await installFor(s, other(order));
+					renameSync(s.path(FILES[other(owner)]), s.path(FILES[owner]));
+					symlinkSync(s.path(FILES[owner]), s.path(FILES[other(owner)]));
+					if (update) {
+						const again = await runOk(s, ["--yes"]);
+						assert.doesNotMatch(again.out, /kept yours/);
+						assert.match(s.read(FILES[owner]), /A new rule\./);
+					}
+					await remove(s);
+					assertAsBefore(s, owner, moved);
+				}
+			}
+		}
+	}
+});
+
+test("an instruction file that the user deleted stops no run", async () => {
+	for (const link of [false, true]) {
+		const s = link ? shared("claude", "orig") : sandbox();
+		await installFor(s, "claude,codex");
+		rmSync(s.path(FILES.claude));
+		if (!link) rmSync(s.path(FILES.codex));
+		const again = await runOk(s, ["--yes"]);
+		assert.match(again.out, /you deleted it, so it stays deleted/);
+		await remove(s);
+		assert.ok(!s.exists(FILES.claude));
+	}
+});
+
+for (const update of [false, true]) {
+	const after = update ? "and an update" : "and no update";
+	test(`a file that a link makes the file of both is as before, after a link ${after}`, async () => {
+		const TEXTS = [
+			["orig", "mine\n"],
+			["orig\n", "mine"],
+			["orig\n\n", "mine"],
+			// The user's own empty file, and one that creedify made.
+			["", null],
+		];
+		for (const owner of ["claude", "codex"]) {
+			for (const [text, gone] of TEXTS) {
+				for (const order of [owner, other(owner)]) {
+					const s = await linkedLater(owner, order, text, gone);
+					if (update) {
+						addRule(s);
+						await runOk(s, ["--yes"]);
+						assert.match(s.read(FILES[owner]), /A new rule\./);
+					}
+					await remove(s);
+					assertAsBefore(s, owner, text);
+				}
+			}
+		}
+	});
+}
 
 test("an edited block is asked about whichever agent it is on record for", async () => {
 	for (const start of ["claude", "codex"]) {

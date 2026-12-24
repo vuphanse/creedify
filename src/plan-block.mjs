@@ -21,6 +21,7 @@ import {
 	localPreferencesPath,
 	renderBody,
 } from "./preferences/layers.mjs";
+import { recordedAt } from "./shared-file.mjs";
 import { TARGETS } from "./targets.mjs";
 
 // The records as they are once each part of `drop` is gone from the agents it gives, or from all
@@ -70,18 +71,6 @@ export function blockText(ctx, { order, records, localFile: given }, targets) {
 
 const instructionsOf = (ctx, target) =>
 	ctx.expand(TARGETS.find((t) => t.id === target).instructions);
-
-// The recorded blocks that stand in the file at `place`, for whichever agent.
-export const recordedAt = (ctx, { data }, place) =>
-	data.items.filter((item) => {
-		if (item?.kind !== "block") return false;
-		try {
-			return guardPath(ctx, instructionsOf(ctx, item.target)) === place;
-		} catch {
-			// Not the file at `place`, which passed the guard.
-			return false;
-		}
-	});
 
 // Proposes the block of one file that all of `agents` read. `known` are the blocks on record for
 // it, those that this run takes off the record included.

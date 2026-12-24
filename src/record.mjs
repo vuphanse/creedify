@@ -17,6 +17,7 @@ import {
 	replaceFile,
 	utf8Text,
 } from "./files.mjs";
+import { agreeOnShared } from "./shared-file.mjs";
 
 const VERSION = 1;
 const SHOWN_STATE = "~/.creedify/state.json";
@@ -148,6 +149,7 @@ const seen = new WeakMap();
 
 function createStore(ctx, bytes) {
 	const data = bytes === null ? emptyRecord() : parseRecord(bytes);
+	agreeOnShared(ctx, data);
 
 	// A damaged record can hold what is no item, which must not stop the others being removed.
 	const indexOf = ({ kind, target, location }) =>
