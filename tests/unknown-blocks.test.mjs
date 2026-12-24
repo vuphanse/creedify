@@ -1,9 +1,10 @@
 // A rules block that creedify has on no record can be an edit of the user's, so it is asked about and
 // stays under `--yes`. Only creedify's own and those from before its first block are replaced as they are.
 import assert from "node:assert/strict";
-import { cpSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { test } from "node:test";
 import { BEGIN, END } from "../src/preferences/block.mjs";
+import { afterEachCut } from "./helpers/cut-off.mjs";
 import { items, questions, STATE } from "./helpers/install.mjs";
 import { editState, runOk } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
@@ -159,7 +160,89 @@ test("a copy of creedify's own block is brought up to date without a question", 
 	assert.deepEqual(questions(run), []);
 	assert.match(s.read(FILES.claude), /A new rule\./);
 	await runOk(s, ["remove", "--yes"]);
-	assert.equal(s.read(FILES.claude), "orig\n");
+	// The line break that creedify added stays, since no run saw where the file came from.
+	assert.equal(s.read(FILES.claude), "orig\n\n");
+});
+
+const blockOf = (text) => text.slice(text.indexOf(BEGIN));
+
+// How a file of the user's, that starts with `own`, comes to hold the block that creedify has on record
+// for Codex, before Claude Code gets one. A moved file can keep line breaks that creedify added.
+const ARRIVALS = {
+	async "was moved"(s, own) {
+		s.write(FILES.antigravity, own);
+		await yes(s, "codex,antigravity");
+		renameSync(s.path(FILES.antigravity), s.path(FILES.claude));
+		return `${own.trimEnd()}\n\n`;
+	},
+	async "was there before creedify"(s, own) {
+		await yes(s, "codex");
+		const block = blockOf(s.read(FILES.codex));
+		await runOk(s, ["remove", "--yes"]);
+		s.write(FILES.claude, `${own}${block}`);
+		await yes(s, "codex");
+		return own;
+	},
+	async "got the block by hand"(s, own) {
+		await yes(s, "codex");
+		s.write(FILES.claude, `${own}${blockOf(s.read(FILES.codex))}`);
+		return own;
+	},
+};
+
+for (const [how, arrive] of Object.entries(ARRIVALS)) {
+	test(`a file that ${how} keeps the user's line breaks above a block like another one`, async () => {
+		for (const own of ["mine", "mine\n", "mine\n\n"]) {
+			for (const other of ["orig", "orig\n\n"]) {
+				for (const isNew of [true, false]) {
+					const s = sandbox({ targets: ALL });
+					s.write(FILES.codex, other);
+					const left = await arrive(s, own);
+					if (isNew) giveRule(s, "fx-rules", "A new rule.");
+					const run = await runOk(s, flags("claude"), { confirm: true });
+					assert.deepEqual(questions(run), []);
+					await runOk(s, ["remove", "--yes"]);
+					const what = JSON.stringify([own, other, isNew]);
+					assert.equal(s.read(FILES.claude), left, what);
+					assert.equal(s.read(FILES.codex), other, what);
+				}
+			}
+		}
+	});
+}
+
+test("a file of the user's stays that holds nothing but a block like one in a file of creedify's", async () => {
+	for (const own of ["", "\n"]) {
+		const s = sandbox();
+		await yes(s, "codex");
+		s.write(FILES.claude, `${own}${s.read(FILES.codex)}`);
+		await yes(s, "claude");
+		await runOk(s, ["remove", "--yes"]);
+		assert.ok(!s.exists(FILES.codex));
+		assert.equal(s.read(FILES.claude), own);
+	}
+});
+
+test("a copy of an edit is asked about although a run was cut off that was to replace the edit", async () => {
+	const s = sandbox();
+	await yes(s, "codex");
+	const edited = edit(s, FILES.codex);
+	giveRule(s, "fx-rules", "A new rule.");
+	const answers = { [idOf("codex")]: "ours", confirm: true };
+	let pending = 0;
+	await afterEachCut(
+		s,
+		() => runOk(s, flags("codex"), answers),
+		async () => {
+			if (s.read(FILES.codex) !== edited) return;
+			if (items(s, "block")[0].status === "pending") pending++;
+			s.write(FILES.claude, edited);
+			const { out } = await yes(s, "claude");
+			assert.match(out, /the rules block: kept yours/);
+			assert.equal(s.read(FILES.claude), edited);
+		},
+	);
+	assert.ok(pending);
 });
 
 test("the answer 'creedify's' about a block on no record replaces it", async () => {

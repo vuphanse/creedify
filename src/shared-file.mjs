@@ -57,11 +57,12 @@ export function blocksNow(ctx) {
 export const isFromBefore = ({ data: { blocksBefore } }, value) =>
 	blocksBefore === null || blocksBefore.includes(value);
 
-// The block on record, in whatever file, or left there, that one with this hash is a copy of.
-export const originalOf = ({ data }, value) =>
+// Whether the block with this hash is one that creedify wrote, in whatever file. That says nothing of
+// the line breaks above it, which can be the user's.
+export const isOwnText = ({ data }, value) =>
 	[...data.items, ...data.left]
 		.filter(isBlock)
-		.find((item) => item.value === value || item.before?.value === value);
+		.some((item) => item.value === value);
 
 // Puts on record which file a block stands in when the agent's own path leads there by a link,
 // because the block stays there when the link goes.

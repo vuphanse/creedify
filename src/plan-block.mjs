@@ -24,12 +24,7 @@ import {
 	localPreferencesPath,
 	renderBody,
 } from "./preferences/layers.mjs";
-import {
-	isFromBefore,
-	leftAt,
-	originalOf,
-	recordedAt,
-} from "./shared-file.mjs";
+import { isFromBefore, isOwnText, leftAt, recordedAt } from "./shared-file.mjs";
 import { TARGETS } from "./targets.mjs";
 
 // The records as they are once each part of `drop` is gone from the agents it gives, or from all
@@ -127,8 +122,6 @@ function proposeShared(world, out, { part, agents, body, known }) {
 	const file = instructionsOf(ctx, agents[0]);
 	const seen = readState(ctx, { item: { kind: "block" }, at: { file } });
 	const isUnknown = seen.present && !known.length;
-	const original = isUnknown && originalOf(world.before, seen.value);
-	const sources = original ? [original] : known;
 	let lead = agents[0];
 	let recorded;
 	if (seen.present && seen.value === value) {
@@ -151,8 +144,8 @@ function proposeShared(world, out, { part, agents, body, known }) {
 	}
 
 	// Any of the agents can be the last one left, so each keeps what is known of the file.
-	const { separator } = sources.find((item) => item.separator) ?? {};
-	const made = sources.some((item) => store.data.files[item.location]?.created);
+	const { separator } = known.find((item) => item.separator) ?? {};
+	const made = known.some((item) => store.data.files[item.location]?.created);
 	// What the agents without a record of the block get when the user keeps an edited one.
 	const takes = agents
 		.filter((other) => recorded && !findItem(store, itemOf(other)))
@@ -172,7 +165,9 @@ function proposeShared(world, out, { part, agents, body, known }) {
 		value,
 		at: { file: instructionsOf(ctx, target), body },
 		recorded,
-		isFree: Boolean(original) || isFromBefore(world.before, seen.value),
+		isFree:
+			(isUnknown && isOwnText(world.before, seen.value)) ||
+			isFromBefore(world.before, seen.value),
 	});
 	let change = out.changes[before];
 	const without = isUnknown ? agents : [];
