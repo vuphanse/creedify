@@ -41,6 +41,28 @@ function heldIn(ctx, place) {
 	}
 }
 
+// The blocks that the agents' files hold now, each with its file and its hash.
+export function blocksNow(ctx) {
+	const paths = TARGETS.map(({ instructions }) => ctx.expand(instructions));
+	const places = paths.map((path) =>
+		placeOf(ctx, { location: homeRelative(ctx, path) }),
+	);
+	return [...new Set(places)]
+		.filter((place) => place !== null)
+		.map((place) => ({ place, value: heldIn(ctx, place) }))
+		.filter(({ value }) => value !== undefined);
+}
+
+// Whether the block with this hash stood there before creedify wrote its first one.
+export const isFromBefore = ({ data: { blocksBefore } }, value) =>
+	blocksBefore === null || blocksBefore.includes(value);
+
+// The block on record, in whatever file, or left there, that one with this hash is a copy of.
+export const originalOf = ({ data }, value) =>
+	[...data.items, ...data.left]
+		.filter(isBlock)
+		.find((item) => item.value === value || item.before?.value === value);
+
 // Puts on record which file a block stands in when the agent's own path leads there by a link,
 // because the block stays there when the link goes.
 export function noteFile(ctx, item) {

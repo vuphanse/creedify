@@ -22,6 +22,7 @@ import {
 import { placeOf, sameItem } from "./plan-item.mjs";
 import {
 	agreeOnShared,
+	blocksNow,
 	followLinks,
 	isBlock,
 	leftAt,
@@ -62,6 +63,9 @@ const emptyRecord = () => ({
 	items: [],
 	// The blocks that stayed in their file when their part left the agent, each as it was on record.
 	left: [],
+	// The hashes of the blocks that stood in the agents' files when creedify wrote its first one, or
+	// null as long as it has written none.
+	blocksBefore: null,
 	kept: [],
 	commands: [],
 	// The parts that were chosen and are not done yet, each with the agents still to reach.
@@ -171,6 +175,12 @@ function parseRecord(bytes) {
 	}
 	// What is no block says nothing of one, and must not stop a removal.
 	data.left = data.left.filter(isBlock);
+	// An earlier version kept no such list. Where it wrote a block, any other can be the user's.
+	const hasWritten = [...data.items, ...data.left].some(isBlock);
+	data.blocksBefore ??= hasWritten ? [] : null;
+	if (data.blocksBefore !== null && !Array.isArray(data.blocksBefore)) {
+		fail('is damaged at "blocksBefore"');
+	}
 	return data;
 }
 
@@ -210,6 +220,9 @@ function createStore(ctx, bytes) {
 			return seen.get(store) !== null;
 		},
 		begin(item) {
+			if (isBlock(item)) {
+				data.blocksBefore ??= blocksNow(ctx).map(({ value }) => value);
+			}
 			const next = { ...structuredClone(item), status: "pending" };
 			const at = indexOf(item);
 			if (at === -1) {

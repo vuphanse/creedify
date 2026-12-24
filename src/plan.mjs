@@ -563,19 +563,30 @@ export function makePlan({
 			...renders,
 			...installedAgents(world.store.data, renderer.id),
 		];
-		for (const part of chosen) {
-			if (!part.rules.length || !planned.has(part.id)) continue;
-			const missing = selection.targets.filter(
-				(id) => part.targets.includes(id) && !reached.includes(id),
-			);
-			if (!missing.length) continue;
-			const names = missing.map((id) => targetOf(id).label).join(", ");
-			const where = renderers.length ? ` on ${names}` : "";
-			all.skipped.push({
-				part: part.id,
-				what: `the rules of ${part.label}`,
-				why: `they go into the block of "${renderer.label}", which is not installed${where}; creedify keeps them on record for it`,
+		const outs = [...planned.values()];
+		const without = outs.flatMap((out) => out.without);
+		// The parts whose rules some agents do not get, because they have no block of creedify's.
+		const unread = (isWithout) =>
+			chosen.flatMap((part) => {
+				const isWaiting = part.rules.length && planned.has(part.id);
+				if (!isWaiting || part === renderer) return [];
+				const missing = selection.targets.filter(
+					(id) => part.targets.includes(id) && isWithout(id),
+				);
+				if (!missing.length) return [];
+				const names = missing.map((id) => targetOf(id).label).join(", ");
+				const where = renderers.length ? ` on ${names}` : "";
+				return {
+					part: part.id,
+					what: `the rules of ${part.label}`,
+					why: `they go into the block of "${renderer.label}", which is not installed${where}; creedify keeps them on record for it`,
+				};
 			});
+		all.skipped.push(
+			...unread((id) => !reached.includes(id) || without.includes(id)),
+		);
+		for (const asked of outs.flatMap((out) => out.questions)) {
+			asked.unread = unread((id) => asked.without?.includes(id));
 		}
 	}
 	for (const [id, why] of skippedParts) {
@@ -661,7 +672,8 @@ export function settle(plan, answers) {
 			continue;
 		}
 		const { part, change, why, kept } = asked;
-		skipped.push({ part, what: whatOf(change), why });
+		const { unread = [] } = asked;
+		skipped.push({ part, what: whatOf(change), why }, ...unread);
 		// For each agent that reads the file, since it can be the file of any of them alone later.
 		for (const { target, location } of kept ? itemsOf(change) : []) {
 			remember.push({ ...kept, target, location });

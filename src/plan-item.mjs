@@ -56,12 +56,14 @@ const present = (value) => ({ present: true, value });
 export const sha = (text) => createHash("sha256").update(text).digest("hex");
 const isToml = (file) => file.endsWith(".toml");
 
-// `takes` are blocks that stay as the user edited them, for the record of one more agent.
+// `takes` are blocks that stay as the user edited them, for the record of one more agent. `without`
+// are the agents that keep a block which is on no record, and so have none of creedify's.
 export const emptyOut = () => ({
 	changes: [],
 	questions: [],
 	skipped: [],
 	takes: [],
+	without: [],
 });
 
 // Names the file in what is found wrong with its text.
@@ -262,7 +264,8 @@ export function propose(world, out, change, recorded, action) {
 	}
 	// "install" on record: a run was cut off before it wrote a block where there was none.
 	const isNewBlock =
-		item.kind === "block" && (!recorded || action === "install");
+		item.kind === "block" &&
+		(action === "install" || (!recorded && change.isFree));
 	// Also where the user has since deleted theirs: that is no yes to creedify's value. A new block has
 	// nothing of theirs to keep.
 	if (!isNewBlock && keptAnswer(store, item)) {
@@ -297,15 +300,15 @@ export function propose(world, out, change, recorded, action) {
 }
 
 // Proposes a change to one item of a file, which `at` locates. `recorded` stands in for the
-// item's own record.
+// item's own record. `isFree` says of a block on no record that it cannot be an edit of the user's.
 export function proposeItem(
 	world,
 	out,
-	{ part, kind, target, location, value, at, recorded: given },
+	{ part, kind, target, location, value, at, recorded: given, isFree },
 ) {
 	const { ctx, store } = world;
 	const item = { kind, target, location, part: part.id, value };
-	const change = { part: part.id, target, item, at };
+	const change = { part: part.id, target, item, at, isFree };
 	change.where = kind === "mcp" ? MCP_FILES[target] : ctx.tilde(at.file);
 	change.seen = readState(ctx, change);
 	const recorded = given ?? findItem(store, item);

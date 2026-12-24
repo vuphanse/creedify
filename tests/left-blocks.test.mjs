@@ -61,6 +61,9 @@ async function editedBox({ asked = true, rule, ...options } = {}) {
 const untick = (s, targets) =>
 	runOk(s, [], { parts: PARTS, targets, confirm: true });
 
+const dropPart = (s, target) =>
+	runOk(s, ["--targets", target], { parts: ["fx-skills"], confirm: true });
+
 async function narrowed(s, targets) {
 	s.editPart("fx-rules", (part) => (part.targets = ["codex"]));
 	const run = await runOk(s, [...flags(targets), "--yes"]);
@@ -70,8 +73,7 @@ async function narrowed(s, targets) {
 
 const LEAVES = {
 	"its agent is unticked": (s) => untick(s, ["codex"]),
-	"its part is unticked for the agent": (s) =>
-		runOk(s, ["--targets", "claude"], { parts: ["fx-skills"], confirm: true }),
+	"its part is unticked for the agent": (s) => dropPart(s, "claude"),
 	"its part names the agent no more": (s) => narrowed(s, "claude,codex"),
 	"its part, which names the agent no more, is updated there alone": (s) =>
 		narrowed(s, "claude"),
@@ -518,6 +520,20 @@ for (const [name, script] of Object.entries(SCRIPTS)) {
 		}
 	});
 }
+
+test("the scripts name a file that two agents shared once", async () => {
+	for (const links of [{ codex: "claude" }, { claude: "codex" }]) {
+		const { s } = await blockBox({ links });
+		await dropPart(s, "claude");
+		edit(s);
+		await runOk(s, ["remove", "fx-rules", "--yes"]);
+		for (const script of Object.values(SCRIPTS)) {
+			const { stdout } = await script(s);
+			const named = stdout.match(/~\/\S+\.md/g);
+			assert.deepEqual(named, [`~/${FILES[Object.values(links)[0]]}`]);
+		}
+	}
+});
 
 test("a damaged list of left blocks ends no run in an error of its own", async () => {
 	const block = {

@@ -1,0 +1,381 @@
+// A rules block that creedify has on no record can be an edit of the user's, so it is asked about and
+// stays under `--yes`. Only creedify's own and those from before its first block are replaced as they are.
+import assert from "node:assert/strict";
+import { cpSync, rmSync, symlinkSync } from "node:fs";
+import { test } from "node:test";
+import { BEGIN, END } from "../src/preferences/block.mjs";
+import { items, questions, STATE } from "./helpers/install.mjs";
+import { editState, runOk } from "./helpers/remove.mjs";
+import { sandbox } from "./helpers/sandbox.mjs";
+import { memorize, render } from "./helpers/scripts.mjs";
+
+const FILES = {
+	claude: ".claude/CLAUDE.md",
+	codex: ".codex/AGENTS.md",
+	antigravity: ".gemini/AGENTS.md",
+};
+const ALL = Object.keys(FILES);
+const DOTFILE = "dotfiles/AGENTS.md";
+const idOf = (agent) => `block:${agent}:${FILES[agent]}`;
+const QUESTION = idOf("claude");
+
+const flags = (targets) => ["--parts", "fx-rules", "--targets", targets];
+const yes = (s, targets) => runOk(s, [...flags(targets), "--yes"]);
+const blocks = (s) => items(s, "block").map((item) => item.target);
+const giveRule = (s, id, rule) =>
+	s.editPart(id, (part) => {
+		part.rules = [{ id, category: "testing", rule }];
+	});
+const link = (s, agent, file) =>
+	symlinkSync(s.path(file), s.path(FILES[agent]));
+const unlink = (s, agent) => rmSync(s.path(FILES[agent]));
+
+function edit(s, file) {
+	s.write(file, s.read(file).replace("### ", "BY HAND\n\n### "));
+	return s.read(file);
+}
+
+const older = (text) => `mine\n\n${BEGIN}\n${text}\n${END}\nafter\n`;
+
+// Codex has the block in `file` through a link, and Antigravity has one of its own.
+async function linkedBox(file) {
+	const s = sandbox({ targets: ALL });
+	s.write(file, "orig\n");
+	link(s, "codex", file);
+	await runOk(s, [
+		...["--parts", "fx-rules,fx-skills"],
+		...["--targets", "codex,antigravity", "--yes"],
+	]);
+	return s;
+}
+
+// What makes creedify drop what it knew of a block whose file it cannot read any more.
+const LOSES = {
+	"its part is unticked for the agent": (s) =>
+		runOk(s, ["--targets", "codex"], { parts: ["fx-skills"], confirm: true }),
+	"the agent is unticked": (s) =>
+		runOk(s, [], {
+			...{ parts: ["fx-rules", "fx-skills"], targets: ["antigravity"] },
+			confirm: true,
+		}),
+	"its part is removed": (s) => runOk(s, ["remove", "fx-rules", "--yes"]),
+	"the agent gets a block of its own"(s) {
+		// An answer that was given before does not hold for new rules.
+		giveRule(s, "fx-rules", "A new rule.");
+		const answers = { [idOf("codex")]: "ours", confirm: true };
+		return runOk(s, flags("codex"), answers);
+	},
+};
+
+// How the file is out of reach meanwhile, and what brings Claude Code to it.
+const FAR = {
+	"in a file that no agent reads for a while": {
+		file: DOTFILE,
+		away: (s) => unlink(s, "codex"),
+		back: (s) => link(s, "claude", DOTFILE),
+	},
+	"under a broken END line": {
+		file: FILES.claude,
+		away(s) {
+			s.write(FILES.claude, s.read(FILES.claude).replace(END, ""));
+			unlink(s, "codex");
+		},
+		back: (s, text) => s.write(FILES.claude, text),
+	},
+};
+
+const RETURNS = {
+	"under --yes": (s) => yes(s, "claude"),
+	"with the answer 'keep yours'": (s) =>
+		runOk(s, flags("claude"), { [QUESTION]: "theirs", confirm: true }),
+};
+
+async function assertKept(s, file, edited, back) {
+	const run = await back(s);
+	assert.equal(s.read(file), edited);
+	assert.match(run.out, /the rules block: kept yours/);
+	assert.ok(!blocks(s).includes("claude"));
+	const before = s.snapshot();
+	const again = await back(s);
+	assert.deepEqual(questions(again), []);
+	assert.match(again.out, /^Nothing to change\.$/m);
+	assert.deepEqual(s.snapshot(), before);
+	await runOk(s, ["remove", "--yes"]);
+	assert.equal(s.read(file), edited);
+}
+
+for (const [where, { file, away, back: comesBack }] of Object.entries(FAR)) {
+	for (const [losing, lose] of Object.entries(LOSES)) {
+		test(`an edit ${where} outlives that ${losing}`, async () => {
+			for (const asked of [true, false]) {
+				for (const back of Object.values(RETURNS)) {
+					const s = await linkedBox(file);
+					const edited = edit(s, file);
+					if (asked) await yes(s, "codex");
+					away(s);
+					await lose(s);
+					comesBack(s, edited);
+					await assertKept(s, file, edited, back);
+				}
+			}
+		});
+	}
+}
+
+// The user moves the file of Codex to where Claude Code reads it, and links to it for a while.
+async function movedBox(sees) {
+	const s = sandbox({ targets: ALL });
+	s.write(FILES.codex, "orig\n");
+	await yes(s, "codex,antigravity");
+	cpSync(s.path(FILES.codex), s.path(FILES.claude));
+	unlink(s, "codex");
+	link(s, "codex", FILES.claude);
+	if (sees) {
+		const run = await yes(s, "codex,antigravity");
+		assert.match(run.out, /^Nothing to change\.$/m);
+	}
+	return s;
+}
+
+for (const [how, back] of Object.entries(RETURNS)) {
+	test(`an edit outlives a link that no run put on record, and an install ${how}`, async () => {
+		for (const sees of [false, true]) {
+			for (const leaves of [false, true]) {
+				const s = await movedBox(sees);
+				const edited = edit(s, FILES.claude);
+				unlink(s, "codex");
+				if (leaves) await runOk(s, [], { targets: ["antigravity"] });
+				await assertKept(s, FILES.claude, edited, back);
+			}
+		}
+	});
+}
+
+test("a copy of creedify's own block is brought up to date without a question", async () => {
+	const s = await movedBox(false);
+	unlink(s, "codex");
+	giveRule(s, "fx-rules", "A new rule.");
+	const run = await runOk(s, flags("claude"), { confirm: true });
+	assert.deepEqual(questions(run), []);
+	assert.match(s.read(FILES.claude), /A new rule\./);
+	await runOk(s, ["remove", "--yes"]);
+	assert.equal(s.read(FILES.claude), "orig\n");
+});
+
+test("the answer 'creedify's' about a block on no record replaces it", async () => {
+	const s = await movedBox(false);
+	edit(s, FILES.claude);
+	unlink(s, "codex");
+	const answers = { [QUESTION]: "ours", confirm: true };
+	const run = await runOk(s, flags("claude"), answers);
+	const [question] = questions(run);
+	assert.match(question.text, /creedify has no record of/);
+	assert.doesNotMatch(s.read(FILES.claude), /BY HAND/);
+	assert.ok(blocks(s).includes("claude"));
+	assert.match((await yes(s, "claude")).out, /^Nothing to change\.$/m);
+});
+
+test("a kept block on no record is asked about again when creedify's own changes", async () => {
+	const s = await movedBox(false);
+	const edited = edit(s, FILES.claude);
+	unlink(s, "codex");
+	await yes(s, "claude");
+	giveRule(s, "fx-rules", "A new rule.");
+	const run = await RETURNS["with the answer 'keep yours'"](s);
+	assert.deepEqual(
+		questions(run).map(({ id }) => id),
+		[QUESTION],
+	);
+	assert.equal(s.read(FILES.claude), edited);
+	// Without a block there is nothing to keep.
+	s.write(FILES.claude, "mine\n");
+	await yes(s, "claude");
+	assert.match(s.read(FILES.claude), /^mine\n\n<!-- BEGIN[^]*A new rule\./);
+});
+
+test("a run names the agent whose rules have no block of creedify's to go into", async () => {
+	for (const [how, back] of Object.entries(RETURNS)) {
+		const s = await movedBox(false);
+		edit(s, FILES.claude);
+		unlink(s, "codex");
+		giveRule(s, "fx-skills", "A rule of the skills.");
+		await runOk(s, [
+			...["--parts", "fx-skills"],
+			...["--targets", "claude,codex,antigravity", "--yes"],
+		]);
+		const named = /the rules of .*which is not installed on Claude Code;/;
+		assert.doesNotMatch((await back(s)).out, named, how);
+		const all = ["--parts", "fx-rules,fx-skills", "--targets", "claude"];
+		for (const argv of [all, all]) {
+			assert.match((await runOk(s, [...argv, "--yes"])).out, named, how);
+		}
+	}
+});
+
+test("two agents that read one block on no record are asked about it once", async () => {
+	const s = await linkedBox(DOTFILE);
+	const edited = edit(s, DOTFILE);
+	unlink(s, "codex");
+	await runOk(s, [], { targets: ["antigravity"] });
+	for (const agent of ["claude", "codex"]) link(s, agent, DOTFILE);
+	const answers = { [QUESTION]: "theirs", [idOf("codex")]: "theirs" };
+	const both = { ...answers, confirm: true };
+	const first = await runOk(s, flags("claude,codex"), both);
+	assert.equal(questions(first).length, 1);
+	for (const targets of ["claude", "codex", "claude,codex"]) {
+		const run = await runOk(s, flags(targets), both);
+		assert.deepEqual(questions(run), []);
+	}
+	assert.equal(s.read(DOTFILE), edited);
+});
+
+// Blocks that an older tool wrote for both agents before creedify came.
+function olderBox() {
+	const s = sandbox({ targets: ["claude", "codex"] });
+	for (const agent of ["claude", "codex"]) {
+		s.write(FILES[agent], older(`old rules of ${agent}`));
+	}
+	return s;
+}
+
+test("a block from before creedify is replaced whenever its agent gets the part", async () => {
+	for (const between of [
+		() => {},
+		(s) => runOk(s, ["remove", "fx-rules", "--yes"]),
+		(s) => giveRule(s, "fx-rules", "A new rule."),
+	]) {
+		const s = olderBox();
+		await runOk(s, [...flags("claude"), "--parts", "fx-skills", "--yes"]);
+		await yes(s, "claude");
+		assert.doesNotMatch(s.read(FILES.claude), /old rules/);
+		assert.equal(s.read(FILES.codex), older("old rules of codex"));
+		await between(s);
+		const run = await runOk(s, flags("codex"), { confirm: true });
+		assert.deepEqual(questions(run), []);
+		assert.doesNotMatch(s.read(FILES.codex), /old rules/);
+		assert.ok(blocks(s).includes("codex"));
+	}
+});
+
+test("a block from before creedify that has changed since its first one is asked about", async () => {
+	const s = olderBox();
+	await yes(s, "claude");
+	const changed = older("newer rules of codex");
+	s.write(FILES.codex, changed);
+	assert.match((await yes(s, "codex")).out, /the rules block: kept yours/);
+	assert.equal(s.read(FILES.codex), changed);
+
+	// Not one that changed before that.
+	const other = olderBox();
+	await runOk(other, ["--parts", "fx-skills", "--yes"]);
+	other.write(FILES.codex, changed);
+	await yes(other, "claude");
+	await yes(other, "codex");
+	assert.doesNotMatch(other.read(FILES.codex), /newer rules/);
+});
+
+test("a run that is cut off after its first block still knows those from before", async () => {
+	const s = olderBox();
+	await yes(s, "claude");
+	const { blocksBefore } = s.json(STATE);
+	assert.equal(blocksBefore.length, 2);
+	editState(s, (state) => {
+		for (const item of state.items) item.status = "pending";
+	});
+	await yes(s, "claude,codex");
+	assert.doesNotMatch(s.read(FILES.codex), /old rules/);
+	assert.deepEqual(s.json(STATE).blocksBefore, blocksBefore);
+});
+
+// A record that a version without the list of blocks from before has written.
+test("a record without the blocks from before creedify counts a block on it as the first one", async () => {
+	for (const [parts, isReplaced] of [
+		["fx-rules", false],
+		["fx-skills", true],
+	]) {
+		const s = olderBox();
+		await runOk(s, ["--parts", parts, "--targets", "claude", "--yes"]);
+		editState(s, (state) => delete state.blocksBefore);
+		const before = s.snapshot();
+		const again = ["--parts", parts, "--targets", "claude", "--yes"];
+		assert.match((await runOk(s, again)).out, /^Nothing to change\.$/m);
+		assert.deepEqual(s.snapshot(), before);
+		await yes(s, "codex");
+		assert.equal(!/old rules/.test(s.read(FILES.codex)), isReplaced);
+	}
+});
+
+test("after a full removal the next install replaces a block that stayed", async () => {
+	const s = await movedBox(false);
+	edit(s, FILES.claude);
+	unlink(s, "codex");
+	await yes(s, "claude");
+	await runOk(s, ["remove", "--yes"]);
+	assert.match(s.read(FILES.claude), /BY HAND/);
+	await yes(s, "codex");
+	await yes(s, "claude");
+	assert.doesNotMatch(s.read(FILES.claude), /BY HAND/);
+});
+
+const SCRIPTS = {
+	memorize: (s, id = "memo") => memorize(s, id),
+	render: (s) => render(s),
+};
+
+for (const [name, script] of Object.entries(SCRIPTS)) {
+	test(`${name} leaves a block alone that creedify has on no record`, async () => {
+		const s = await movedBox(false);
+		const edited = edit(s, FILES.claude);
+		unlink(s, "codex");
+		await yes(s, "claude");
+		const some = await script(s);
+		assert.equal(some.code, 0, some.stderr);
+		assert.equal(s.read(FILES.claude), edited);
+		assert.deepEqual(blocks(s), ["codex", "antigravity"]);
+
+		// Also when it is the only one.
+		await runOk(s, [], {
+			...{ parts: ["fx-rules"], targets: ["claude"] },
+			[QUESTION]: "theirs",
+		});
+		assert.deepEqual(blocks(s), []);
+		const none = await script(s, "another");
+		assert.equal(none.code, 0, none.stderr);
+		assert.equal(s.read(FILES.claude), edited);
+		assert.ok(!s.exists(FILES.antigravity));
+		assert.match(none.stdout, /No rules block is installed/);
+		assert.ok(none.stdout.includes(`~/${FILES.claude}`), none.stdout);
+	});
+
+	test(`${name} writes no block after the part of the block was removed`, async () => {
+		const s = sandbox({ targets: ALL });
+		await runOk(s, ["--parts", "fx-rules,fx-skills", "--yes"]);
+		await runOk(s, ["remove", "fx-rules", "--yes"]);
+		const { code, stdout } = await script(s);
+		assert.equal(code, 0);
+		assert.match(stdout, /No rules block is installed/);
+		for (const file of Object.values(FILES)) assert.ok(!s.exists(file), file);
+	});
+}
+
+test("damaged blocks from before creedify end no run in an error of its own", async () => {
+	for (const [blocksBefore, isNamed] of [
+		["x", true],
+		[{}, true],
+		[5, true],
+		[null, false],
+		[[null, 5, {}, ["x"]], false],
+	]) {
+		for (const argv of [
+			[...flags("claude"), "--yes"],
+			["remove", "--yes"],
+		]) {
+			const s = sandbox();
+			await yes(s, "codex");
+			editState(s, (state) => (state.blocksBefore = blocksBefore));
+			const run = await s.run(argv);
+			assert.equal(run.code, isNamed ? 1 : 0, run.out);
+			if (isNamed) assert.match(run.out, /is damaged at "blocksBefore"/);
+		}
+	}
+});

@@ -17,7 +17,7 @@ import {
 	writeBlock,
 } from "../src/preferences/block.mjs";
 import {
-	holdsBlock,
+	hasWritten,
 	updateBlocks,
 	withBlocks,
 } from "../src/preferences/installed.mjs";
@@ -97,7 +97,7 @@ export function renderDetected(ctx, localFile) {
 async function render(ctx, localFile) {
 	// The lock would make the folder in a home that creedify has not touched.
 	if (!existsSync(ownFolder(ctx))) return renderDetected(ctx, localFile);
-	const onRecord = () => holdsBlock(openRecord(ctx));
+	const onRecord = () => hasWritten(openRecord(ctx));
 	return withBlocks(ctx, onRecord, (installed) => {
 		if (!installed) return renderDetected(ctx, localFile);
 		const problems = updateBlocks(ctx, localFile);

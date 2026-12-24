@@ -145,6 +145,8 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
 - "Keep yours" is remembered until creedify's value changes or the part leaves that agent, and listed as "kept earlier".
   For a rules block it is remembered also after the part has left, until `remove` has taken out everything. A skipped
   skill is asked about every time.
+- A rules block that creedify has no record of may hold an edit of yours, so you are asked about it, and `--yes` keeps
+  it. Without a question creedify replaces only a block that was there before it wrote its first one.
 - A value you deleted is asked about again, and stays deleted under `--yes`.
 - What failed, was skipped for a missing need or was cut off is finished by running again. A run that was killed half way
   is settled by the next run.
@@ -294,11 +296,11 @@ says that nothing was saved. If that run removes creedify, the rule is saved and
 
 If you edit `preferences.local.json` by hand, `node ~/.creedify/repo/scripts/render-preferences.mjs` writes the blocks
 again without adding a rule. Where creedify installed them it works like the memorize command: it updates the installed
-blocks alone, with the rules that each installed part has there, and leaves one you edited or deleted. Where the last
-block's part is gone and only one that you edited stayed, both commands write none, and say which file it is in and how
-to get one of creedify's again. Where creedify installed no block, run it from the clone to write one for every agent it
-finds; `./install.sh remove` does not take those out. It waits for another creedify run in the same way, and writes
-nothing if the wait ends or if that run takes out the blocks.
+blocks alone, with the rules that each installed part has there, and leaves one you edited or deleted. Once creedify has
+written a block, both commands write none where none of its own is installed any more; if one of yours stayed, they say
+which file it is in and how to get creedify's again. Where creedify has never written a block, run it from the clone to
+write one for every agent it finds; `./install.sh remove` does not take those out. It waits for another creedify run in
+the same way, and writes nothing if the wait ends or if that run takes out the blocks.
 
 When one agent's file cannot be updated, such as one with a broken BEGIN or END line, both commands still update the
 others, name that file and end with exit code 1.
@@ -309,9 +311,9 @@ for a block that `scripts/render-preferences.mjs` writes where creedify installe
 
 ## Coming from ai-pref-nsync
 
-The rules block it wrote is replaced in place. creedify offers to import `~/.ai-pref-nsync/preferences.local.json` and
-does not touch the old file; `--yes` does not import, and a "no" is remembered. Documents in
-`~/.ai-pref-nsync/local-docs` are not moved.
+The rules block it wrote is replaced in place; about one that it writes anew after creedify's first block you are asked.
+creedify offers to import `~/.ai-pref-nsync/preferences.local.json` and does not touch the old file; `--yes` does not
+import, and a "no" is remembered. Documents in `~/.ai-pref-nsync/local-docs` are not moved.
 
 ## Part definitions
 

@@ -366,15 +366,24 @@ export const blockMissing = (file) =>
 export const removedMeanwhile =
 	"creedify was removed meanwhile, so no rules block was written.";
 
-// `left` are the blocks that stayed in their files when their part went.
-export function noBlockInstalled(left) {
+// `left` are the blocks that stayed in their files when their part went, and `unknown` the files with a
+// block that may be the user's.
+export function noBlockInstalled(left, unknown) {
+	const listed = (files) =>
+		[...new Set(files)].map((file) => `~/${file}`).join(" and in ");
 	const none = "No rules block is installed, so none was written";
-	if (!left.length) {
-		return `${none}; it comes with working-setup, through ./install.sh`;
+	const said = [`${none}; it comes with working-setup, through ./install.sh`];
+	if (left.length) {
+		const files = left.map(({ location, file }) => file ?? location);
+		const parts = [...new Set(left.map(({ part }) => part))].join(", ");
+		said[0] = `${none}. One stayed in ${listed(files)} when ${parts} went. To have creedify look after it again, or to get a new one if you deleted it, run ./install.sh and choose ${parts}`;
 	}
-	const files = [...new Set(left.map(({ location }) => `~/${location}`))];
-	const parts = [...new Set(left.map(({ part }) => part))].join(", ");
-	return `${none}. One stayed in ${files.join(" and in ")} when ${parts} went. To have creedify look after it again, or to get a new one if you deleted it, run ./install.sh and choose ${parts}`;
+	if (unknown.length) {
+		said.push(
+			`creedify has no record of the block in ${listed(unknown)}, and left it as it is; delete it by hand first if you want creedify's there`,
+		);
+	}
+	return said.join(". ");
 }
 
 export const importQuestion = (from, to, part) => ({
@@ -528,7 +537,9 @@ export function questionFor(change, { recorded, deleted }) {
 	} else if (item.kind === "mcp") {
 		text = `${what} ${mcpDifference(change)}. Which should it be?`;
 	} else if (item.kind === "block") {
-		text = `${what} was edited by hand. Which should it be?`;
+		text = recorded
+			? `${what} was edited by hand. Which should it be?`
+			: `${what} is one that creedify has no record of, so it may hold an edit of yours. Which should it be?`;
 	}
 	return { text, options: [option("theirs", keep), option("ours", use)] };
 }

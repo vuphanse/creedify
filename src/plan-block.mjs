@@ -24,7 +24,12 @@ import {
 	localPreferencesPath,
 	renderBody,
 } from "./preferences/layers.mjs";
-import { leftAt, recordedAt } from "./shared-file.mjs";
+import {
+	isFromBefore,
+	leftAt,
+	originalOf,
+	recordedAt,
+} from "./shared-file.mjs";
 import { TARGETS } from "./targets.mjs";
 
 // The records as they are once each part of `drop` is gone from the agents it gives, or from all
@@ -109,6 +114,9 @@ function proposeShared(world, out, { part, agents, body, known }) {
 	});
 	const file = instructionsOf(ctx, agents[0]);
 	const seen = readState(ctx, { item: { kind: "block" }, at: { file } });
+	const isUnknown = seen.present && !known.length;
+	const original = isUnknown && originalOf(world.before, seen.value);
+	const sources = original ? [original] : known;
 	let lead = agents[0];
 	let recorded;
 	if (seen.present && seen.value === value) {
@@ -122,17 +130,17 @@ function proposeShared(world, out, { part, agents, body, known }) {
 		for (const kept of store.data.kept) {
 			if (known.some((item) => sameItem(kept, item))) world.stale.add(kept);
 		}
-	} else if (seen.present && known.length) {
+	} else if (seen.present) {
 		// What creedify wrote for one agent is not the user's edit for another.
 		recorded = known.find((item) => item.value === seen.value) ?? known[0];
 		const hasAnswer = (target) =>
 			keptAnswer(store, { ...itemOf(target), value });
-		if (recorded.value !== seen.value) lead = agents.find(hasAnswer) ?? lead;
+		if (recorded?.value !== seen.value) lead = agents.find(hasAnswer) ?? lead;
 	}
 
 	// Any of the agents can be the last one left, so each keeps what is known of the file.
-	const { separator } = known.find((item) => item.separator) ?? {};
-	const made = known.some((item) => store.data.files[item.location]?.created);
+	const { separator } = sources.find((item) => item.separator) ?? {};
+	const made = sources.some((item) => store.data.files[item.location]?.created);
 	// What the agents without a record of the block get when the user keeps an edited one.
 	const takes = agents
 		.filter((other) => recorded && !findItem(store, itemOf(other)))
@@ -152,15 +160,18 @@ function proposeShared(world, out, { part, agents, body, known }) {
 		value,
 		at: { file: instructionsOf(ctx, target), body },
 		recorded,
+		isFree: Boolean(original) || isFromBefore(world.before, seen.value),
 	});
 	let change = out.changes[before];
+	const without = isUnknown ? agents : [];
 	if (out.questions.length > asked) {
 		const question = out.questions.at(-1);
-		question.takes = takes;
+		Object.assign(question, { takes, without });
 		({ change } = question);
 	}
 	if (!change) {
 		out.takes.push(...takes);
+		out.without.push(...without);
 		return;
 	}
 	if (seen.present && separator) change.item.separator = separator;

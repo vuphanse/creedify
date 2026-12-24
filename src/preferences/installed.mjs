@@ -1,4 +1,5 @@
 // Writes the rules block again where creedify installed it, after the preferences changed.
+import { relative } from "node:path";
 import {
 	createBackup,
 	FileError,
@@ -23,7 +24,7 @@ import {
 	removedMeanwhile,
 } from "../report.mjs";
 import { settleInterrupted } from "../settle.mjs";
-import { isBlock } from "../shared-file.mjs";
+import { blocksNow, isBlock, isFromBefore, leftAt } from "../shared-file.mjs";
 import { writeBlock } from "./block.mjs";
 
 // For how many milliseconds a preference script waits for another run.
@@ -61,9 +62,18 @@ const isOurs = ({ seen }, { status, value, before }) =>
 
 const isInstalled = ({ data }) => data.items.some(isBlock);
 
-// Whether creedify's own record says which agents have the block, or had one that stayed there.
-export const holdsBlock = (store) =>
-	isInstalled(store) || store.data.left.length > 0;
+// Whether creedify has written a block since its record began. Another one that is in an agent's file
+// can then hold an edit of the user's.
+export const hasWritten = ({ data }) => data.blocksBefore !== null;
+
+// The files with a block that creedify cannot account for, by their paths below the home folder.
+function unknownFiles(ctx, store) {
+	const home = guardPath(ctx, ctx.home);
+	return blocksNow(ctx)
+		.filter(({ value }) => !isFromBefore(store, value))
+		.filter(({ place }) => !leftAt(ctx, store, place).length)
+		.map(({ place }) => relative(home, place));
+}
 
 // Runs `work` under the lock and tells it whether the blocks are creedify's to write: `onRecord`
 // says so, or did when the script began, or a removal was at work since then. A home that a
@@ -82,8 +92,9 @@ export function updateBlocks(ctx, localFile) {
 	const problems = [];
 	const store = openRecord(ctx);
 	if (!store.exists) ctx.out(removedMeanwhile);
-	else if (!isInstalled(store)) ctx.out(noBlockInstalled(store.data.left));
-	else {
+	else if (!isInstalled(store)) {
+		ctx.out(noBlockInstalled(store.data.left, unknownFiles(ctx, store)));
+	} else {
 		settleInterrupted(ctx, store);
 		const backup = createBackup(ctx);
 		let changed = false;
