@@ -20,7 +20,13 @@ import {
 	utf8Text,
 } from "./files.mjs";
 import { placeOf, sameItem } from "./plan-item.mjs";
-import { agreeOnShared, isBlock, leftAt } from "./shared-file.mjs";
+import {
+	agreeOnShared,
+	followLinks,
+	isBlock,
+	leftAt,
+	noteFile,
+} from "./shared-file.mjs";
 
 const VERSION = 1;
 const SHOWN_STATE = "~/.creedify/state.json";
@@ -173,6 +179,7 @@ const seen = new WeakMap();
 
 function createStore(ctx, bytes) {
 	const data = bytes === null ? emptyRecord() : parseRecord(bytes);
+	followLinks(ctx, data);
 	agreeOnShared(ctx, data);
 
 	// A damaged record can hold what is no item, which must not stop the others being removed.
@@ -213,6 +220,7 @@ function createStore(ctx, bytes) {
 				delete earlier.before;
 				data.items[at] = { ...earlier, ...next, prior, origin };
 			}
+			if (isBlock(item)) noteFile(ctx, data.items[indexOf(item)]);
 			data.left = data.left.filter((other) => !sameItem(other, item));
 			store.save();
 		},

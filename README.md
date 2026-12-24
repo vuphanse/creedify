@@ -165,7 +165,9 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
 - The rules stand in the order of the parts in the list. Where two parts have a rule with the same id, the block shows
   that of the later part. A part from a folder that you did not name this time keeps its place.
 - If one agent's instruction file is a link to another's, both share one block with the rules of both. It stays until the
-  last of them goes.
+  last of them goes. If you take such a link away, the block stays in the file that the link led to. creedify then leaves
+  it as it is until you install for an agent that reads that file, or run `remove`, and still asks before it replaces
+  an edit. If no agent reads that file any more, delete the block by hand.
 - A setting or skill that moves to another part stays where it is; the preview says only the record changes.
 - When a part is new or changed in a way that changes none of your files, such as a rule while no block is installed, the
   preview says that only the record changes and names the part.

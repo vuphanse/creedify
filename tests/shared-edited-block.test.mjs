@@ -57,8 +57,12 @@ async function takenOver(how, [from, to], text = "orig\n") {
 	s.write(FILES.claude, edited);
 	await TAKEOVERS[how](s, from, to);
 	assert.equal(s.read(FILES.claude), edited);
-	// What is known of the block goes with it.
-	assert.deepEqual(blocks(s), [{ ...old, target: to, location: FILES[to] }]);
+	// What is known of the block goes with it. For Codex the record names the file behind the link.
+	delete old.file;
+	const behind = to === "codex" ? { file: FILES.claude } : {};
+	assert.deepEqual(blocks(s), [
+		{ ...old, target: to, location: FILES[to], ...behind },
+	]);
 	return { s, to, block, edited };
 }
 

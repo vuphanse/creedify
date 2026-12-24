@@ -1,8 +1,9 @@
 // Instruction files that agents share by a link, and the recorded blocks that stand in one of them.
 import { lstatSync } from "node:fs";
-import { join } from "node:path";
-import { guardPath } from "./files.mjs";
-import { placeOf, readState } from "./plan-item.mjs";
+import { join, relative } from "node:path";
+import { guardPath, homeRelative } from "./files.mjs";
+import { placeOf, readState, sameItem } from "./plan-item.mjs";
+import { TARGETS } from "./targets.mjs";
 
 export const isBlock = (item) => item?.kind === "block";
 
@@ -38,6 +39,77 @@ function heldIn(ctx, place) {
 		// What is wrong with the file is said where it is to be changed.
 		return undefined;
 	}
+}
+
+// Puts on record which file a block stands in when the agent's own path leads there by a link,
+// because the block stays there when the link goes.
+export function noteFile(ctx, item) {
+	const place = placeOf(ctx, item);
+	if (place === null) return;
+	const home = guardPath(ctx, ctx.home);
+	if (place === join(home, item.location)) delete item.file;
+	else item.file = relative(home, place);
+}
+
+// What the record says of the block of `item`, said of an agent that reads the file at `place` on a
+// path of its own. `value` is the hash of the block that the file holds.
+function handOver(ctx, data, item, { place, value }) {
+	const readers = TARGETS.map(({ id, instructions }) => ({
+		...structuredClone(item),
+		target: id,
+		location: homeRelative(ctx, ctx.expand(instructions)),
+		status: "done",
+	})).filter((other) => placeOf(ctx, other) === place);
+	const next = ownerOf(ctx, readers, place) ?? readers[0];
+	if (!next) return false;
+	// The run that was to change it was cut off before it did.
+	if (item.before?.value === value) next.value = value;
+	delete next.before;
+	noteFile(ctx, next);
+
+	const { target, location } = next;
+	const answers = data.kept
+		.filter((answer) => sameItem(answer, item))
+		.map((answer) => ({ ...answer, target, location }));
+	const { created = false } = data.files[item.location] ?? {};
+	data.files[location] = {
+		containers: [],
+		...data.files[location],
+		created,
+	};
+	data.kept = [
+		...data.kept.filter((answer) => !sameItem(answer, next)),
+		...answers,
+	];
+	data.left = [...data.left.filter((other) => !sameItem(other, next)), next];
+	return true;
+}
+
+// The link can be gone by which an agent had the block of another file. That block is still there,
+// so what is known of it goes to an agent that reads the file.
+export function followLinks(ctx, data) {
+	const home = guardPath(ctx, ctx.home);
+	const gone = [];
+	for (const item of [...data.items, ...data.left].filter(isBlock)) {
+		const place = typeof item.file === "string" ? join(home, item.file) : null;
+		if (place !== null && place !== placeOf(ctx, item)) {
+			const value = heldIn(ctx, place);
+			const isKnown =
+				recordedAt(ctx, { data }, place).length ||
+				leftAt(ctx, { data }, place).length;
+			if (value === undefined) continue;
+			if (!isKnown && !handOver(ctx, data, item, { place, value })) continue;
+			if (heldIn(ctx, placeOf(ctx, item)) === undefined) gone.push(item);
+		}
+		noteFile(ctx, item);
+	}
+	// An item on record stays, as after a deletion by hand, because its part is still installed there.
+	const stays = (item) => !gone.includes(item);
+	const forgotten = data.left.filter((item) => !stays(item));
+	data.left = data.left.filter(stays);
+	data.kept = data.kept.filter(
+		(answer) => !forgotten.some((item) => sameItem(answer, item)),
+	);
 }
 
 // Files that were two when the block went into each can be one now, by a link. What is on record
