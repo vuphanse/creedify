@@ -2,6 +2,7 @@
 // on, and what memorize writes into it.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { items, STATE } from "./helpers/install.mjs";
@@ -143,6 +144,49 @@ test("rules that reach no block on an agent are named with that agent", async ()
 	assert.match(run.out, /the rules of Fixture skills.*not installed on Codex/);
 	assert.doesNotMatch(run.out, /not installed on Claude/);
 	assert.match(s.read(CLAUDE), /Do one\./);
+});
+
+// The user declined the rule of fx-mcp and undid the edit, so only the answer is left to forget.
+async function declinedBox() {
+	const s = sandbox({ targets: ["claude"] });
+	giveRule(s, "fx-skills", "one");
+	giveRule(s, "fx-settings", "two");
+	giveRule(s, "fx-mcp", "three");
+	await runOk(s, ["--parts", "fx-rules,fx-skills,fx-settings", "--yes"]);
+	const unedited = s.read(CLAUDE);
+	s.write(CLAUDE, unedited.replace("### ", "by hand\n\n### "));
+	await runOk(s, ["--parts", "fx-mcp", "--yes"]);
+	s.write(CLAUDE, unedited);
+	return { s, unedited };
+}
+
+test("a block is never written in another order without a word", async () => {
+	const { s, unedited } = await declinedBox();
+	// The rules part is skipped with the part it needs, so that only the removal looks at the block.
+	s.addPart({ id: "x", label: "X", description: "X", targets: ["codex"] });
+	s.editPart("fx-rules", (part) => (part.requires = ["x"]));
+	const ids = ["fx-mcp", "fx-settings", "fx-skills", "x", "fx-rules"];
+	const order = join(s.root, "p", "order.json");
+	writeFileSync(order, JSON.stringify([...ids, "fx-requires"]));
+	const parts = ids.filter((id) => id !== "fx-mcp");
+	const run = await runOk(s, [], { parts, confirm: true });
+	assert.match(run.out, /fx-rules: requires x, which is skipped/);
+	const text = s.read(CLAUDE);
+	const isNamed = /CLAUDE\.md: update the rules block/.test(run.out);
+	assert.equal(isNamed, text !== unedited, run.out);
+	assert.doesNotMatch(text, /Do three\./);
+});
+
+test("a removal that fails adds no declined rule to the block", async () => {
+	const { s, unedited } = await declinedBox();
+	s.clearCalls();
+	s.claude.fail(1, "boom");
+	const run = await s.run(["remove", "fx-mcp", "--yes"]);
+	assert.equal(run.code, 1);
+	assert.equal(s.read(CLAUDE), unedited);
+	await runOk(s, ["remove", "fx-mcp", "--yes"]);
+	assert.equal(s.read(CLAUDE), unedited);
+	assert.deepEqual(s.json(STATE).kept, []);
 });
 
 test("a run records an agent that a cut off run had finished", async () => {

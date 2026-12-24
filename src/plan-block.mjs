@@ -40,6 +40,12 @@ export function recordsWithout(records, drop) {
 	return left;
 }
 
+// The order that a run with these parts puts on record, in which it writes the rules: parts that are
+// not loaded come after those that are.
+export const ruleOrder = (parts, { data }) => [
+	...new Set([...parts.map(({ id }) => id), ...data.knownParts]),
+];
+
 // The block for agents that read one instruction file, from the rules of the parts whose records
 // name one of them: in the order of the list, then those no longer listed.
 export function blockText(ctx, { order, records, localFile: given }, targets) {
@@ -132,10 +138,7 @@ function proposeShared(world, out, { part, agents, body, known }) {
 // read a block along with one of `targets`.
 export function proposeBlock(world, out, part, targets, { records, inRun }) {
 	const { ctx, parts, store, before } = world;
-	// Parts that are not loaded come after, as they do when the block is written without them.
-	const order = [
-		...new Set([...parts.map(({ id }) => id), ...store.data.knownParts]),
-	];
+	const order = ruleOrder(parts, store);
 	// Instruction files that are one file, by a link, take one block.
 	const places = new Map();
 	for (const target of targets) {

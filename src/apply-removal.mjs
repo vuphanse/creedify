@@ -165,8 +165,10 @@ function renderBlock({ ctx, store, backup }, change, records) {
 	const body = blockText(ctx, { order, records }, agents);
 	const value = sha(body);
 	const items = itemsOf(change).map((item) => ({ ...item, value }));
-	for (const item of items) store.begin({ ...item, before: seen });
 	const wrote = value !== seen.value;
+	// The preview says nothing of a quiet one, which holds what is due unless a part failed to go.
+	if (wrote && change.quiet) return { unwritten: true };
+	for (const item of items) store.begin({ ...item, before: seen });
 	if (wrote) {
 		const { text } = writeBlock(readManaged(ctx, at.file), body);
 		writeManaged(ctx, store, backup, at.file, text);

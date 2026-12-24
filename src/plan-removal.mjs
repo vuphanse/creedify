@@ -390,7 +390,7 @@ function planSkills(ctx, out, changes, { goes, heir }) {
 // A block that stays loses the rules of the parts that go. `group` are the blocks on record for its
 // file, those that go included. An unedited one is compared even when these parts have no rules on
 // record, because it can hold one that an earlier run could not take out.
-function planRender(ctx, out, store, drop, { group, staying }) {
+function planRender(ctx, out, store, { drop, order, group, staying }) {
 	const all = group.map(({ target }) => target);
 	const agents = staying.map(({ target }) => target);
 	const touched = Object.entries(drop).some(([id, from]) =>
@@ -420,7 +420,6 @@ function planRender(ctx, out, store, drop, { group, staying }) {
 	try {
 		change.seen = readState(ctx, change);
 		if (!change.seen.present) return;
-		const order = store.data.knownParts;
 		value = sha(blockText(ctx, { order, records }, agents));
 	} catch (error) {
 		if (!needed) return;
@@ -453,7 +452,7 @@ function planRender(ctx, out, store, drop, { group, staying }) {
 }
 
 // `renders` are the agents whose block the run writes itself.
-function planBlocks(ctx, out, store, changes, { drop, goes, renders }) {
+function planBlocks(ctx, out, store, changes, { drop, goes, renders, order }) {
 	const keyOf = ({ at }) => guardPath(ctx, at.file);
 	// By file, because the run can write it for an agent that has no block on record yet.
 	const rendered = new Set(
@@ -478,7 +477,7 @@ function planBlocks(ctx, out, store, changes, { drop, goes, renders }) {
 			out.changes.push(...going.map(quietly));
 			if (written) return;
 			try {
-				planRender(ctx, out, store, drop, { group, staying });
+				planRender(ctx, out, store, { drop, order, group, staying });
 			} catch (error) {
 				// Their rules are still in the block, and only their records can take them out.
 				out.held.push(
@@ -546,7 +545,7 @@ export function unticked(store, remove = {}) {
 
 // The plan that undoes what the record lists: all of it for null, which takes creedify's own
 // files too. `choose` names parts or agents, or both, which an item must then match; an install
-// run gives `goes`, `drop`, `renders` and `command` instead.
+// run gives `goes`, `drop`, `renders`, `order` and `command` instead.
 export function planRemoval(ctx, store, choose) {
 	const { parts: named = null, targets = null } = choose ?? {};
 	const {
@@ -557,6 +556,7 @@ export function planRemoval(ctx, store, choose) {
 			(named ?? recordedIds(store)).map((id) => [id, targets]),
 		),
 		renders = new Set(),
+		order = store.data.knownParts,
 		// Without the corpus of a run, only the cached one can give a skill to another part.
 		heir = (change) =>
 			recordedHeir(ctx, store, drop, cachedCorpus(ctx), change),
@@ -579,7 +579,7 @@ export function planRemoval(ctx, store, choose) {
 		guarded(out, change.item, () => planItem(ctx, out, change));
 	}
 	planSkills(ctx, out, located, { goes, heir });
-	planBlocks(ctx, out, store, located, { drop, goes, renders });
+	planBlocks(ctx, out, store, located, { drop, goes, renders, order });
 	if (!choose) planOwn(ctx, out, store);
 
 	const parts = Object.keys(drop);

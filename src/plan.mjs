@@ -8,7 +8,12 @@ import { movedEntries } from "./moves.mjs";
 import { ownFolder } from "./files.mjs";
 import { localDocsNote } from "./older-setup.mjs";
 import { hasRules, keepRules } from "./part-rules.mjs";
-import { legacyNote, proposeBlock, recordsWithout } from "./plan-block.mjs";
+import {
+	legacyNote,
+	proposeBlock,
+	recordsWithout,
+	ruleOrder,
+} from "./plan-block.mjs";
 import {
 	emptyOut,
 	proposeItem,
@@ -520,6 +525,7 @@ export function makePlan({
 					goes: removed,
 					drop: gone.drop,
 					renders,
+					order: ruleOrder(parts, store),
 					heir: (change) => supplier(change) ?? heirByRecord(change, isOut),
 					command: "./install.sh",
 				})
