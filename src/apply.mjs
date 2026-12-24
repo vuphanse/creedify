@@ -35,7 +35,7 @@ import {
 } from "./plan.mjs";
 import { agentsInUse, updateChosen } from "./record.mjs";
 import { doneText, keptEdited, notAttempted, whatOf } from "./report.mjs";
-import { recordedAt, shareAnswers } from "./shared-file.mjs";
+import { answerFor, recordedAt, shareAnswers } from "./shared-file.mjs";
 import { putInPlace } from "./skills.mjs";
 import { InstallError, runInstall, stillLacking } from "./tools.mjs";
 
@@ -147,7 +147,7 @@ function make(run, planned) {
 }
 
 // What is known about the run before its first change, so that a run that is cut off leaves it.
-function recordRun(store, plan) {
+function recordRun(ctx, store, plan) {
 	updateChosen(store.data, plan.choice ?? {});
 	// Items and answers that another part declares now.
 	for (const { part, ...moved } of plan.moves ?? []) {
@@ -183,14 +183,14 @@ function recordRun(store, plan) {
 	store.data.kept = store.data.kept.filter(
 		(kept) => !plan.forget?.some((gone) => isDeepStrictEqual(gone, kept)),
 	);
-	for (const entry of plan.remember) remember(store, entry);
+	for (const answer of plan.remember) remember(ctx, store, answer);
 	store.save();
 }
 
 // An item has one answer, the last.
-function remember({ data }, entry) {
-	const others = data.kept.filter((kept) => !sameItem(kept, entry));
-	data.kept = [...others, entry];
+function remember(ctx, { data }, answer, item = answer) {
+	const others = data.kept.filter((kept) => !sameItem(kept, item));
+	data.kept = [...others, answerFor(ctx, answer, item)];
 }
 
 // Runs each install once, however many parts wait for it.
@@ -259,7 +259,7 @@ export async function applyPlan(ctx, store, plan) {
 			({ part }) => part,
 		),
 	);
-	recordRun(store, plan);
+	recordRun(ctx, store, plan);
 	// What is removed goes first, so that the install sees the places it frees.
 	const { broken: unremoved = [], ...removed } = plan.removal
 		? await applyRemoval(run, plan, { done, skipped, failed })
@@ -360,9 +360,8 @@ export async function applyPlan(ctx, store, plan) {
 	for (const { item, made, answer } of plan.takes ?? []) {
 		if (broken.has(item.part)) continue;
 		if (made) markCreated(store, [item.location]);
-		const { target, location } = item;
 		// First, or a run that is cut off in between would leave a block that no answer holds back.
-		if (answer) remember(store, { ...answer, target, location });
+		if (answer) remember(ctx, store, answer, item);
 		store.begin(item);
 		store.finish(item);
 	}

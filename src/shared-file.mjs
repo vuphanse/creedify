@@ -75,19 +75,36 @@ export const isOwnText = ({ data }, value) =>
 		.filter(isBlock)
 		.some((item) => item.value === value);
 
-// Whether an answer "keep yours" is on record about the block of the file at `place`, whatever the
-// block held then and whichever agent it was for.
-export const isRefused = (ctx, { data }, place) =>
-	data.kept.some((answer) => isBlock(answer) && placeOf(ctx, answer) === place);
+// The file that a block stood in, or an answer was about, when that was put on record, by whatever
+// link its path leads somewhere now.
+const notedPlace = (ctx, { file, location }) =>
+	placeOf(ctx, { location: file ?? location });
 
-// Puts on record which file a block stands in when the agent's own path leads there by a link,
-// because the block stays there when the link goes.
+// Whether an answer "keep yours" is on record about the block of the file at `place`, whatever the
+// block held then and whichever agent it was for. The file can have been moved since, with a link to
+// it, or the link be gone by which the agent read it.
+export const isRefused = (ctx, { data }, place) =>
+	data.kept
+		.filter(isBlock)
+		.some((answer) =>
+			[placeOf(ctx, answer), notedPlace(ctx, answer)].includes(place),
+		);
+
+// Puts on record which file a block stands in, or an answer is about, when the agent's own path leads
+// there by a link, because the block stays there when the link goes.
 export function noteFile(ctx, item) {
 	const place = placeOf(ctx, item);
 	if (place === null) return;
 	const home = guardPath(ctx, ctx.home);
 	if (place === join(home, item.location)) delete item.file;
 	else item.file = relative(home, place);
+}
+
+// An answer about a block, given for the agent of `item`, which reads the same file by its own path.
+export function answerFor(ctx, answer, { target, location }) {
+	const next = { ...answer, target, location };
+	if (isBlock(next)) noteFile(ctx, next);
+	return next;
 }
 
 // What the record says of the block of `item`, said of an agent that reads the file at `place` on a
@@ -106,10 +123,10 @@ function handOver(ctx, data, item, { place, value }) {
 	delete next.before;
 	noteFile(ctx, next);
 
-	const { target, location } = next;
+	const { location } = next;
 	const answers = data.kept
 		.filter((answer) => sameItem(answer, item))
-		.map((answer) => ({ ...answer, target, location }));
+		.map((answer) => answerFor(ctx, answer, next));
 	const { created = false } = data.files[item.location] ?? {};
 	data.files[location] = {
 		containers: [],
@@ -166,7 +183,7 @@ export function shareAnswers(ctx, data) {
 		if (items.some((item) => item.value === value)) continue;
 		data.kept = [
 			...data.kept.filter((answer) => !isAbout(answer)),
-			...items.map(({ target, location }) => ({ ...last, target, location })),
+			...items.map((item) => answerFor(ctx, last, item)),
 		];
 	}
 }

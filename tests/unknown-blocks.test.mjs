@@ -400,6 +400,58 @@ for (const [what, textOf] of Object.entries(PUT_BACK)) {
 	});
 }
 
+// The file that Claude Code is linked to, and how Codex comes to be the only one to read it.
+const LINKED = {
+	"in the other agent's file": { file: FILES.codex },
+	"in a file that both are linked to": {
+		file: DOTFILE,
+		before: (s) => link(s, "codex", DOTFILE),
+	},
+	"in a file that was moved since": {
+		file: FILES.codex,
+		after(s) {
+			s.write(DOTFILE, s.read(FILES.codex));
+			unlink(s, "codex");
+			link(s, "codex", DOTFILE);
+		},
+	},
+};
+
+// Claude Code's block, which it has by a link, was refused.
+async function refusedLink({ file, before = () => {} }) {
+	const s = sandbox({ targets: ALL });
+	s.write(file, older("old rules"));
+	link(s, "claude", file);
+	before(s);
+	await yes(s, "antigravity");
+	s.write(file, older("newer rules"));
+	assert.match((await yes(s, "claude")).out, /the rules block: kept yours/);
+	return s;
+}
+
+for (const [where, { file, before, after = () => {} }] of Object.entries(
+	LINKED,
+)) {
+	test(`an answer about a block ${where} outlives the link by which it was given`, async () => {
+		const s = await refusedLink({ file, before });
+		s.write(file, older("old rules"));
+		unlink(s, "claude");
+		after(s);
+		const { out } = await yes(s, "codex");
+		assert.match(out, /the rules block: kept yours/);
+		assert.equal(s.read(FILES.codex), older("old rules"));
+	});
+}
+
+test("an answer without its file, as an earlier version kept it, holds while its link is there", async () => {
+	const s = await refusedLink(LINKED["in the other agent's file"]);
+	editState(s, ({ kept }) => kept.forEach((answer) => delete answer.file));
+	s.write(FILES.codex, older("old rules"));
+	assert.match((await yes(s, "claude")).out, /the rules block: kept earlier/);
+	assert.match((await yes(s, "codex")).out, /the rules block: kept yours/);
+	assert.equal(s.read(FILES.codex), older("old rules"));
+});
+
 test("a block from before creedify that has changed since its first one is asked about", async () => {
 	const s = olderBox();
 	await yes(s, "claude");
