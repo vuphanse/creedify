@@ -10,7 +10,9 @@ import {
 } from "./files.mjs";
 import { rulesFor, shareRules, withEarlierRules } from "./part-rules.mjs";
 import {
+	ABSENT,
 	findItem,
+	isAbout,
 	PlanError,
 	proposeItem,
 	readState,
@@ -82,6 +84,9 @@ function proposeShared(world, out, { part, agents, body, known }) {
 	const seen = readState(ctx, { item: { kind: "block" }, at: { file } });
 	let lead = agents[0];
 	let recorded;
+	const answer = store.data.kept.findLast((kept) =>
+		isAbout(ctx, kept, itemOf(lead)),
+	);
 	if (seen.present && seen.value === value) {
 		// One whose record lacks this value, so that it is brought up to date with the others.
 		const isCurrent = (target) => {
@@ -89,9 +94,20 @@ function proposeShared(world, out, { part, agents, body, known }) {
 			return found?.status === "done" && found.value === value;
 		};
 		lead = agents.find((target) => !isCurrent(target)) ?? lead;
-	} else if (seen.present) {
+	} else if (seen.present && known.length) {
 		// What creedify wrote for one agent is not the user's edit for another.
 		recorded = known.find((item) => item.value === seen.value) ?? known[0];
+	} else if (seen.present && answer) {
+		// The user kept their edit, and the block went off the record when its part left the agent. It
+		// comes back with the value that they declined, so that it still counts as edited.
+		if (agents.includes(answer.target)) lead = answer.target;
+		recorded = {
+			...itemOf(lead),
+			part: part.id,
+			value: answer.declined,
+			origin: "added",
+			prior: ABSENT,
+		};
 	}
 
 	// Any of the agents can be the last one left, so each keeps what is known of the file.

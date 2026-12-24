@@ -137,8 +137,9 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
 - Unticking a part or an agent removes it. The preview shows the removal.
 - What creedify installed and you left alone is updated without a question, and what a part no longer contains is
   removed, `--yes` included.
-- "Keep yours" is remembered until creedify's value changes or the part leaves that agent, and listed as "kept earlier". A
-  skipped skill is asked about every time.
+- "Keep yours" is remembered until creedify's value changes or the part leaves that agent, and listed as "kept earlier".
+  For a rules block it is remembered until the part has left every agent, so that the block you kept is still yours when
+  the part comes back. A skipped skill is asked about every time.
 - A value you deleted is asked about again, and stays deleted under `--yes`.
 - What failed, was skipped for a missing need or was cut off is finished by running again. A run that was killed half way
   is settled by the next run.

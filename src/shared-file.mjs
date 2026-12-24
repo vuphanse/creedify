@@ -2,17 +2,7 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { guardPath } from "./files.mjs";
-import { readState } from "./plan-item.mjs";
-
-// The file that a recorded block stands in, by whatever link, or null for none that creedify may
-// open.
-export function placeOf(ctx, { location }) {
-	try {
-		return guardPath(ctx, join(ctx.home, location));
-	} catch {
-		return null;
-	}
-}
+import { placeOf, readState } from "./plan-item.mjs";
 
 const isBlock = (item) => item?.kind === "block";
 

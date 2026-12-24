@@ -10,10 +10,10 @@ import { blockText, recordsWithout } from "./plan-block.mjs";
 import {
 	ABSENT,
 	holder,
+	isAbout,
 	PlanError,
 	readState,
 	reasonOf,
-	sameItem,
 	sha,
 } from "./plan-item.mjs";
 import { realPlace } from "./plan-skills.mjs";
@@ -427,7 +427,7 @@ function planRender(ctx, out, store, { drop, order, group, staying }) {
 	}
 	const { item, seen } = change;
 	const isAnswered = store.data.kept.some((answer) =>
-		[item, ...change.also].some((each) => sameItem(each, answer)),
+		isAbout(ctx, answer, item),
 	);
 	if (seen.value === value) {
 		const isRecorded = [item, ...change.also].every(

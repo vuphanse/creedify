@@ -130,6 +130,7 @@ function removeFromFile(run, change) {
 	for (const item of itemsOf(change)) run.store.startRemoval(item);
 	rewrite(run, change, true);
 	for (const item of itemsOf(change)) run.store.drop(item);
+	run.store.forgetAnswers(itemsOf(change));
 }
 
 const REMOVALS = {
@@ -255,10 +256,12 @@ function dropParts(store, { drop }, broken, installing) {
 			gone.push(after[id]);
 			delete store.data.parts[id];
 		}
-		// So that installing it again asks again.
+		// So that installing it again asks again. That an edited block was kept has to be known then,
+		// since one on no record is else replaced without a question.
+		const isStillOf = ({ kind, target }) =>
+			stays && (kind === "block" || !drop[id]?.includes(target));
 		store.data.kept = store.data.kept.filter(
-			({ part, target }) =>
-				part !== id || (stays && !drop[id]?.includes(target)),
+			(answer) => answer.part !== id || isStillOf(answer),
 		);
 	}
 	store.save();

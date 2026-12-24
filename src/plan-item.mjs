@@ -1,8 +1,9 @@
 // How one item of a plan is read, compared with the record and put into the plan. Writes nothing.
 import { createHash } from "node:crypto";
 import { lstatSync, readlinkSync } from "node:fs";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { readManaged } from "./files.mjs";
+import { guardPath, readManaged } from "./files.mjs";
 import {
 	addEntry,
 	addHook,
@@ -199,6 +200,25 @@ export const findItem = (store, { kind, target, location }) =>
 export const sameItem = (a, b) =>
 	a.kind === b.kind && a.target === b.target && a.location === b.location;
 
+// The file that a recorded block stands in, by whatever link, or null for none that creedify may
+// open.
+export function placeOf(ctx, { location }) {
+	try {
+		return guardPath(ctx, join(ctx.home, location));
+	} catch {
+		return null;
+	}
+}
+
+// Whether a remembered answer is about this item. One about a block is about the edit in its file,
+// whichever of the agents that read the file it was asked for.
+export function isAbout(ctx, answer, item) {
+	if (sameItem(answer, item)) return true;
+	if (answer.kind !== "block" || item.kind !== "block") return false;
+	const place = placeOf(ctx, item);
+	return place !== null && placeOf(ctx, answer) === place;
+}
+
 // The answer "keep yours" about this item, while creedify still declares the value declined.
 const keptAnswer = (store, item) =>
 	store.data.kept.find(
@@ -240,17 +260,19 @@ export const skip = (out, change, why) =>
 // Puts one item into the plan: as a change, a question, something left alone, or nothing.
 export function propose(world, out, change, recorded, action) {
 	const { item, seen } = change;
-	const { store } = world;
+	const { ctx, store } = world;
 	if (action === "none" || action === "adopt") {
 		// The machine holds creedify's value, so an earlier "no" to it says nothing any more.
-		for (const kept of store.data.kept.filter((k) => sameItem(k, item))) {
+		for (const kept of store.data.kept.filter((k) => isAbout(ctx, k, item))) {
 			world.stale?.add(kept);
 		}
 		if (action === "adopt") out.changes.push({ ...change, op: "adopt" });
 		return;
 	}
-	// Also where the user has since deleted theirs: that is no yes to creedify's value.
-	if (keptAnswer(store, item)) {
+	const isNewBlock = item.kind === "block" && !recorded;
+	// Also where the user has since deleted theirs: that is no yes to creedify's value. A block that
+	// is on no record then has nothing of theirs left to keep.
+	if (!isNewBlock && keptAnswer(store, item)) {
 		skip(out, change, keptEarlier);
 		return;
 	}
@@ -260,7 +282,7 @@ export function propose(world, out, change, recorded, action) {
 	}
 	const deleted = action === "deleted";
 	const next = { ...change, op: deleted ? "install" : "update" };
-	if (item.kind === "block" && !recorded) {
+	if (isNewBlock) {
 		out.changes.push(next);
 		return;
 	}

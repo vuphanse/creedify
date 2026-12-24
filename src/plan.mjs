@@ -47,12 +47,18 @@ function proposeSettings(world, out, part, targets) {
 
 // The remembered answers that nothing declares any more, of the parts that are loaded.
 function staleAnswers(ctx, store, parts) {
+	const isDeclared = (entry) =>
+		parts.some((part) => {
+			// A block that the user kept stays in the file when its part names the agent no more.
+			const targets = entry.kind === "block" ? [entry.target] : part.targets;
+			return declares(ctx, { ...part, targets }, entry);
+		});
 	return store.data.kept.filter(
 		(entry) =>
 			// An answer about taking over a file is about no item.
 			entry.kind !== "import" &&
 			parts.some((part) => part.id === entry.part) &&
-			!parts.some((part) => declares(ctx, part, entry)),
+			!isDeclared(entry),
 	);
 }
 

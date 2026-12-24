@@ -22,7 +22,7 @@ import {
 } from "./files.mjs";
 import { writeEntry, keepEdited } from "./mcp.mjs";
 import { withEarlierRules } from "./part-rules.mjs";
-import { sameItem } from "./plan-item.mjs";
+import { placeOf, sameItem } from "./plan-item.mjs";
 import {
 	applyOrder,
 	blockText,
@@ -34,7 +34,7 @@ import {
 } from "./plan.mjs";
 import { updateChosen } from "./record.mjs";
 import { doneText, keptEdited, notAttempted, whatOf } from "./report.mjs";
-import { placeOf, recordedAt } from "./shared-file.mjs";
+import { recordedAt } from "./shared-file.mjs";
 import { putInPlace } from "./skills.mjs";
 import { InstallError, runInstall, stillLacking } from "./tools.mjs";
 

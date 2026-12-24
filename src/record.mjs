@@ -19,7 +19,7 @@ import {
 	replaceFile,
 	utf8Text,
 } from "./files.mjs";
-import { sameItem } from "./plan-item.mjs";
+import { isAbout } from "./plan-item.mjs";
 import { agreeOnShared } from "./shared-file.mjs";
 
 const VERSION = 1;
@@ -215,7 +215,7 @@ function createStore(ctx, bytes) {
 		// An answer about a value is no longer of use once ours is in its place.
 		forgetAnswers(items) {
 			const kept = data.kept.filter(
-				(answer) => !items.some((item) => sameItem(item, answer)),
+				(answer) => !items.some((item) => isAbout(ctx, answer, item)),
 			);
 			if (kept.length === data.kept.length) return;
 			data.kept = kept;
