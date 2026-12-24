@@ -29,6 +29,7 @@ import {
 	setAt,
 } from "./json-settings.mjs";
 import { keepEdited, keepEntry, restoreEntry } from "./mcp.mjs";
+import { hasRules } from "./part-rules.mjs";
 import { recordsWithout } from "./plan-block.mjs";
 import { blockText, reasonOf, sha } from "./plan.mjs";
 import { updateChosen, withBlockAgents } from "./record.mjs";
@@ -346,12 +347,20 @@ export async function applyRemoval(run, plan, { done, skipped, failed }) {
 				done.push({ part: change.part, text: doneText(change) });
 			}
 		} catch (error) {
-			const reason = `${whatOf(change)}: ${reasonOf(error)}`;
-			failed.push({ part: change.part, reason });
+			const what = whatOf(change);
+			if (isRender(change) && !change.needed) {
+				// Nothing that goes is in this block, so the removal is done without it.
+				skipped.push({ part: change.part, what, why: reasonOf(error) });
+				continue;
+			}
+			failed.push({
+				part: change.part,
+				reason: `${what}: ${reasonOf(error)}`,
+			});
 			restate(change, keptOnRecord);
 			// A block that was not written keeps the rules, so their parts must stay on record.
 			const owners = isRender(change)
-				? plan.removal.parts.filter((id) => store.data.parts[id]?.rules.length)
+				? plan.removal.parts.filter((id) => hasRules(store.data.parts[id]))
 				: [change.part];
 			for (const id of owners) broken.add(id);
 		}

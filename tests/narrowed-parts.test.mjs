@@ -147,15 +147,38 @@ for (const kind of Object.keys(KINDS)) {
 	});
 }
 
-test("a narrowed part whose rule changed too is cleaned out of both blocks", async () => {
-	const changed = [{ ...RULES[0], rule: "Another rule." }];
-	const { s, id, run, clean } = await narrowedBox("an extra part", changed);
-	await run("--targets", "claude");
-	assert.match(s.read(CLAUDE), /Another rule\./);
+for (const [change, rules] of Object.entries({
+	"whose rule changed": [{ ...RULES[0], rule: "Another rule." }],
+	"that lost its last rule": [],
+})) {
+	test(`a narrowed part ${change} too is cleaned out of both blocks`, async () => {
+		for (const kind of Object.keys(KINDS)) {
+			const { s, id, run, clean } = await narrowedBox(kind, rules);
+			await run("--targets", "claude");
+			assert.equal(/Another rule\./.test(s.read(CLAUDE)), rules.length > 0);
+			assert.doesNotMatch(s.read(CLAUDE), /Rule of the part\./);
+			assert.match(s.read(CODEX), /Rule of the part\./);
+			assert.deepEqual(recorded(s, id), BOTH);
+			await runOk(s, ["remove", id, "--yes"]);
+			assert.deepEqual(homeOf(s), clean, kind);
+		}
+	});
+}
+
+test("a block whose own part is narrowed takes the rules of other parts while it stays", async () => {
+	const s = sandbox();
+	const both = ["--targets", "claude,codex", "--yes"];
+	await runOk(s, ["--parts", "fx-rules", ...both]);
+	s.editPart("fx-rules", (part) => (part.targets = ["claude"]));
+	s.editPart("fx-skills", (part) => (part.rules = RULES));
+	await runOk(s, ["--parts", "fx-skills", ...both]);
+	assert.match(s.read(CLAUDE), /Rule of the part\./);
 	assert.match(s.read(CODEX), /Rule of the part\./);
-	assert.deepEqual(recorded(s, id), BOTH);
-	await runOk(s, ["remove", id, "--yes"]);
-	assert.deepEqual(homeOf(s), clean);
+	await silent(s, () => runOk(s, ["--parts", "fx-skills", ...both]));
+
+	await runOk(s, ["--parts", "fx-rules", ...both]);
+	assert.match(s.read(CLAUDE), /Rule of the part\./);
+	assert.ok(!s.exists(CODEX));
 });
 
 test("a part that was on the dropped agent alone goes as a whole", async () => {

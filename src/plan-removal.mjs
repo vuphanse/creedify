@@ -5,7 +5,8 @@ import { isDeepStrictEqual } from "node:util";
 import { cachedCorpus } from "./corpus.mjs";
 import { guardPath, ownFolder } from "./files.mjs";
 import { cameBack, hasCopy, sameEntry, tablesBeside } from "./mcp.mjs";
-import { blockText, recordsWithout, rulesOf } from "./plan-block.mjs";
+import { hasRules, rulesFor } from "./part-rules.mjs";
+import { blockText, recordsWithout } from "./plan-block.mjs";
 import {
 	ABSENT,
 	holder,
@@ -385,21 +386,45 @@ function planSkills(ctx, out, changes, { goes, heir }) {
 	}
 }
 
-// A block that stays loses the rules of the parts that go.
-function planRender(ctx, out, store, drop, staying) {
-	const [first] = staying;
+// A block that stays loses the rules of the parts that go. `group` are the blocks on record for its
+// file, those that go included. An unedited one is compared even when these parts have no rules on
+// record, because it can hold one that an earlier run could not take out.
+function planRender(ctx, out, store, drop, { group, staying }) {
+	const all = group.map(({ target }) => target);
 	const agents = staying.map(({ target }) => target);
-	const rules = Object.entries(drop).flatMap(([id, from]) =>
-		rulesOf(store.data.parts, [id], from ? [...agents, ...from] : agents),
+	const touched = Object.entries(drop).some(([id, from]) =>
+		installedAgents(store.data, id).some(
+			(target) => all.includes(target) && (from?.includes(target) ?? true),
+		),
 	);
-	if (!rules.length) return;
+	if (!touched) return;
 
-	const change = { ...first, op: "render", also: alsoOf(staying) };
-	change.seen = readState(ctx, change);
-	if (!change.seen.present) return;
-	const records = recordsWithout(withBlockAgents(store.data), drop);
-	const order = store.data.knownParts;
-	const value = sha(blockText(ctx, { order, records }, agents));
+	const before = withBlockAgents(store.data);
+	const records = recordsWithout(before, drop);
+	const lost = (ids) =>
+		ids.flatMap((id) => {
+			const stay = rulesFor(records[id], agents);
+			return rulesFor(before[id], all).filter(
+				(rule) => !stay.some((other) => isDeepStrictEqual(rule, other)),
+			);
+		});
+	const needed = lost(Object.keys(drop)).length > 0;
+	const change = {
+		...staying[0],
+		op: "render",
+		also: alsoOf(staying),
+		needed,
+	};
+	let value;
+	try {
+		change.seen = readState(ctx, change);
+		if (!change.seen.present) return;
+		const order = store.data.knownParts;
+		value = sha(blockText(ctx, { order, records }, agents));
+	} catch (error) {
+		if (!needed) return;
+		throw error;
+	}
 	const { item, seen } = change;
 	if (value === item.value) return;
 	if (seen.value === value) {
@@ -410,12 +435,14 @@ function planRender(ctx, out, store, drop, staying) {
 		item.status !== "done" &&
 		item.before !== undefined &&
 		isAt(ctx, change, item.before);
-	if (seen.value !== item.value && !cutOff) {
-		const why = editedBlockReason(rules);
-		out.skipped.push({ part: change.part, what: whatOf(change), why });
+	if (seen.value === item.value || cutOff) {
+		out.changes.push(change);
 		return;
 	}
-	out.changes.push(change);
+	const rules = lost(Object.keys(before));
+	if (!rules.length) return;
+	const why = editedBlockReason(rules);
+	out.skipped.push({ part: change.part, what: whatOf(change), why });
 }
 
 // `renders` are the agents whose block the run writes itself.
@@ -444,13 +471,11 @@ function planBlocks(ctx, out, store, changes, { drop, goes, renders }) {
 			out.changes.push(...going.map(quietly));
 			if (written) return;
 			try {
-				planRender(ctx, out, store, drop, staying);
+				planRender(ctx, out, store, drop, { group, staying });
 			} catch (error) {
 				// Their rules are still in the block, and only their records can take them out.
 				out.held.push(
-					...Object.keys(drop).filter(
-						(id) => store.data.parts[id]?.rules.length,
-					),
+					...Object.keys(drop).filter((id) => hasRules(store.data.parts[id])),
 				);
 				throw error;
 			}

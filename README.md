@@ -73,6 +73,9 @@ To see what a removal would do and change nothing:
 from the backups the skill folders you let it replace, and leaves whatever you changed since, saying so. What was already
 there and identical stays. It does not uninstall command line tools; it prints the commands that would.
 
+Where a part goes and the rules block stays, the block is written again without the part's rules, and brought up to date
+if it was behind. A block you edited is left alone, and the rules to take out of it by hand are named.
+
 It keeps `~/.creedify/backups/`, `~/.creedify/local-docs/` and `~/.creedify/preferences.local.json`. If you want a file
 exactly as it was before a run, copy it back from `~/.creedify/backups/<timestamp>/`, where it has the same path as
 under your home folder.
@@ -149,6 +152,8 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
   it; `remove <id>` works without it.
 - A skill that two parts supply stays when one of them goes, and the other part's copy takes its place.
 - A part's rules appear only where the working-setup block is installed; the run names the agents that lack it.
+- With `--targets`, a part's rules change only for the agents you name. Another agent keeps the ones it has, whatever
+  writes its block meanwhile, until a run covers it. Agents that share one block get the new ones together.
 - If one agent's instruction file is a link to another's, both share one block with the rules of both. It stays until the
   last of them goes.
 - A setting or skill that moves to another part stays where it is; the preview says only the record changes.
@@ -275,8 +280,9 @@ says that nothing was saved. If that run removes creedify, the rule is saved and
 
 If you edit `preferences.local.json` by hand, `node ~/.creedify/repo/scripts/render-preferences.mjs` writes the blocks
 again without adding a rule. Where creedify installed them it works like the memorize command: it updates the installed
-blocks alone, with the rules of every installed part, and leaves one you edited or deleted. Where creedify installed no
-block, run it from the clone to write one for every agent it finds; `./install.sh remove` does not take those out.
+blocks alone, with the rules that each installed part has there, and leaves one you edited or deleted. Where creedify
+installed no block, run it from the clone to write one for every agent it finds; `./install.sh remove` does not take
+those out.
 
 When one agent's file cannot be updated, such as one with a broken BEGIN or END line, both commands still update the
 others, name that file and end with exit code 1.

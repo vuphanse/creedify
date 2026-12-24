@@ -21,6 +21,7 @@ import {
 	attempt,
 } from "./files.mjs";
 import { writeEntry, keepEdited } from "./mcp.mjs";
+import { withEarlierRules } from "./part-rules.mjs";
 import {
 	applyOrder,
 	blockText,
@@ -179,8 +180,12 @@ function recordRun(store, plan) {
 	for (const { id, record } of plan.parts) {
 		// Agents and rules are recorded once the part is done, because a block takes the rules of
 		// every part that is recorded on its agent.
-		const { targets = [], rules = [] } = store.data.parts[id] ?? {};
-		store.data.parts[id] = { ...record, targets, rules };
+		const earlier = store.data.parts[id] ?? {};
+		const { targets = [], rules = [], earlierRules } = earlier;
+		store.data.parts[id] = withEarlierRules(
+			{ ...record, targets, rules },
+			earlierRules,
+		);
 	}
 	// The loaded parts in list order, then those that were not: the order of the rules.
 	store.data.knownParts = [

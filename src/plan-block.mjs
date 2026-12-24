@@ -8,6 +8,7 @@ import {
 	ProtectedFileError,
 	readManaged,
 } from "./files.mjs";
+import { rulesFor, shareRules, withEarlierRules } from "./part-rules.mjs";
 import {
 	findItem,
 	PlanError,
@@ -33,28 +34,17 @@ export function recordsWithout(records, drop) {
 		const kept = targets
 			? left[id].targets.filter((target) => !targets.includes(target))
 			: [];
-		left[id] = { ...left[id], targets: kept };
+		const { earlierRules } = left[id];
+		left[id] = withEarlierRules({ ...left[id], targets: kept }, earlierRules);
 	}
 	return left;
 }
-
-// The rules that these parts gave a block which these agents read.
-export const rulesOf = (records, parts, targets) =>
-	parts.flatMap((id) =>
-		targets.some((target) => records[id]?.targets.includes(target))
-			? records[id].rules
-			: [],
-	);
 
 // The block for agents that read one instruction file, from the rules of the parts whose records
 // name one of them: in the order of the list, then those no longer listed.
 export function blockText(ctx, { order, records, localFile: given }, targets) {
 	const ids = [...new Set([...order, ...Object.keys(records)])];
-	const partRules = ids.flatMap((id) =>
-		targets.some((target) => records[id]?.targets.includes(target))
-			? records[id].rules
-			: [],
-	);
+	const partRules = ids.flatMap((id) => rulesFor(records[id], targets));
 	const localFile = localPreferencesPath(ctx.home, given);
 	try {
 		return renderBody(
@@ -138,7 +128,9 @@ function proposeShared(world, out, { part, agents, body, known }) {
 		.map((other) => ({ ...change.item, ...itemOf(other) }));
 }
 
-export function proposeBlock(world, out, part, targets, records) {
+// `inRun` are the parts of this run, whose `records` are brought up to date for the agents that
+// read a block along with one of `targets`.
+export function proposeBlock(world, out, part, targets, { records, inRun }) {
 	const { ctx, parts, store, before } = world;
 	// Parts that are not loaded come after, as they do when the block is written without them.
 	const order = [
@@ -156,6 +148,9 @@ export function proposeBlock(world, out, part, targets, records) {
 		const others = recordedAt(ctx, store, place)
 			.filter((item) => item.part === part.id)
 			.map(({ target }) => target);
+		for (const id of inRun) {
+			records[id] = shareRules(records[id], reading, others);
+		}
 		const agents = [...new Set([...reading, ...others])];
 		const body = blockText(
 			ctx,

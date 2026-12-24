@@ -7,6 +7,7 @@ import { declaredItems, declares } from "./declared.mjs";
 import { movedEntries } from "./moves.mjs";
 import { ownFolder } from "./files.mjs";
 import { localDocsNote } from "./older-setup.mjs";
+import { keepRules } from "./part-rules.mjs";
 import { legacyNote, proposeBlock, recordsWithout } from "./plan-block.mjs";
 import {
 	emptyOut,
@@ -91,15 +92,18 @@ export function applyOrder(parts) {
 }
 
 // The record of a part once a run for the agents `covered` has done it. On an agent that the run
-// leaves out it stays as it is, although its definition may not name that one any more.
+// leaves out it stays as it is, although its definition may not name that one any more or give
+// other rules.
 function partRecord(store, part, covered) {
-	const earlier = store.data.parts[part.id]?.targets ?? [];
-	return {
+	const earlier = store.data.parts[part.id];
+	const isCovered = (id) => covered.includes(id);
+	const targets = TARGETS.map((t) => t.id).filter((id) =>
+		(isCovered(id) ? part.targets : (earlier?.targets ?? [])).includes(id),
+	);
+	const record = {
 		label: part.label,
 		source: part.dir,
-		targets: TARGETS.map((t) => t.id).filter((id) =>
-			(covered.includes(id) ? part.targets : earlier).includes(id),
-		),
+		targets,
 		requires: part.requires,
 		uninstall: part.cli?.uninstall ?? null,
 		rules: part.rules,
@@ -109,6 +113,8 @@ function partRecord(store, part, covered) {
 			.filter((skill) => skill.from === "corpus")
 			.map(({ name, targets }) => ({ name, targets })),
 	};
+	const left = targets.filter((id) => !isCovered(id));
+	return keepRules(record, earlier, left);
 }
 
 const sorted = (list = []) => [...list].sort();
@@ -121,6 +127,7 @@ const meaningOf = (record) => ({
 	requires: sorted(record.requires),
 	uninstall: record.uninstall,
 	rules: record.rules,
+	earlierRules: record.earlierRules ?? {},
 	extra: record.extra,
 	corpusSkills: sorted(
 		record.corpusSkills?.map(({ name, targets }) =>
@@ -239,8 +246,9 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 
 	// The records of the parts as they will be when no change fails.
 	const records = withBlockAgents(store.data);
+	const inRun = chosen.filter((part) => !isOut(part.id)).map(({ id }) => id);
 	for (const part of chosen) {
-		if (isOut(part.id)) continue;
+		if (!inRun.includes(part.id)) continue;
 		records[part.id] = partRecord(store, part, selection.targets);
 	}
 
@@ -255,11 +263,16 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 	for (const part of renderers) {
 		if (isOut(part.id)) continue;
 		if (!planned.has(part.id)) planned.set(part.id, emptyOut());
-		const targets = targetsOf(part).filter((id) =>
+		// By what is installed, since a part that this run did not choose keeps its block on an agent
+		// that its definition no longer names.
+		const targets = selection.targets.filter((id) =>
 			installedOn(part).includes(id),
 		);
 		try {
-			proposeBlock(world, planned.get(part.id), part, targets, records);
+			proposeBlock(world, planned.get(part.id), part, targets, {
+				records,
+				inRun,
+			});
 			for (const target of targets) renders.add(target);
 			if (targets.includes("codex")) notes.push(...legacyNote(ctx));
 			if (targets.length) notes.push(...localDocsNote(ctx));
