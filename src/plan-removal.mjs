@@ -430,17 +430,20 @@ function planRender(ctx, out, store, { drop, order, group, staying }) {
 		[item, ...change.also].some((each) => sameItem(each, answer)),
 	);
 	if (seen.value === value) {
+		const isRecorded = [item, ...change.also].every(
+			(each) => each.status === "done" && each.value === value,
+		);
 		// Also only to forget what the user answered about an edit that is no longer there.
-		if (value !== item.value || isAnswered) {
+		if (!isRecorded || isAnswered) {
 			out.changes.push({ ...change, quiet: true });
 		}
 		return;
 	}
-	if (value === item.value) return;
+	// A run that was cut off can have recorded the value and not have written it.
+	const isDone = item.status === "done";
+	if (value === item.value && isDone) return;
 	const cutOff =
-		item.status !== "done" &&
-		item.before !== undefined &&
-		isAt(ctx, change, item.before);
+		!isDone && item.before !== undefined && isAt(ctx, change, item.before);
 	if (seen.value === item.value || cutOff) {
 		out.changes.push(change);
 		return;

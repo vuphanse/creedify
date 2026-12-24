@@ -1,76 +1,65 @@
-// A first install that stops after any of its writes is finished by running the command again.
+// A run that stops after any of its writes is finished by running the command again.
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { symlinkSync } from "node:fs";
 import { test } from "node:test";
-import { copyHome, cutPoints } from "./helpers/cut-points.mjs";
+import { repeatAfterEachCut } from "./helpers/cut-off.mjs";
 import { items, SETTINGS, STATE } from "./helpers/install.mjs";
-import { runOk } from "./helpers/remove.mjs";
+import { editState, runOk } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
 
-// A write that was cut off leaves what it was building under this name, which nothing reads.
-const HALF_BUILT = /(^|\/)\.creedify-[0-9a-f]{12}(\.tmp)?($|\/)/;
-
-// What the run left, without the times and the places of backups.
-function outcome(s) {
-	const { skillFolders, ...files } = s.contents();
-	const kept = (rel) => !rel.startsWith(".creedify/") && !HALF_BUILT.test(rel);
-	const state = s.json(STATE);
-	return {
-		files: Object.fromEntries(
-			Object.entries(files).filter(([rel]) => kept(rel)),
-		),
-		folders: skillFolders.filter(([rel]) => kept(rel)),
-		parts: Object.entries(state.parts)
-			.map(([id, part]) => [id, [...part.targets].sort()])
-			.sort(),
-		chosen: state.chosen,
-		items: items(s)
-			.map((item) =>
-				JSON.stringify([
-					item.kind,
-					item.target,
-					item.location,
-					item.part,
-					item.status,
-					item.value,
-					item.prior,
-				]),
-			)
-			.sort(),
-	};
-}
+const CLAUDE = ".claude/CLAUDE.md";
+const CODEX = ".codex/AGENTS.md";
 
 test("a first install cut off after any write is finished by the next run", async () => {
 	const s = sandbox();
 	s.write(SETTINGS, `{"effortLevel":"low","env":{"A":"1"}}`);
-	const home = s.path(".");
-	const copies = join(dirname(home), "cuts");
-	mkdirSync(copies);
-	const folders = await cutPoints(home, copies, () => runOk(s, ["--yes"]));
-	assert.ok(folders.length > 20, `only ${folders.length} states`);
-	const whole = outcome(s);
-
-	const wrong = [];
-	for (const [index, folder] of folders.entries()) {
-		copyHome(folder, home);
-		// The lock names this process, which is still running.
-		if (s.exists(".creedify")) {
-			for (const name of readdirSync(s.path(".creedify"))) {
-				if (name.startsWith("lock")) rmSync(s.path(".creedify", name));
-			}
-		}
-		const run = await s.run(["--yes"]);
-		try {
-			assert.equal(run.code, 0, run.out);
-			assert.deepEqual(outcome(s), whole);
-		} catch (error) {
-			wrong.push(`state ${index}: ${error.message.slice(0, 1500)}`);
-		}
-	}
-	assert.equal(
-		wrong.length,
-		0,
-		`${wrong.length} of ${folders.length}\n${wrong.slice(0, 4).join("\n")}`,
-	);
+	const states = await repeatAfterEachCut(s, ["--yes"]);
+	assert.ok(states > 20, `only ${states} states`);
 });
+
+test("a removal that was cut off names its rule in a block that was edited since", async () => {
+	const s = sandbox({ targets: ["claude"] });
+	s.editPart("fx-skills", (part) => {
+		part.skills = [];
+		part.rules = [{ id: "a", category: "testing", rule: "Of skills." }];
+	});
+	await runOk(s, ["--parts", "fx-rules,fx-skills", "--yes"]);
+	const record = s.json(STATE);
+	const text = s.read(CLAUDE);
+	await runOk(s, ["remove", "fx-skills", "--yes"]);
+	const [{ value }] = items(s, "block");
+	// As a removal leaves it that is killed once the new value is on record, before it is written.
+	editState(s, (state) => {
+		Object.assign(state, record);
+		const block = state.items.find((item) => item.kind === "block");
+		const before = { present: true, value: block.value };
+		Object.assign(block, { before, value, status: "pending" });
+	});
+	const edited = text.replace("### ", "by hand\n\n### ");
+	s.write(CLAUDE, edited);
+	const run = await runOk(s, ["remove", "fx-skills", "--yes"]);
+	assert.equal(s.read(CLAUDE), edited);
+	assert.match(run.out, /take these rules out by hand: Of skills\./);
+});
+
+for (const shared of [false, true]) {
+	const where = shared ? "from one shared file" : "from two files";
+	test(`a removal cut off after any write takes the part's rule ${where} when it is repeated`, async () => {
+		const s = sandbox();
+		s.write(CLAUDE, "mine\n");
+		if (shared) symlinkSync(s.path(CLAUDE), s.path(CODEX));
+		s.editPart("fx-skills", (part) => {
+			part.skills = [];
+			part.rules = [{ id: "a", category: "testing", rule: "Of skills." }];
+		});
+		await runOk(s, ["--parts", "fx-rules,fx-skills", "--yes"]);
+		assert.match(s.read(CODEX), /Of skills\./);
+		const states = await repeatAfterEachCut(s, [
+			"remove",
+			"fx-skills",
+			"--yes",
+		]);
+		assert.ok(states > 5, `only ${states} states`);
+		assert.doesNotMatch(s.read(CODEX), /Of skills\./);
+	});
+}
