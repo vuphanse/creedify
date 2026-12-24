@@ -129,6 +129,29 @@ const isCredentialName = (name) =>
 	name === ".env" ||
 	(name.startsWith(".env.") && !ENV_EXAMPLES.includes(name));
 
+// Skills that belong to a tool, by how their names begin. The corpus has copies of them.
+const RESERVED_SKILLS = [
+	{
+		prefix: "ai-whisper-",
+		bundled: true,
+		why: "the ai-whisper-* skills come only from the ai-whisper command, through creedify's own part for it",
+	},
+	{
+		prefix: "ai-14all-",
+		bundled: false,
+		why: "the ai-14all-* skills are never installed",
+	},
+];
+
+// Why no part may install a skill of this name, or null. `bundled` says that a command of one of
+// creedify's own parts wrote it.
+export function reservedSkill(name, { bundled = false } = {}) {
+	const found = RESERVED_SKILLS.find(({ prefix }) =>
+		foldName(name).startsWith(prefix),
+	);
+	return !found || (bundled && found.bundled) ? null : found.why;
+}
+
 const hasProtectedWord = (name) =>
 	PROTECTED_WORDS.some((word) => name.includes(word));
 
@@ -520,6 +543,13 @@ function loadPart(ctx, dir, source) {
 			: TARGET_IDS;
 		const part = definitionShape(ctx, targets)(raw, "");
 		part.skills.forEach(({ from, name }, i) => {
+			const reserved = reservedSkill(name);
+			if (reserved) {
+				fail(
+					`skills[${i}].name`,
+					`part "${part.id}" cannot declare the skill "${name}", because ${reserved}`,
+				);
+			}
 			const skill = join(dir, "skills", name, "SKILL.md");
 			if (
 				from === "part" &&

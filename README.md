@@ -316,6 +316,9 @@ Rules for a definition:
 - It may not name the setting that skips the dangerous-mode permission prompt.
 - Two parts may not declare the same key, hook, list entry or MCP name. Two parts may declare the same skill; the later
   part supplies the copy.
+- No part may supply a skill whose name begins with `ai-14all-` or `ai-whisper-`. The first kind is never installed; the
+  second comes only from the ai-whisper command, through creedify's own part. In `skills` such a name stops the run. When
+  a `skillCommand` writes one, that part fails.
 - It holds no secrets.
 
 A full example, also in `docs/example-parts/`:

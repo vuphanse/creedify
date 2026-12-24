@@ -3,6 +3,7 @@
 import { lstatSync, mkdtempSync, readdirSync } from "node:fs";
 import { join, sep } from "node:path";
 import { realPath } from "./context.mjs";
+import { reservedSkill } from "./definitions.mjs";
 import { TARGETS } from "./targets.mjs";
 import { commandFailure, nodeEntry } from "./tools.mjs";
 
@@ -105,7 +106,17 @@ export function stageBundle(ctx, part, targets) {
 			throw new BundleError(commandFailure([command, ...rest], result));
 		}
 		const { skillsDir } = TARGETS.find((t) => t.id === target);
-		staged.set(target, stagedSkills(home, skillsDir.slice(2), shown));
+		const skills = stagedSkills(home, skillsDir.slice(2), shown);
+		for (const name of skills.keys()) {
+			const reserved = reservedSkill(name, {
+				bundled: part.source === "creedify",
+			});
+			if (!reserved) continue;
+			throw new BundleError(
+				`cannot install the skill "${name}", because ${reserved}; \`${shown}\` wrote it`,
+			);
+		}
+		staged.set(target, skills);
 	}
 	return staged;
 }
