@@ -313,8 +313,8 @@ test("two agents that read one block on no record are asked about it once", asyn
 });
 
 // Blocks that an older tool wrote for both agents before creedify came.
-function olderBox() {
-	const s = sandbox({ targets: ["claude", "codex"] });
+function olderBox(targets = ["claude", "codex"]) {
+	const s = sandbox({ targets });
 	for (const agent of ["claude", "codex"]) {
 		s.write(FILES[agent], older(`old rules of ${agent}`));
 	}
@@ -339,6 +339,66 @@ test("a block from before creedify is replaced whenever its agent gets the part"
 		assert.ok(blocks(s).includes("codex"));
 	}
 });
+
+// What the user puts into Claude Code's file after they were asked about the block there.
+const PUT_BACK = {
+	"the text from before creedify": () => older("old rules of claude"),
+	// Codex still has it: the run that asks is not for Codex.
+	"an earlier text of creedify's": (s) =>
+		`mine\n\n${blockOf(s.read(FILES.codex))}`,
+};
+
+for (const [what, textOf] of Object.entries(PUT_BACK)) {
+	// Claude Code's block was refused, and then the user put this text there.
+	async function refusedBox() {
+		const s = olderBox(ALL);
+		await yes(s, "codex");
+		giveRule(s, "fx-rules", "A new rule.");
+		s.write(FILES.claude, older("newer rules of claude"));
+		assert.match((await yes(s, "claude")).out, /the rules block: kept yours/);
+		const text = textOf(s);
+		s.write(FILES.claude, text);
+		return { s, text };
+	}
+	const confirmed = (s, targets) => runOk(s, flags(targets), { confirm: true });
+
+	test(`the answer 'keep yours' about a block on no record holds for ${what}`, async () => {
+		const { s, text } = await refusedBox();
+		const before = s.snapshot();
+		const run = await confirmed(s, "claude");
+		assert.deepEqual(questions(run), []);
+		assert.match(run.out, /the rules block: kept earlier/);
+		assert.deepEqual(s.snapshot(), before);
+
+		giveRule(s, "fx-rules", "A newer rule.");
+		assert.match((await yes(s, "claude")).out, /the rules block: kept yours/);
+		assert.equal(s.read(FILES.claude), text);
+	});
+
+	test(`the answer 'creedify's' ends an earlier 'keep yours' about ${what}`, async () => {
+		const { s } = await refusedBox();
+		giveRule(s, "fx-rules", "A newer rule.");
+		const answers = { [QUESTION]: "ours", confirm: true };
+		const run = await runOk(s, flags("claude"), answers);
+		assert.deepEqual(
+			questions(run).map(({ id }) => id),
+			[QUESTION],
+		);
+		assert.match(s.read(FILES.claude), /A newer rule\./);
+
+		giveRule(s, "fx-rules", "The newest rule.");
+		assert.deepEqual(questions(await confirmed(s, "claude")), []);
+		assert.match(s.read(FILES.claude), /The newest rule\./);
+	});
+
+	test(`the answer about ${what} holds for another agent that reads the file`, async () => {
+		const { s, text } = await refusedBox();
+		link(s, "antigravity", FILES.claude);
+		const { out } = await yes(s, "antigravity");
+		assert.match(out, /the rules block: kept yours/);
+		assert.equal(s.read(FILES.claude), text);
+	});
+}
 
 test("a block from before creedify that has changed since its first one is asked about", async () => {
 	const s = olderBox();

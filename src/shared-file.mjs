@@ -64,6 +64,11 @@ export const isOwnText = ({ data }, value) =>
 		.filter(isBlock)
 		.some((item) => item.value === value);
 
+// Whether an answer "keep yours" is on record about the block of the file at `place`, whatever the
+// block held then and whichever agent it was for.
+export const isRefused = (ctx, { data }, place) =>
+	data.kept.some((answer) => isBlock(answer) && placeOf(ctx, answer) === place);
+
 // Puts on record which file a block stands in when the agent's own path leads there by a link,
 // because the block stays there when the link goes.
 export function noteFile(ctx, item) {

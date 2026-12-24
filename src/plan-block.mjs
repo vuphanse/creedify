@@ -24,7 +24,13 @@ import {
 	localPreferencesPath,
 	renderBody,
 } from "./preferences/layers.mjs";
-import { isFromBefore, isOwnText, leftAt, recordedAt } from "./shared-file.mjs";
+import {
+	isFromBefore,
+	isOwnText,
+	isRefused,
+	leftAt,
+	recordedAt,
+} from "./shared-file.mjs";
 import { TARGETS } from "./targets.mjs";
 
 // The records as they are once each part of `drop` is gone from the agents it gives, or from all
@@ -109,9 +115,9 @@ export function blockText(ctx, { order, records, localFile: given }, targets) {
 const instructionsOf = (ctx, target) =>
 	ctx.expand(TARGETS.find((t) => t.id === target).instructions);
 
-// Proposes the block of one file that all of `agents` read. `known` are the blocks on record for
-// it, those that this run takes off the record included, and those that were left there.
-function proposeShared(world, out, { part, agents, body, known }) {
+// Proposes the block of the file at `place`, which all of `agents` read. `known` are the blocks on
+// record for it, those that this run takes off the record included, and those that were left there.
+function proposeShared(world, out, { part, place, agents, body, known }) {
 	const { ctx, store } = world;
 	const value = sha(body);
 	const itemOf = (target) => ({
@@ -166,8 +172,10 @@ function proposeShared(world, out, { part, agents, body, known }) {
 		at: { file: instructionsOf(ctx, target), body },
 		recorded,
 		isFree:
-			(isUnknown && isOwnText(world.before, seen.value)) ||
-			isFromBefore(world.before, seen.value),
+			isUnknown &&
+			!isRefused(ctx, store, place) &&
+			(isOwnText(world.before, seen.value) ||
+				isFromBefore(world.before, seen.value)),
 	});
 	let change = out.changes[before];
 	const without = isUnknown ? agents : [];
@@ -219,7 +227,7 @@ export function proposeBlock(world, out, part, targets, { records, inRun }) {
 			{ order, records, localFile: world.localFile },
 			agents,
 		);
-		proposeShared(world, out, { part, agents, body, known });
+		proposeShared(world, out, { part, place, agents, body, known });
 	}
 	return orders;
 }
