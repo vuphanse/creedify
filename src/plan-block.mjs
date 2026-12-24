@@ -130,6 +130,7 @@ function proposeShared(world, out, { part, place, agents, body, known }) {
 	const isUnknown = seen.present && !known.length;
 	let lead = agents[0];
 	let recorded;
+	let answer;
 	if (seen.present && seen.value === value) {
 		// One whose record lacks this value, so that it is brought up to date with the others.
 		const isCurrent = (target) => {
@@ -143,21 +144,31 @@ function proposeShared(world, out, { part, place, agents, body, known }) {
 		}
 	} else if (seen.present) {
 		// What creedify wrote for one agent is not the user's edit for another.
-		recorded = known.find((item) => item.value === seen.value) ?? known[0];
-		const hasAnswer = (target) =>
+		const isWhole = (item) => item.value === seen.value;
+		recorded = known.find(isWhole) ?? known[0];
+		const answerOf = (target) =>
 			keptAnswer(store, { ...itemOf(target), value });
-		if (recorded?.value !== seen.value) lead = agents.find(hasAnswer) ?? lead;
+		const knownTargets = known.map(({ target }) => target);
+		// Where an agent has this very block on record and no answer, nobody has refused to have it replaced:
+		// an answer of another agent is about a file that this one had before.
+		const isOpen = known.some(
+			(item) => isWhole(item) && !answerOf(item.target),
+		);
+		answer = isOpen
+			? null
+			: [...agents, ...knownTargets].map(answerOf).find(Boolean);
 	}
 
 	// Any of the agents can be the last one left, so each keeps what is known of the file.
 	const { separator } = known.find((item) => item.separator) ?? {};
 	const made = known.some((item) => store.data.files[item.location]?.created);
-	// What the agents without a record of the block get when the user keeps an edited one.
+	// What the agents without a record of the block get when it stays as it is.
 	const takes = agents
 		.filter((other) => recorded && !findItem(store, itemOf(other)))
 		.map((other) => ({
 			item: { ...recorded, part: part.id, ...itemOf(other) },
 			made,
+			answer,
 		}));
 
 	const before = out.changes.length;
@@ -171,6 +182,7 @@ function proposeShared(world, out, { part, place, agents, body, known }) {
 		value,
 		at: { file: instructionsOf(ctx, target), body },
 		recorded,
+		answer,
 		isFree:
 			isUnknown &&
 			!isRefused(ctx, store, place) &&

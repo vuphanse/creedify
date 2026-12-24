@@ -140,16 +140,19 @@ export function followLinks(ctx, data) {
 	);
 }
 
-// Gives the last answer about the block of a file to every agent that has or had it there, because any
-// of them can be the only one to read the file later.
+// Gives the last answer about an edited block to every agent that has or had it in the file, because
+// any of them can be the only one to read the file later. Where the block is as creedify left it, an
+// answer can be about the file that its agent had before a link.
 export function shareAnswers(ctx, data) {
 	const blocks = [...data.items, ...data.left].filter(isBlock);
 	const files = Map.groupBy(blocks, (item) => placeOf(ctx, item));
 	files.delete(null);
-	for (const items of files.values()) {
+	for (const [place, items] of files) {
 		const isAbout = (answer) => items.some((item) => sameItem(answer, item));
 		const last = data.kept.findLast(isAbout);
 		if (!last) continue;
+		const value = heldIn(ctx, place);
+		if (items.some((item) => item.value === value)) continue;
 		data.kept = [
 			...data.kept.filter((answer) => !isAbout(answer)),
 			...items.map(({ target, location }) => ({ ...last, target, location })),

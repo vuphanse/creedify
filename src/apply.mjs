@@ -183,11 +183,14 @@ function recordRun(store, plan) {
 	store.data.kept = store.data.kept.filter(
 		(kept) => !plan.forget?.some((gone) => isDeepStrictEqual(gone, kept)),
 	);
-	for (const entry of plan.remember) {
-		const others = store.data.kept.filter((kept) => !sameItem(kept, entry));
-		store.data.kept = [...others, entry];
-	}
+	for (const entry of plan.remember) remember(store, entry);
 	store.save();
+}
+
+// An item has one answer, the last.
+function remember({ data }, entry) {
+	const others = data.kept.filter((kept) => !sameItem(kept, entry));
+	data.kept = [...others, entry];
 }
 
 // Runs each install once, however many parts wait for it.
@@ -354,9 +357,12 @@ export async function applyPlan(ctx, store, plan) {
 		await apply(part.id, of(part.id, blocks));
 		finish(part);
 	}
-	for (const { item, made } of plan.takes ?? []) {
+	for (const { item, made, answer } of plan.takes ?? []) {
 		if (broken.has(item.part)) continue;
 		if (made) markCreated(store, [item.location]);
+		const { target, location } = item;
+		// First, or a run that is cut off in between would leave a block that no answer holds back.
+		if (answer) remember(store, { ...answer, target, location });
 		store.begin(item);
 		store.finish(item);
 	}

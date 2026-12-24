@@ -498,6 +498,72 @@ test("an answer about an edit holds for every agent that has or had the block in
 	}
 });
 
+// The runs between the link and the run that is to update the block.
+const BETWEEN = {
+	"no run": () => {},
+	"a run for a third agent": (s) =>
+		runOk(s, [...flags("antigravity"), "--yes"]),
+};
+
+for (const [what, between] of Object.entries(BETWEEN)) {
+	test(`an answer about a file does not hold for the one that its agent is linked to after ${what}`, async () => {
+		for (const targets of ["codex", "claude", "claude,codex"]) {
+			// Codex has the block from before the new rule.
+			const { s } = await blockBox({ targets: ALL });
+			edit(s);
+			giveRule(s, "A new rule.");
+			const answers = { ...THEIRS, confirm: true };
+			const asked = await runOk(s, flags("claude"), answers);
+			assert.equal(questions(asked).length, 1);
+
+			rmSync(s.path(FILE));
+			symlinkSync(s.path(FILES.codex), s.path(FILE));
+			await between(s);
+			const run = await runOk(s, flags(targets), answers);
+			assert.deepEqual(questions(run), []);
+			assert.doesNotMatch(run.out, /kept earlier/);
+			assert.match(s.read(FILES.codex), /A new rule\./, targets);
+			const again = await runOk(s, flags("claude,codex"), answers);
+			assert.match(again.out, /^Nothing to change\.$/m);
+		}
+	});
+}
+
+test("an answer holds after its edit was undone while every agent known at the file has it", async () => {
+	const known = {
+		"agents that have the block": () => {},
+		"agents that had it": (s) => runOk(s, ["remove", "fx-rules", "--yes"]),
+	};
+	for (const [who, leave] of Object.entries(known)) {
+		const links = { codex: "claude" };
+		const on = ["claude", "codex"];
+		const { s, unedited } = await blockBox({ targets: ALL, on, links });
+		edit(s);
+		giveRule(s, "A new rule.");
+		await runOk(s, flags("claude"), { ...THEIRS, confirm: true });
+		await leave(s);
+		s.write(FILE, unedited);
+
+		// Also for one that reads the file only from now on.
+		symlinkSync(s.path(FILE), s.path(FILES.antigravity));
+		for (const targets of ["antigravity", ...on]) {
+			let before;
+			for (const isRepeated of [false, true]) {
+				const run = await runOk(s, flags(targets), { confirm: true });
+				assert.deepEqual(questions(run), [], who);
+				assert.match(run.out, /the rules block: kept earlier/, who);
+				assert.equal(s.read(FILE), unedited, who);
+				if (isRepeated) assert.deepEqual(s.snapshot(), before, who);
+				before = s.snapshot();
+			}
+		}
+
+		giveRule(s, "A newer rule.");
+		await runOk(s, [...flags("antigravity"), "--yes"]);
+		assert.match(s.read(FILE), /A newer rule\./);
+	}
+});
+
 // The other agent's block is the file's too, so an answer given under the first one's name has
 // nothing more to say once the block is creedify's.
 test("an answer goes with the edit when another agent still reads the file", async () => {

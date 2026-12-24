@@ -56,8 +56,9 @@ const present = (value) => ({ present: true, value });
 export const sha = (text) => createHash("sha256").update(text).digest("hex");
 const isToml = (file) => file.endsWith(".toml");
 
-// `takes` are blocks that stay as the user edited them, for the record of one more agent. `without`
-// are the agents that keep a block which is on no record, and so have none of creedify's.
+// `takes` are blocks that stay as they are, for the record of one more agent, with the earlier answer
+// that keeps them. `without` are the agents that keep a block which is on no record, and so have none
+// of creedify's.
 export const emptyOut = () => ({
 	changes: [],
 	questions: [],
@@ -252,8 +253,8 @@ export const skip = (out, change, why) =>
 
 // Puts one item into the plan: as a change, a question, something left alone, or nothing.
 export function propose(world, out, change, recorded, action) {
-	const { item, seen } = change;
 	const { store } = world;
+	const { item, seen, answer = keptAnswer(store, item) } = change;
 	if (action === "none" || action === "adopt") {
 		// The machine holds creedify's value, so an earlier "no" to it says nothing any more.
 		for (const kept of store.data.kept.filter((k) => sameItem(k, item))) {
@@ -268,7 +269,7 @@ export function propose(world, out, change, recorded, action) {
 		(action === "install" || (!recorded && change.isFree));
 	// Also where the user has since deleted theirs: that is no yes to creedify's value. A new block has
 	// nothing of theirs to keep.
-	if (!isNewBlock && keptAnswer(store, item)) {
+	if (!isNewBlock && answer) {
 		skip(out, change, keptEarlier);
 		return;
 	}
@@ -300,15 +301,16 @@ export function propose(world, out, change, recorded, action) {
 }
 
 // Proposes a change to one item of a file, which `at` locates. `recorded` stands in for the
-// item's own record. `isFree` says of a block on no record that it cannot be an edit of the user's.
+// item's own record, and `answer` for its own "keep yours", with null for none. `isFree` says of a
+// block on no record that it cannot be an edit of the user's.
 export function proposeItem(
 	world,
 	out,
-	{ part, kind, target, location, value, at, recorded: given, isFree },
+	{ part, kind, target, location, value, at, recorded: given, answer, isFree },
 ) {
 	const { ctx, store } = world;
 	const item = { kind, target, location, part: part.id, value };
-	const change = { part: part.id, target, item, at, isFree };
+	const change = { part: part.id, target, item, at, answer, isFree };
 	change.where = kind === "mcp" ? MCP_FILES[target] : ctx.tilde(at.file);
 	change.seen = readState(ctx, change);
 	const recorded = given ?? findItem(store, item);
