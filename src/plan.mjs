@@ -90,15 +90,15 @@ export function applyOrder(parts) {
 	return ordered;
 }
 
-// The record of a part once it is done on `targets`.
-function partRecord(store, part, targets) {
+// The record of a part once a run for the agents `covered` has done it. On an agent that the run
+// leaves out it stays as it is, although its definition may not name that one any more.
+function partRecord(store, part, covered) {
 	const earlier = store.data.parts[part.id]?.targets ?? [];
-	const all = [...earlier, ...targets];
 	return {
 		label: part.label,
 		source: part.dir,
-		targets: TARGETS.map((t) => t.id).filter(
-			(id) => all.includes(id) && part.targets.includes(id),
+		targets: TARGETS.map((t) => t.id).filter((id) =>
+			(covered.includes(id) ? part.targets : earlier).includes(id),
 		),
 		requires: part.requires,
 		uninstall: part.cli?.uninstall ?? null,
@@ -241,7 +241,7 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 	const records = withBlockAgents(store.data);
 	for (const part of chosen) {
 		if (isOut(part.id)) continue;
-		records[part.id] = partRecord(store, part, targetsOf(part));
+		records[part.id] = partRecord(store, part, selection.targets);
 	}
 
 	const notes = [];
@@ -395,6 +395,15 @@ export function makePlan({
 	const speaking = chosen.filter(
 		(part) => !unmet.has(part.id) && !bundles.get(part.id)?.error,
 	);
+	// A part that names none of these agents any more is not planned, so what it still has on
+	// them goes as from an unticked one.
+	for (const { id, targets } of speaking) {
+		if (targets.some((target) => selection.targets.includes(target))) continue;
+		const from = installedAgents(store.data, id).filter((target) =>
+			selection.targets.includes(target),
+		);
+		if (from.length) gone.drop[id] = [...(gone.drop[id] ?? []), ...from];
+	}
 	const dropped = undeclared(ctx, store, speaking, selection.targets, bundles);
 	// A part that this run installs supplies its skills itself, on the agents of the run. `isOut`
 	// says which of the chosen ones it does not install.
