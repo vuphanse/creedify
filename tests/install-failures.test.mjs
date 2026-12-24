@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {
 	chmodSync,
+	lstatSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
@@ -17,7 +18,7 @@ import { BEGIN, END } from "../src/preferences/block.mjs";
 import { openRecord } from "../src/record.mjs";
 import { CONFIG, items, SETTINGS, STATE, under } from "./helpers/install.mjs";
 import { appears, moduleUrl, startModule } from "./helpers/module-child.mjs";
-import { sandbox } from "./helpers/sandbox.mjs";
+import { sandbox, walk } from "./helpers/sandbox.mjs";
 import { repoRoot } from "./helpers/test-paths.mjs";
 
 const SKILL = ".claude/skills/shaping-specs/SKILL.md";
@@ -54,16 +55,12 @@ test("a settings link to a credential file stops its part", async () => {
 	assert.match(r.out, /fx-settings: .*settings\.json.*auth\.json/);
 	assert.ok(s.exists(SKILL), r.out);
 	assert.deepEqual(under(s.snapshot(), ".codex/auth.json"), before);
-	// The link to the clone leads out of what creedify keeps.
-	const clone = s.path(".creedify/repo");
-	const own = readdirSync(s.path(".creedify"), {
-		recursive: true,
-		withFileTypes: true,
-	}).filter((entry) => entry.isFile() && !entry.parentPath.startsWith(clone));
+	const own = walk(s.path(".creedify")).filter((path) =>
+		lstatSync(path).isFile(),
+	);
 	assert.ok(own.length > 0);
-	for (const entry of own) {
-		const text = readFileSync(join(entry.parentPath, entry.name), "utf8");
-		assert.ok(!text.includes(marker), entry.name);
+	for (const path of own) {
+		assert.ok(!readFileSync(path, "utf8").includes(marker), path);
 	}
 });
 

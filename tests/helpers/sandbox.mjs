@@ -88,7 +88,9 @@ function entryState(path) {
 	return `${kind} ${mode.toString(8)} ${ino} ${ctimeNs} ${mtimeNs} ${content}`;
 }
 
-function walk(folder) {
+// Every path under `folder`. A link is one of them and is not followed: the one to the clone would
+// lead through whatever lies there, and round in circles if that holds another such link.
+export function walk(folder) {
 	let names;
 	try {
 		names = readdirSync(folder);

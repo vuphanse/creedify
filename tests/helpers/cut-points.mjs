@@ -3,7 +3,8 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { join, sep } from "node:path";
+import { join, relative, sep } from "node:path";
+import { walk } from "./sandbox.mjs";
 
 const WRITERS = [
 	"appendFileSync",
@@ -23,12 +24,12 @@ const WRITERS = [
 
 function fingerprint(folder) {
 	const hash = createHash("sha256");
-	for (const name of fs.readdirSync(folder, { recursive: true }).sort()) {
+	for (const path of walk(folder)) {
+		const name = relative(folder, path);
 		// Lock files, backups and what is half built do not change what the next run does.
 		if (/^\.creedify[/\\](lock|backups)/.test(name)) continue;
 		if (/(^|[/\\])\.creedify-[0-9a-f]{12}(\.tmp)?($|[/\\])/.test(name))
 			continue;
-		const path = join(folder, name);
 		const stat = fs.lstatSync(path);
 		hash.update(`${name}\0${stat.mode}\0`);
 		if (stat.isSymbolicLink()) hash.update(fs.readlinkSync(path));
