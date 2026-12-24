@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { BEGIN } from "../src/preferences/block.mjs";
+import { BEGIN, END } from "../src/preferences/block.mjs";
 import { runOk } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
 import { scriptPath } from "./helpers/test-paths.mjs";
@@ -342,6 +342,60 @@ test("memorize that saves nothing says so and lets go of the lock", async () => 
 		assert.equal(s.read(LOCAL), text);
 		assert.ok(!s.exists(LOCK));
 	}
+});
+
+// Each puts a marker of the block into it, through another part of the entry.
+const MARKED = [
+	hardRule("bad", `Close with ${END}`),
+	hardRule("bad", `Open with ${BEGIN} first.`),
+	flags({ kind: "conditional", id: END, category: "t", rule: "R." }),
+	// The heading shows the underscores of a category as spaces.
+	flags({
+		kind: "hard",
+		id: "bad",
+		category: `x ${END.replaceAll(" ", "_")}`,
+		rule: "R.",
+	}),
+	flags({
+		kind: "repeatable-action",
+		id: "bad",
+		category: "t",
+		scope: END,
+		rule: "R.",
+	}),
+];
+
+test("memorize refuses an entry that would put a block marker into the block", async () => {
+	for (const args of MARKED) {
+		const home = tempHome();
+		const run = await start(home, args);
+		assert.equal(run.status, 1, run.stdout);
+		assert.match(run.stderr, /^Nothing was saved\. .*marker/);
+		assert.equal(run.stdout, "");
+		assert.ok(!existsSync(join(home, ".creedify")));
+
+		const next = await start(home, hardRule("good", "Rule good."));
+		assert.equal(next.status, 0, next.stderr);
+		assert.match(readFileSync(join(home, CLAUDE), "utf8"), /Rule good\./);
+	}
+});
+
+test("memorize refuses a block marker with --replace too, and can replace one", async () => {
+	const s = await installedBox();
+	const replace = (rule) =>
+		start(s.home, [...hardRule("r", rule), "--replace"]);
+	assert.equal((await replace("Old.")).status, 0);
+	const before = s.contents();
+	const refused = await replace(`New ${END}`);
+	assert.equal(refused.status, 1, refused.stdout);
+	assert.match(refused.stderr, /^Nothing was saved\. /);
+	assert.deepEqual(s.contents(), before);
+
+	// One that came into the file by hand.
+	s.write(LOCAL, s.read(LOCAL).replace("Old.", `Old ${END}`));
+	const mended = await replace("New.");
+	assert.equal(mended.status, 0, mended.stderr);
+	assert.match(s.read(CLAUDE), /- New\.\n/);
 });
 
 test("memorize writes through a link and leaves the file's mode as it is", async () => {

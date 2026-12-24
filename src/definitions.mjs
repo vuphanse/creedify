@@ -3,7 +3,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { realPath } from "./context.mjs";
 import { matcherKey } from "./json-settings.mjs";
-import { BEGIN, END } from "./preferences/block.mjs";
+import { holdsMarker } from "./preferences/block.mjs";
 import { TARGETS } from "./targets.mjs";
 
 export const PUBLIC_FIELDS = [
@@ -296,7 +296,7 @@ const folderName = matching(
 );
 
 const ruleText = (value, at) => {
-	if (text(value, at).includes(BEGIN) || value.includes(END)) {
+	if (holdsMarker(text(value, at))) {
 		fail(at, "must not hold a marker of the rules block");
 	}
 	return value;

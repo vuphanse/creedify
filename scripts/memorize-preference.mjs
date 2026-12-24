@@ -3,12 +3,14 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { createContext } from "../src/context.mjs";
 import { attempt, guardPath, replaceFile } from "../src/files.mjs";
+import { holdsMarker } from "../src/preferences/block.mjs";
 import { LOCK_WAIT, updateBlocks } from "../src/preferences/installed.mjs";
 import {
 	getHomeDir,
 	localPreferencesPath,
 	normalizePreferences,
 	readLocal,
+	renderBody,
 } from "../src/preferences/layers.mjs";
 import { hasRecord, LockError, withLock } from "../src/record.mjs";
 import { renderDetected } from "./render-preferences.mjs";
@@ -82,6 +84,17 @@ if (kind === "conflict-resolution") {
 	nextEntry.chosenSide = values["chosen-side"];
 	if (values.rationale) nextEntry.rationale = values.rationale;
 	delete nextEntry.rule;
+}
+
+// As the block would show it, because a category or an id is written there too.
+const shown = renderBody(
+	normalizePreferences({ preferences: { [key]: [nextEntry] } }),
+);
+if (holdsMarker(shown)) {
+	console.error(
+		"Nothing was saved. The entry would put a marker of the rules block into the block, which could then not be written again; leave the marker out of it.",
+	);
+	process.exit(1);
 }
 
 const homeDir = getHomeDir(values.home);

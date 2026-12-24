@@ -6,6 +6,9 @@ export class BlockError extends Error {
 	name = "BlockError";
 }
 
+// A block with a marker in its body could be neither read nor written again.
+export const holdsMarker = (text) => text.includes(BEGIN) || text.includes(END);
+
 const count = (text, marker) => text.split(marker).length - 1;
 
 export function readBlock(text) {
@@ -40,7 +43,7 @@ function separatorFor(text) {
 
 // `separator` is what this call added above the block; it is "" when a block was replaced.
 export function writeBlock(text, body) {
-	if (body.includes(BEGIN) || body.includes(END)) {
+	if (holdsMarker(body)) {
 		throw new BlockError("the new block body holds a block marker");
 	}
 	const block = `${BEGIN}\n${body}\n${END}`;
