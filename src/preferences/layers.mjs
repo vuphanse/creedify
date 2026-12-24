@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { FileError, readManaged } from "../files.mjs";
+import { attempt, FileError, guardBelow, readManaged } from "../files.mjs";
+import { JsonTextError, parseJsonText } from "../json-text.mjs";
 
 const PREFERENCE_KEYS = [
 	"hard",
@@ -25,19 +26,28 @@ export function localPreferencesPath(homeDir, explicitFile) {
 	return explicitFile || join(homeDir, ".creedify", "preferences.local.json");
 }
 
-// Undefined when there is no such file.
-export function readLocal(ctx, file) {
-	const text = readManaged(ctx, file);
-	if (text === null) return undefined;
+function parse(ctx, file, text) {
 	try {
-		return JSON.parse(text);
-	} catch {
-		// The parser's own message can quote what the file holds.
-		throw new FileError(`${ctx.tilde(file)}: is not valid JSON`);
+		return parseJsonText(text);
+	} catch (error) {
+		if (!(error instanceof JsonTextError)) throw error;
+		throw new FileError(`${ctx.tilde(file)}: ${error.message}`);
 	}
 }
 
-const readOwn = (file) => JSON.parse(readFileSync(file, "utf8"));
+// Undefined when there is no such file.
+export function readLocal(ctx, file) {
+	const text = readManaged(ctx, file);
+	return text === null ? undefined : parse(ctx, file, text);
+}
+
+// One of the clone's own files.
+function readOwn(ctx, file) {
+	const text = attempt(ctx, "read", file, () =>
+		readFileSync(guardBelow(ctx, ctx.repoRoot, file), "utf8"),
+	);
+	return parse(ctx, file, text);
+}
 
 export function normalizePreferences(data = {}) {
 	const preferences = {};
@@ -85,8 +95,8 @@ export function loadLayers(ctx, { localFile, profile, partRules = [] } = {}) {
 		throw new Error(`Unknown selectedProfile: ${name}`);
 	}
 	return mergeLayers([
-		readOwn(join(folder, "base.json")),
-		readOwn(profileFile),
+		readOwn(ctx, join(folder, "base.json")),
+		readOwn(ctx, profileFile),
 		partLayer(partRules),
 		local ?? {},
 	]);

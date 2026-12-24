@@ -316,7 +316,7 @@ test("two parts declaring the same key, hook, list entry or MCP name are refused
 	const two = (a, b) => () => loadMany(definition("a", a), definition("b", b));
 	const keys = (a, b) =>
 		two({ settings: [setting(a)] }, { settings: [setting(b)] });
-	const clash = /already declared by part "a"/;
+	const clash = /already declared in .*\/a\/part\.json, /;
 
 	refused(keys({}, { value: 2 }), "settings[0]", clash);
 	refused(
@@ -358,7 +358,7 @@ test("two parts declaring the same key, hook, list entry or MCP name are refused
 	refused(
 		two({ hooks: [hook()] }, { settings: [setting({ path: ["hooks"] })] }),
 		"settings[0]",
-		/already declared by part "a" .*hooks\[0\]/,
+		/already declared in .*\/a\/part\.json, hooks\[0\]/,
 	);
 
 	const hooks = (a, b) => two({ hooks: [hook(...a)] }, { hooks: [hook(...b)] });
@@ -390,7 +390,7 @@ test("two parts declaring the same key, hook, list entry or MCP name are refused
 	refused(
 		() => load({ mcp: [mcp(), mcp()] }),
 		"mcp[1]",
-		/already declared by part "p"/,
+		/already declared in .*\/p\/part\.json, mcp\[0\]/,
 	);
 	refused(
 		() => load({ skills: [...skill.skills, ...skill.skills] }),
@@ -401,27 +401,28 @@ test("two parts declaring the same key, hook, list entry or MCP name are refused
 test("unknown fields, unknown targets, unknown requires and duplicate ids are refused", () => {
 	const http = { type: "http", url: "https://example.com" };
 	for (const [fields, field] of [
-		[{ extra: 1 }, "extra"],
-		[{ dir: "/x" }, "dir"],
-		[{ needs: [{ command: "c", hint: "h", os: "x" }] }, "needs[0].os"],
-		[{ cli: cli({ upgrade: ["u"] }) }, "cli.upgrade"],
-		[{ skills: [{ from: "corpus", name: "s", as: "t" }] }, "skills[0].as"],
-		[{ skillCommand: { run: ["{target}"], cwd: "." } }, "skillCommand.cwd"],
-		[{ settings: [setting({ mode: "x" })] }, "settings[0].mode"],
-		[{ lists: [list({ value: 1 })] }, "lists[0].value"],
-		[{ hooks: [hook({ target: "claude" })] }, "hooks[0].target"],
+		[{ extra: 1 }, ""],
+		[{ dir: "/x" }, ""],
+		[{ needs: [{ command: "c", hint: "h", os: "x" }] }, "needs[0]"],
+		[{ cli: cli({ upgrade: ["u"] }) }, "cli"],
+		[{ skills: [{ from: "corpus", name: "s", as: "t" }] }, "skills[0]"],
+		[{ skillCommand: { run: ["{target}"], cwd: "." } }, "skillCommand"],
+		[{ settings: [setting({ mode: "x" })] }, "settings[0]"],
+		[{ lists: [list({ value: 1 })] }, "lists[0]"],
+		[{ hooks: [hook({ target: "claude" })] }, "hooks[0]"],
 		[
 			{ hooks: [hook({ hook: { type: "command", command: "c", x: 1 } })] },
-			"hooks[0].hook.x",
+			"hooks[0].hook",
 		],
-		[{ mcp: [mcp({ scope: "user" })] }, "mcp[0].scope"],
-		[{ mcp: [mcp({ entry: { command: "c", url: "u" } })] }, "mcp[0].entry.url"],
-		[
-			{ mcp: [mcp({ entry: { ...http, headers: {} } })] },
-			"mcp[0].entry.headers",
-		],
-		[{ rules: [{ id: "r", category: "c", rule: "r", x: 1 }] }, "rules[0].x"],
-		[{ notes: [{ text: "t", level: 1 }] }, "notes[0].level"],
+		[{ mcp: [mcp({ scope: "user" })] }, "mcp[0]"],
+		[{ mcp: [mcp({ entry: { command: "c", url: "u" } })] }, "mcp[0].entry"],
+		[{ mcp: [mcp({ entry: { ...http, headers: {} } })] }, "mcp[0].entry"],
+		[{ rules: [{ id: "r", category: "c", rule: "r", x: 1 }] }, "rules[0]"],
+		[{ notes: [{ text: "t", level: 1 }] }, "notes[0]"],
+	]) {
+		refused(() => load(fields), field, /unknown field, number \d of \d/);
+	}
+	for (const [fields, field] of [
 		[{ targets: ["claude", "cursor"] }, "targets[1]"],
 		[{ needs: [{ command: "c", hint: "h", target: "x" }] }, "needs[0].target"],
 		[
@@ -430,7 +431,7 @@ test("unknown fields, unknown targets, unknown requires and duplicate ids are re
 		],
 		[
 			{ skillCommand: { run: ["{target}"], targetNames: { x: "y" } } },
-			"skillCommand.targetNames.x",
+			"skillCommand.targetNames[0]",
 		],
 		[{ settings: [setting({ target: "x" })] }, "settings[0].target"],
 		[{ mcp: [mcp({ target: "x" })] }, "mcp[0].target"],
@@ -453,7 +454,11 @@ test("unknown fields, unknown targets, unknown requires and duplicate ids are re
 
 	const same = definition("a");
 	const builtIn = folderOf({ a: same }, ["a"]);
-	refused(() => loadFolder(builtIn, [folderOf({ b: same })]), "id", /"a"/);
+	refused(
+		() => loadFolder(builtIn, [folderOf({ b: same })]),
+		"id",
+		/already used by .*\/a\/part\.json$/,
+	);
 });
 
 test("a value of the wrong shape is refused and its field named", () => {
@@ -484,7 +489,7 @@ test("a value of the wrong shape is refused and its field named", () => {
 		[{ skillCommand: { run: ["tool"] } }, "skillCommand.run"],
 		[
 			{ skillCommand: { run: ["{target}"], targetNames: { codex: "" } } },
-			"skillCommand.targetNames.codex",
+			"skillCommand.targetNames[0]",
 		],
 		[{ settings: {} }, "settings"],
 		[{ settings: [setting({ path: [] })] }, "settings[0].path"],
@@ -518,7 +523,7 @@ test("a value of the wrong shape is refused and its field named", () => {
 		],
 		[
 			{ mcp: [mcp({ entry: { command: "c", env: { A: 1 } } })] },
-			"mcp[0].entry.env.A",
+			"mcp[0].entry.env[0]",
 		],
 		[{ mcp: [mcp({ entry: { type: "sse", url: "u" } })] }, "mcp[0].entry.type"],
 		[
@@ -605,6 +610,68 @@ test("a folder or file that cannot be read as parts is refused", () => {
 			message: new RegExp(`^${join(dir, "a", "part.json")}: `),
 		});
 	}
+});
+
+test("what is wrong with a definition is said by its place, and nothing in it is quoted", () => {
+	const mark = "mark-in-the-file";
+	const key = ["skipDangerousMode", "PermissionPrompt"].join("");
+	const silent = (run, field, problem) => {
+		refused(run, field, problem);
+		assert.throws(run, (error) => !error.message.includes(mark));
+	};
+	for (const [text, place] of [
+		[mark, "line 1, column 1"],
+		[`{"id": "${mark}",}`, "line 1, column 27"],
+		[`{\n\t"id": ${mark}\n}`, "line 2, column 8"],
+		[`{\n\t"id": "a"\n\t"${mark}": 1 }`, "line 3, column 2"],
+		[`{} "${mark}"`, "line 1, column 4"],
+		[`["${mark}`, "line 1, column 2"],
+	]) {
+		const problem = new RegExp(`is not valid JSON at ${place}$`);
+		silent(() => loadFolder(folderOf({ a: text }, ["a"])), "", problem);
+		const dir = folderOf({});
+		writeFile(join(dir, "order.json"), text);
+		silent(() => loadFolder(dir), "", problem);
+	}
+
+	const env = { A: "", [mark]: 1 };
+	const targetNames = { [mark]: "x" };
+	for (const [fields, field, problem] of [
+		[{ [mark]: 1 }, "", /unknown field, number 4 of 4/],
+		[{ needs: [{ command: "c", [mark]: 1, hint: "h" }] }, "needs[0]", /2 of 3/],
+		[{ mcp: [mcp({ entry: { command: "c", env } })] }, "mcp[0].entry.env[1]"],
+		[
+			{ skillCommand: { run: ["{target}"], targetNames } },
+			"skillCommand.targetNames[0]",
+		],
+		[
+			{ skills: [{ from: "corpus", name: `ai-14all-${mark}` }] },
+			"skills[0].name",
+		],
+		[{ skills: [{ from: "part", name: mark }] }, "skills[0].name"],
+		[{ requires: [mark] }, "requires[0]"],
+		[{ targets: [mark] }, "targets[0]"],
+		[{ settings: [setting({ file: `/${mark}` })] }, "settings[0].file"],
+		[
+			{ settings: [setting(), setting({ value: { [mark]: [key] } })] },
+			"settings[1]",
+		],
+		[{ [mark]: key }, ""],
+	]) {
+		silent(() => load(fields), field, problem);
+	}
+
+	// The folders have names of their own, because a path is what a message may show.
+	const misnamed = definition(`${mark}!`);
+	silent(() => loadFolder(folderOf({ a: misnamed }, ["a"])), "id");
+	const one = definition(mark, { settings: [setting()] });
+	const other = { ...one, id: "b" };
+	const builtIn = folderOf({ a: one }, ["a"]);
+	silent(() => loadFolder(builtIn, [folderOf({ b: one })]), "id");
+	silent(() => loadFolder(builtIn, [folderOf({ b: other })]), "settings[0]");
+	silent(() => loadFolder(folderOf({ a: one }, [mark])), "[0]");
+	const loop = definition(mark, { requires: [mark] });
+	silent(() => loadFolder(folderOf({ a: loop }, ["a"])), "requires", /a -> a/);
 });
 
 test("parts that require each other are refused", () => {

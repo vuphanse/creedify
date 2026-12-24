@@ -12,7 +12,13 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { attempt, FileError, homeRelative, mayBeCredential } from "./files.mjs";
+import {
+	attempt,
+	FileError,
+	homeRelative,
+	mayBeCredential,
+	refuseSecondName,
+} from "./files.mjs";
 import { mayHoldCredential } from "./protected.mjs";
 
 // Finder adds it to any folder it shows.
@@ -120,7 +126,8 @@ function skillPlace(ctx, to) {
 	return path;
 }
 
-// The files of a skill to be installed. A link could lead out of the corpus, so none may be in it.
+// The files of a skill to be installed. A link could lead out of the corpus, so none may be in it,
+// and a hard link could be the user's credential file, which only its inode tells.
 function sourceEntries(ctx, from) {
 	return attempt(ctx, "read", from, () => {
 		const refuse = (problem) => {
@@ -128,10 +135,10 @@ function sourceEntries(ctx, from) {
 		};
 		if (!statOf(from)?.isDirectory()) refuse("not a skill folder");
 		const found = entries(from);
-		for (const { rel, stat } of found) {
-			if (!stat.isDirectory() && !stat.isFile()) {
-				refuse(`${rel} is not a plain file or folder`);
-			}
+		for (const { rel, path, stat } of found) {
+			if (stat.isDirectory()) continue;
+			if (!stat.isFile()) refuse(`${rel} is not a plain file or folder`);
+			refuseSecondName(ctx, path);
 		}
 		if (!found.some(({ rel, stat }) => rel === "SKILL.md" && stat.isFile())) {
 			refuse("has no SKILL.md");

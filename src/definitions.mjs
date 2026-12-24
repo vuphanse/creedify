@@ -1,7 +1,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { guardBelow, ProtectedFileError } from "./files.mjs";
 import { matcherKey } from "./json-settings.mjs";
+import { JsonTextError, parseJsonText } from "./json-text.mjs";
 import { holdsMarker } from "./preferences/block.mjs";
 import { foldName, isProtectedPath } from "./protected.mjs";
 import { TARGETS } from "./targets.mjs";
@@ -32,6 +34,8 @@ const FORBIDDEN = ["skipDangerousMode", "PermissionPrompt"]
 	.join("")
 	.toLowerCase();
 
+// Names the file and the place in it. What the file holds is never quoted, neither a value nor a key
+// of its own, because it may turn out to be no definition at all.
 export class DefinitionError extends Error {
 	name = "DefinitionError";
 
@@ -125,9 +129,9 @@ const argv = list(text, { min: 1 });
 const mapOf = (key, item) => (value, at) => {
 	if (!isObject(value)) fail(at, "must be an object");
 	return Object.fromEntries(
-		Object.entries(value).map(([name, inner]) => [
-			key(name, member(at, name)),
-			item(inner, member(at, name)),
+		Object.entries(value).map(([name, inner], i) => [
+			key(name, `${at}[${i}]`),
+			item(inner, `${at}[${i}]`),
 		]),
 	);
 };
@@ -138,8 +142,10 @@ const optional = (check, fallback) => ({ check, fallback });
 
 const record = (fields) => (value, at) => {
 	if (!isObject(value)) fail(at, "must be an object");
-	for (const key of Object.keys(value)) {
-		if (!Object.hasOwn(fields, key)) fail(member(at, key), "unknown field");
+	const keys = Object.keys(value);
+	const unknown = keys.findIndex((key) => !Object.hasOwn(fields, key));
+	if (unknown !== -1) {
+		fail(at, `holds an unknown field, number ${unknown + 1} of ${keys.length}`);
 	}
 	const result = {};
 	for (const [key, field] of Object.entries(fields)) {
@@ -233,7 +239,7 @@ function definitionShape(ctx, targets) {
 	const ownTarget = (value, at) => {
 		oneOf(TARGET_IDS)(value, at);
 		if (!targets.includes(value)) {
-			fail(at, `the part does not apply to ${value}`);
+			fail(at, "the part does not apply to this target");
 		}
 		return value;
 	};
@@ -376,27 +382,38 @@ function definitionShape(ctx, targets) {
 	});
 }
 
-// The field to report, which must not spell the name out: its own key is left off.
-function forbiddenField(value, at = "") {
+function holdsForbidden(value) {
 	const named = (given) => given.toLowerCase().includes(FORBIDDEN);
-	if (typeof value === "string") return named(value) ? at : null;
-	if (value === null || typeof value !== "object") return null;
-	for (const [key, inner] of Object.entries(value)) {
-		if (named(key)) return at;
-		const field = Array.isArray(value) ? `${at}[${key}]` : member(at, key);
-		const found = forbiddenField(inner, field);
-		if (found !== null) return found;
-	}
-	return null;
+	if (typeof value === "string") return named(value);
+	if (value === null || typeof value !== "object") return false;
+	return Object.entries(value).some(
+		([key, inner]) => named(key) || holdsForbidden(inner),
+	);
 }
 
-function readDefinitionFile(file) {
+// Where a definition that names the setting does so: one of the known fields, or an entry of one.
+function forbiddenPlace(raw) {
+	if (!isObject(raw)) return "";
+	const field = PUBLIC_FIELDS.find(
+		(name) => Object.hasOwn(raw, name) && holdsForbidden(raw[name]),
+	);
+	if (!field) return "";
+	const value = raw[field];
+	if (!Array.isArray(value)) return field;
+	return `${field}[${value.findIndex(holdsForbidden)}]`;
+}
+
+// `folder` is the one that the user chose, which holds the file.
+function readDefinitionFile(ctx, folder, file) {
 	try {
-		return JSON.parse(readFileSync(file, "utf8"));
+		return parseJsonText(readFileSync(guardBelow(ctx, folder, file), "utf8"));
 	} catch (error) {
+		if (error instanceof ProtectedFileError) throw error;
 		const problem =
-			error instanceof SyntaxError ? "is not valid JSON" : "cannot be read";
-		throw new DefinitionError(file, "", `${problem}: ${error.message}`);
+			error instanceof JsonTextError
+				? error.message
+				: `cannot be read: ${error.message}`;
+		throw new DefinitionError(file, "", problem);
 	}
 }
 
@@ -413,12 +430,11 @@ const definitionFile = (dir) => join(dir, "part.json");
 
 function loadPart(ctx, dir, source) {
 	const file = definitionFile(dir);
-	const raw = readDefinitionFile(file);
+	const raw = readDefinitionFile(ctx, dirname(dir), file);
 	return checked(file, () => {
-		const forbidden = forbiddenField(raw);
-		if (forbidden !== null) {
+		if (holdsForbidden(raw)) {
 			fail(
-				forbidden,
+				forbiddenPlace(raw),
 				"names the dangerous-mode permission prompt setting, which creedify never writes",
 			);
 		}
@@ -436,7 +452,7 @@ function loadPart(ctx, dir, source) {
 			if (reserved) {
 				fail(
 					`skills[${i}].name`,
-					`part "${part.id}" cannot declare the skill "${name}", because ${reserved}`,
+					`no part may declare this skill, because ${reserved}`,
 				);
 			}
 			const skill = join(dir, "skills", name, "SKILL.md");
@@ -444,7 +460,10 @@ function loadPart(ctx, dir, source) {
 				from === "part" &&
 				!statSync(skill, { throwIfNoEntry: false })?.isFile()
 			) {
-				fail(`skills[${i}].name`, `there is no skills/${name}/SKILL.md`);
+				fail(
+					`skills[${i}].name`,
+					"the part's skills folder has no such skill with a SKILL.md",
+				);
 			}
 			if (part.skills.findIndex((other) => other.name === name) !== i) {
 				fail(`skills[${i}].name`, "is declared twice");
@@ -456,14 +475,14 @@ function loadPart(ctx, dir, source) {
 
 function builtInFolders(ctx) {
 	const file = join(ctx.partsDir, "order.json");
-	const names = readDefinitionFile(file);
+	const names = readDefinitionFile(ctx, ctx.partsDir, file);
 	return checked(file, () => {
 		list(folderName)(names, "");
 		return names.map((name, i) => {
 			const dir = resolve(ctx.partsDir, name);
 			if (names.indexOf(name) !== i) fail(`[${i}]`, "is listed twice");
 			if (!existsSync(definitionFile(dir))) {
-				fail(`[${i}]`, `there is no ${name}/part.json`);
+				fail(`[${i}]`, "there is no such folder with a part.json");
 			}
 			return dir;
 		});
@@ -554,7 +573,7 @@ function refuseDuplicates(parts) {
 				throw new DefinitionError(
 					definitionFile(part.dir),
 					claim.field,
-					`already declared by part "${earlier.part.id}" (${definitionFile(earlier.part.dir)}, ${earlier.field})`,
+					`already declared in ${definitionFile(earlier.part.dir)}, ${earlier.field}`,
 				);
 			}
 			claimed.push({ ...claim, part });
@@ -570,7 +589,7 @@ function checkRequires(parts) {
 			throw new DefinitionError(
 				definitionFile(part.dir),
 				"id",
-				`"${part.id}" is already used by ${definitionFile(first.dir)}`,
+				`already used by ${definitionFile(first.dir)}`,
 			);
 		}
 		byId.set(part.id, part);
@@ -583,7 +602,7 @@ function checkRequires(parts) {
 			throw new DefinitionError(
 				definitionFile(part.dir),
 				"requires",
-				`parts require each other: ${cycle.map((p) => p.id).join(" -> ")}`,
+				`the parts in these folders require each other: ${cycle.map(({ dir }) => basename(dir)).join(" -> ")}`,
 			);
 		}
 		part.requires.forEach((id, i) => {
@@ -592,7 +611,7 @@ function checkRequires(parts) {
 				throw new DefinitionError(
 					definitionFile(part.dir),
 					`requires[${i}]`,
-					`there is no part "${id}"`,
+					"there is no part with this id",
 				);
 			}
 			visit(next, [...chain, part]);

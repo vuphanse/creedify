@@ -7,6 +7,7 @@ import fs, {
 	readdirSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -450,6 +451,24 @@ test("a second name of the lock left by a killed run does not change it", async 
 		LockError,
 	);
 	assert.equal(s.read(LOCK), String(process.ppid));
+});
+
+test("a lock or guard that is a link to nowhere is not waited for", async () => {
+	const { s, ctx } = box();
+	await withLock(ctx, () => {});
+	symlinkSync(s.path("nowhere"), s.path(LOCK));
+	let ran = false;
+	await withLock(ctx, () => (ran = true));
+	assert.ok(ran);
+	assert.ok(!s.exists("nowhere"));
+
+	s.write(LOCK, String(deadPid()));
+	symlinkSync(s.path("nowhere"), s.path(GUARD));
+	await assert.rejects(
+		withLock(ctx, () => assert.fail("ran")),
+		(error) =>
+			error instanceof LockError && error.message.includes(`~/${GUARD}`),
+	);
 });
 
 test("the lock is released when the work fails, and only by its holder", async () => {

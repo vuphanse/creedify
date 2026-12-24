@@ -57,9 +57,8 @@ for (const [name, why] of Object.entries(NAMES)) {
 				const run = await runWith(s, folder);
 				assert.equal(run.code, 1, run.out);
 				assert.match(run.out, /my-extra\/part\.json: skills\[0\]\.name: /);
-				assert.ok(run.out.includes(`part "my-extra"`), run.out);
-				assert.ok(run.out.includes(`"${spelled}"`), run.out);
 				assert.match(run.out, why);
+				assert.ok(!run.out.includes(spelled), run.out);
 				assert.deepEqual(s.snapshot(), before);
 			}
 		}

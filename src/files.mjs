@@ -194,35 +194,55 @@ function sameAsCredential(ctx, path, except) {
 	);
 }
 
-// `except` is the one protected file, from home, that may be opened by its own name.
-function pathBehind(ctx, path, except) {
+const NEVER = "creedify never reads or writes";
+
+// Throws when `path` is a credential file under another name, whatever that name says. `given` is
+// what the message calls it.
+export function refuseSecondName(ctx, path, { given = path, except } = {}) {
+	const credential = sameAsCredential(ctx, path, except);
+	if (!credential) return;
+	throw new ProtectedFileError(
+		`${shown(ctx, given)} is the same file as ~/${credential}, which ${NEVER}`,
+	);
+}
+
+// `except` is the one protected file, from home, that may be opened by its own name. `below` is a
+// folder that the user chose, whose own path does not count.
+function pathBehind(ctx, path, { except, below } = {}) {
 	const given = resolve(path);
 	const refuse = (problem) => {
 		throw new ProtectedFileError(`${shown(ctx, given)} ${problem}`);
 	};
-	const never = "creedify never reads or writes";
 	const isExcepted = (path) =>
 		except !== undefined && underHome(ctx, path) === except;
-	const isProtected = (path) => isProtectedPath(ctx, path) && !isExcepted(path);
-	if (isProtected(given)) refuse(`is a file that ${never}`);
+	const isProtected = (path) =>
+		isProtectedPath(ctx, path, below) && !isExcepted(path);
+	if (isProtected(given)) refuse(`is a file that ${NEVER}`);
 	// A link may be named for what it holds and still lead on to an ordinary name.
 	const check = (path) => {
 		if (isProtected(path)) {
-			refuse(`leads to ${shown(ctx, path)}, a file that ${never}`);
+			refuse(`leads to ${shown(ctx, path)}, a file that ${NEVER}`);
 		}
 	};
+	// Links on the way to the chosen folder are part of the user's choice.
+	const start = below
+		? join(realPath(below), relative(resolve(below), given))
+		: given;
 	return attempt(ctx, "follow", given, () => {
-		const real = follow(ctx, given, check);
+		const real = follow(ctx, start, check);
 		check(real);
-		const credential = sameAsCredential(ctx, real, except);
-		if (credential)
-			refuse(`is the same file as ~/${credential}, which ${never}`);
+		refuseSecondName(ctx, real, { given, except });
 		return real;
 	});
 }
 
 // Gives the path that `path` leads to. Nothing is opened to decide.
 export const guardPath = (ctx, path) => pathBehind(ctx, path);
+
+// The same for a file in `folder`, the clone or a folder that the user named. It may stand
+// anywhere, so names count only below it, and in full once a link leads out of it.
+export const guardBelow = (ctx, folder, path) =>
+	pathBehind(ctx, path, { below: folder });
 
 export const readManaged = (ctx, path) =>
 	readText(ctx, path, guardPath(ctx, path));
@@ -231,7 +251,7 @@ export const readManaged = (ctx, path) =>
 // read of the protected files, and may be a link to an ordinary file but to no other protected one.
 export function readClaudeFile(ctx) {
 	const path = join(ctx.home, CLAUDE_FILE);
-	return readText(ctx, path, pathBehind(ctx, path, CLAUDE_FILE));
+	return readText(ctx, path, pathBehind(ctx, path, { except: CLAUDE_FILE }));
 }
 
 function readText(ctx, path, real) {

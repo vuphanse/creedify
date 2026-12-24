@@ -97,19 +97,24 @@ export function mayHoldCredential(parts, { link }) {
 
 // Whether an absolute path names a file that creedify never reads or writes.
 // Links are not followed here: a caller that opens the file passes where the path leads.
-export function isProtectedPath(ctx, path) {
+// `below` is a folder that the user chose for such files, wherever it stands.
+export function isProtectedPath(ctx, path, below) {
 	const names = foldedNames(path);
-	// A resolved path leads through the real home, which may differ from the one given.
-	const home = [ctx.home, realPath(ctx.home)]
-		.map(foldedNames)
-		.find((folders) => folders.every((folder, i) => folder === names[i]));
-	// The folders that lead to home say nothing about the files in it.
-	const folders = names.slice(home?.length ?? 0);
+	// How many names lead to `folder`, when the path does. A resolved path leads through the real
+	// folder, which may differ from the one given.
+	const depthOf = (folder) =>
+		[folder, realPath(folder)]
+			.map(foldedNames)
+			.find((folders) => folders.every((name, i) => name === names[i]))?.length;
+	const home = depthOf(ctx.home);
+	// The folders that lead there say nothing about the files in it.
+	const start = (below && depthOf(below)) ?? home ?? 0;
+	const folders = names.slice(start);
 	const name = folders.pop() ?? "";
 	return (
 		isCredentialName(name) ||
 		hasProtectedWord(name) ||
 		folders.includes(PROTECTED_FOLDER) ||
-		(home !== undefined && !folders.length && name === CLAUDE_FILE)
+		(names.length - 1 === home && name === CLAUDE_FILE)
 	);
 }

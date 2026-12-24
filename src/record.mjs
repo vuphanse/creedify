@@ -1,6 +1,7 @@
 import {
 	existsSync,
 	linkSync,
+	lstatSync,
 	readFileSync,
 	rmSync,
 	unlinkSync,
@@ -14,6 +15,7 @@ import {
 	guardPath,
 	makeOwnFolder,
 	ownFolder,
+	ProtectedFileError,
 	replaceFile,
 	utf8Text,
 } from "./files.mjs";
@@ -294,27 +296,45 @@ function create(path, { removes = false } = {}) {
 	}
 }
 
-function release(path) {
-	if (parseLock(readOptional(path)).holder === process.pid) unlinkSync(path);
+// Throws for a name that leads to a credential file, which nobody may open, nor take for a lock.
+function readLock(ctx, path) {
+	guardPath(ctx, path);
+	return readOptional(path);
 }
+
+function release(ctx, path) {
+	try {
+		const { holder } = parseLock(readLock(ctx, path));
+		if (holder === process.pid) unlinkSync(path);
+	} catch (error) {
+		// Whatever is there by now, it is not this run's lock.
+		if (!(error instanceof ProtectedFileError)) throw error;
+	}
+}
+
+const isLink = (path) =>
+	lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
 
 // "gone" covers a file that changed while it was being judged: a holder may have released it and
 // exited in between. A process that was found gone cannot touch it again, so "stale" stays true.
-function judge(path) {
-	const bytes = readOptional(path);
-	if (bytes === null) return { state: "gone" };
+function judge(ctx, path) {
+	const bytes = readLock(ctx, path);
+	// No run makes a link, and one that leads nowhere would be found gone for ever.
+	if (bytes === null) return { state: isLink(path) ? "stale" : "gone" };
 	const { holder, removes } = parseLock(bytes);
 	if (holder !== null && isAlive(holder)) {
 		return { state: "alive", holder, removes };
 	}
-	const same = readOptional(path)?.equals(bytes) ?? false;
+	const same = readLock(ctx, path)?.equals(bytes) ?? false;
 	return { state: same ? "stale" : "gone" };
 }
 
 // Whether a run that removes something holds the lock now.
-export const isRemoving = (ctx) =>
-	attempt(ctx, "read", lockPath(ctx), () => judge(lockPath(ctx))).removes ===
-	true;
+export function isRemoving(ctx) {
+	const path = lockPath(ctx);
+	const found = attempt(ctx, "read", path, () => judge(ctx, path));
+	return found.state === "alive" && found.removes;
+}
 
 function refuseIfAlive({ state, holder, removes }, shownPath) {
 	if (state !== "alive") return;
@@ -330,12 +350,12 @@ function takeLock(ctx, removes) {
 	const path = lockPath(ctx);
 	const guard = `${path}.takeover`;
 	while (!create(path, { removes })) {
-		const found = judge(path);
+		const found = judge(ctx, path);
 		refuseIfAlive(found, ctx.tilde(path));
 		if (found.state === "gone") continue;
 		// Only the guard's holder removes a stale lock, or two runs could each remove the other's new one.
 		if (!create(guard)) {
-			const other = judge(guard);
+			const other = judge(ctx, guard);
 			refuseIfAlive(other, ctx.tilde(guard));
 			if (other.state === "stale") {
 				throw new LockError(
@@ -345,15 +365,15 @@ function takeLock(ctx, removes) {
 			continue;
 		}
 		try {
-			if (judge(path).state === "stale") rmSync(path, { force: true });
+			if (judge(ctx, path).state === "stale") rmSync(path, { force: true });
 		} finally {
-			release(guard);
+			release(ctx, guard);
 		}
 	}
-	const withdraw = onProcessEnd(() => release(path));
+	const withdraw = onProcessEnd(() => release(ctx, path));
 	return () => {
 		withdraw();
-		release(path);
+		release(ctx, path);
 	};
 }
 
