@@ -52,21 +52,35 @@ ship.
    	name=${pair%%:*} dir="$HOME/${pair#*:}"
    	[ -d "$dir" ] || continue
    	ls -1 "$dir" >~/creedify-check/$name.list
-   	(cd "$dir" && find -L . -type f ! -name .DS_Store -exec shasum -a 256 {} + | sort -k 2) >~/creedify-check/$name.sums
+   	(cd "$dir" && find -L . -type f ! -name .DS_Store -exec cksum {} + | sort -k 3) >~/creedify-check/$name.sums
    done
+   ls -l ~/creedify-check
    ```
 
-   Expected: `ls ~/creedify-check` shows a `.list` and a `.sums` file for each agent that has a skills folder.
+   Expected: a `.list` and a `.sums` file for each agent that has a skills folder. No `.sums` file of a folder that holds
+   skills is empty; step 5 would have nothing to compare.
 
-2. Give Claude Code an MCP entry that differs from creedify's, for step 9. If you already have an entry named
-   `ai-cortex`, skip the first command.
+2. Give Claude Code an MCP entry that differs from creedify's, for step 9. See what is there:
+
+   ```sh
+   claude mcp get ai-cortex
+   ```
+
+   If it shows an entry with the command `ai-cortex`, the argument `mcp` and no environment, that is the same as
+   creedify's. Remove it:
+
+   ```sh
+   claude mcp remove -s user ai-cortex
+   ```
+
+   If it shows a different entry, that one serves: keep the output and go on to step 3. Otherwise add the test entry:
 
    ```sh
    claude mcp add-json -s user ai-cortex '{"command":"ai-cortex","args":["mcp"],"env":{"CREEDIFY_CHECK":"1"}}'
    claude mcp get ai-cortex
    ```
 
-   Expected: the second command shows the entry. Keep its output.
+   Expected: the last command shows an entry that differs from creedify's. Keep its output.
 
 ### The run
 
@@ -98,7 +112,7 @@ ship.
    	name=${pair%%:*} dir="$HOME/${pair#*:}"
    	[ -f ~/creedify-check/$name.sums ] || continue
    	echo "== $name"
-   	(cd "$dir" && find -L . -type f ! -name .DS_Store -exec shasum -a 256 {} + | sort -k 2) |
+   	(cd "$dir" && find -L . -type f ! -name .DS_Store -exec cksum {} + | sort -k 3) |
    		diff ~/creedify-check/$name.sums -
    done
    ```
@@ -131,7 +145,8 @@ ship.
    Then start a new Antigravity session in that project and ask it to quote its session-start text.
 
    Expected: the text holds the "RULE:" paragraph, which needs `node`, and the project's workflow rules, which need
-   `ai-cortex`.
+   `ai-cortex`. If no project of yours has workflow rules, use any project, check only the "RULE:" paragraph and note
+   that the `ai-cortex` half was not checked.
 
 9. Take the `ai-cortex` part out again and look at the MCP entry. Stay outside a Claude Code session.
 
@@ -141,6 +156,13 @@ ship.
    ```
 
    Expected: the preview says it puts your MCP server back, and the second command shows the entry you saved in step 2.
+
+   If that is the test entry, delete it:
+
+   ```sh
+   claude mcp remove -s user ai-cortex
+   ```
+
    To install the part again, run `./install.sh` and tick `ai-cortex`.
 
 ### A version manager

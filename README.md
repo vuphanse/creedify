@@ -6,11 +6,11 @@ want.
 
 It works on your agents' own files:
 
-| Agent       | What creedify can change                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------ |
-| Claude Code | `~/.claude/skills/`, `~/.claude/CLAUDE.md`, `~/.claude/settings.json`, MCP entries in `~/.claude.json` |
-| Codex       | `~/.codex/skills/`, `~/.codex/AGENTS.md`, `~/.codex/config.toml`                                       |
-| Antigravity | `~/.gemini/config/skills/`, `~/.gemini/AGENTS.md`, `hooks.json` and `mcp_config.json` there            |
+| Agent       | What creedify can change                                                                                             |
+| ----------- | -------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `~/.claude/skills/`, `~/.claude/CLAUDE.md`, `~/.claude/settings.json`, MCP entries in `~/.claude.json`               |
+| Codex       | `~/.codex/skills/`, `~/.codex/AGENTS.md`, `~/.codex/config.toml`                                                     |
+| Antigravity | `~/.gemini/config/skills/`, `~/.gemini/AGENTS.md`, `~/.gemini/config/hooks.json`, `~/.gemini/config/mcp_config.json` |
 
 - You see every change before it is made, and nothing is changed until you say yes.
 - Settings are merged, not replaced. Where you already have a different value, you are asked, or yours is left as it is.
@@ -33,8 +33,8 @@ No `npm install` is needed. Keep the clone: it is what you run again to update o
 
 1. Two lists appear: agents, then parts. Everything is ticked the first time. Arrows move, space ticks, enter accepts.
 2. If a ticked part needs a command line tool that is missing or too old, you are asked before it is installed.
-3. Where something of yours differs from creedify's, you are asked which to keep. Two things are left as they are without
-   a question; see [How your files are changed](#how-your-files-are-changed).
+3. Where something of yours differs from creedify's, you are asked which to keep. Some things are left as they are
+   without a question; see [How your files are changed](#how-your-files-are-changed).
 4. A preview lists each file, key, skill and command. Answer `y` to apply it. Ctrl+C stops without applying. One thing
    it cannot list: the skills that come with a tool installed by this same run.
 5. A report says what was done, what was skipped and why.
@@ -80,6 +80,10 @@ under your home folder.
 If you had your own Claude Code MCP entry under a name creedify used, run `remove` in an ordinary terminal, outside a
 Claude Code session. Claude Code refuses to take the entry back from inside one.
 
+If Claude Code is no longer on the machine, `remove` cannot take its MCP entry out, because creedify never edits
+`~/.claude.json` itself. The report names the entry. Delete it from `mcpServers` in that file by hand, or put your own
+earlier entry back where the report says so, and run `remove` again.
+
 If another installed part requires the one you name, `remove` stops and tells you which to name with it.
 
 ## The six parts
@@ -93,12 +97,14 @@ If another installed part requires the one you name, `remove` stops and tells yo
 | `phingoo`        | Phingoo (desktop app skills)        | Two skills for the Phingoo app                                            | nothing to install; to use them, the app           |
 | `working-setup`  | The author's working setup          | The author's rules, a `personal-preferences` skill and the settings below | nothing                                            |
 
-A part whose command or command line tool is missing is skipped whole and the report says what is missing. The Phingoo
-app, from phingoo.app, is not checked: the two skills are installed without it, so untick the part if you do not use the
-app. creedify does not install Node, Bun or desktop apps, does not sign you in, and does not touch the superpowers plugin.
+A part is skipped whole when a command it needs is missing, or when its command line tool is missing or too old and you
+do not let creedify install it. The report says what is missing. The Phingoo app, from phingoo.app, is not checked: the
+two skills are installed without it, so untick the part if you do not use the app. creedify does not install Node, Bun or
+desktop apps, does not sign you in, and does not touch the superpowers plugin.
 
-**ai-cortex** adds five hooks to `~/.claude/settings.json` (two at session start, one before edits, one before compaction
-and one at session end) and sets `autoMemoryEnabled` to `false`, because ai-cortex does that job.
+**ai-cortex** adds five hooks to `~/.claude/settings.json`: two at session start, one before edits, and one each before
+compaction and at session end, which capture the session's history for ai-cortex. It also sets `autoMemoryEnabled` to
+`false`, because ai-cortex does that job.
 
 **working-setup** is one person's way of working. Read `preferences/profiles/personal.json` first: it is what your agents
 will be told. The rules go into a marked block in each agent's instruction file; text outside the block is not touched.
@@ -117,6 +123,8 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
 `Nothing to change.`
 
 - The lists tick what is installed, what you chose earlier and is not finished, and parts that are new.
+- Every ticked part goes on every ticked agent. A plain run, `--yes` included, therefore also spreads a part that you gave
+  to one agent with `--parts` and `--targets`. To keep it on that agent alone, name both again.
 - Unticking a part or an agent removes it. The preview shows the removal.
 - What creedify installed and you left alone is updated without a question, and what a part no longer contains is
   removed, `--yes` included.
@@ -158,9 +166,10 @@ With `--yes`, a skill folder or value of yours that differs is kept, a part whos
 (add `--install-clis` to allow the install), nothing is unticked, and the report names each thing it left. Without a
 terminal, `--yes` is required.
 
-`--yes` also accepts the ticks the lists would start with. Without `--parts`, a first run, or the first run after you
-removed everything, therefore installs all six parts for every agent found, the author's rules and settings included (a
-part whose tool is missing is still skipped). Name the parts you want:
+`--yes` also accepts the ticks the lists would start with. Without `--parts`, a first run, or the first run after
+`./install.sh remove` took out everything, therefore installs all six parts for every agent found, the author's rules and
+settings included (a part whose tool is missing is still skipped). If you unticked everything instead, creedify remembers
+that, and `--yes` ends with "no part is ticked" and exit code 1. Name the parts you want:
 
 ```sh
 ./install.sh --parts general-skills --targets claude --yes
@@ -169,9 +178,12 @@ part whose tool is missing is still skipped). Name the parts you want:
 | Exit code | Meaning                                                                                        |
 | --------- | ---------------------------------------------------------------------------------------------- |
 | 0         | Done. Skipped items count as done.                                                             |
-| 1         | Something failed (other parts are still applied), nothing was ticked, or no agent was found    |
+| 1         | Something failed, nothing was ticked, or no agent was found                                    |
 | 2         | Wrong usage: an unknown flag or id, an agent that is not set up, or no terminal and no `--yes` |
 | 130       | Stopped with Ctrl+C                                                                            |
+
+When one part fails, the others are still applied. When the skills cannot be fetched, a part definition is wrong or
+another creedify run is making its changes, nothing is applied.
 
 `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are ignored, with a warning: creedify works on `~/.claude` and `~/.codex`.
 
@@ -180,11 +192,14 @@ part whose tool is missing is still skipped). Name the parts you want:
 - Only the keys, list entries, hooks and MCP entries that a ticked part declares are added or changed.
 - A different value of yours brings a question: keep yours or take creedify's. A differing MCP entry, or a hook that
   creedify installed and you changed, is asked about in the same way.
-- Two things of yours are left as they are without a question, and the run names them: a hook of your own with the same
-  command as one of creedify's, in the same place, and a Claude Code MCP entry with fields that `claude mcp add-json`
-  cannot store. Change them by hand if you want creedify's.
+- These are left as they are without a question, and the run names them:
+  - a hook of your own with the same command as one of creedify's, in the same place, and a Claude Code MCP entry with
+    fields that `claude mcp add-json` cannot store; change them by hand if you want creedify's;
+  - a skill folder in which you keep a credential file; move the file or the folder away to get creedify's copy;
+  - a folder with the name of a skill that comes with a tool installed by this same run; the next run asks about it.
 - Hooks and permission rules are added to your lists. Nothing is reordered, dropped or added twice.
-- Comments and unrelated tables in `config.toml` are kept.
+- Comments and unrelated tables in `config.toml` are kept. Only the comments inside a value or MCP table that creedify
+  replaces are gone, until `remove` brings them back.
 - Before a file is changed, or a skill folder replaced or removed, it is copied to `~/.creedify/backups/<timestamp>/`.
 - `~/.claude.json` holds account data, so it is never copied. creedify reads only the MCP entry it is about to write,
   records what was there and changes it with `claude mcp`.
@@ -193,10 +208,9 @@ creedify stops a part, and says why, rather than change:
 
 - a settings file that is not valid JSON or TOML, is not UTF-8, or holds the same JSON key twice or a number that cannot
   be written back exactly;
-- a TOML key that sits inside an inline table or an array of tables;
+- a TOML key that sits inside an inline table, an array of tables or a table set by dotted keys
+  (`features.web_search = true`);
 - a credential file, or a link that leads to one.
-
-A skill folder in which you keep a credential file is not replaced. Move the file or the folder away first.
 
 ## What `~/.creedify` holds
 
@@ -210,15 +224,17 @@ A skill folder in which you keep a credential file is not replaced. Move the fil
   local-docs/              where the author's rules tell agents to write specs and plans
 ```
 
-`state.json` and `backups/` can hold tokens from MCP entries you had. Only your user can read them. Removing everything
-also deletes `state.json`, `cache/` and the link.
+`state.json` can hold tokens from MCP entries you had. `backups/` holds whole files, so also any token you keep in
+`config.toml` or under `env` in `settings.json`. Only your user can read them. When `./install.sh remove` has taken out
+everything, it also deletes `state.json`, `cache/` and the link; unticking everything keeps them.
 
 creedify never deletes the backups. `remove` needs them: a skill folder of yours that creedify replaced is put back from
-there, and if its backup is gone, `remove` deletes creedify's copy and yours is lost. Delete backups only after removing,
-or once you no longer want the old folders.
+there, and if its backup is gone, `remove` deletes creedify's copy and yours is lost. If you edited creedify's copy,
+`remove` leaves it, and your original is only in the backups, at the path the report names. Delete backups only once your
+folders are back, or when you no longer want the old ones.
 
-If something that is not creedify's link is already at `~/.creedify/repo`, it is left alone, and the memorize command and
-the Antigravity hook do not work.
+If something that is not a link is already at `~/.creedify/repo`, it is left alone, and the memorize command and the
+Antigravity hook do not work. A link there is replaced.
 
 ## Antigravity
 
@@ -244,7 +260,8 @@ node ~/.creedify/repo/scripts/memorize-preference.mjs \
 ```
 
 It updates only blocks that are installed. It does not overwrite a block you edited or put back one you deleted; run
-`./install.sh` to settle that.
+`./install.sh` to settle that. While another creedify run is making its changes it waits up to five seconds, and then
+says that nothing was saved.
 
 There are two profiles in `preferences/profiles/`. The installer always uses `personal`. `minimal` holds a single rule
 and is for the standalone `scripts/render-preferences.mjs` and the tests.
@@ -263,27 +280,30 @@ every such folder directly inside `<dir>`. creedify's own are in `parts/`.
 A part can run commands on your machine, some of them even in a dry run (the version command and `skillCommand`). Load
 only folders you trust.
 
-| Field          | Required | What it is                                                                                             |
-| -------------- | -------- | ------------------------------------------------------------------------------------------------------ |
-| `id`           | yes      | `a-z`, `0-9` and hyphens, unique                                                                       |
-| `label`        | yes      | The checkbox label                                                                                     |
-| `description`  | yes      | Shown after the label                                                                                  |
-| `recommended`  | no       | `true` marks the checkbox "(recommended)"                                                              |
-| `targets`      | no       | Agents it applies to; all three by default                                                             |
-| `requires`     | no       | Ids of parts that are ticked with it                                                                   |
-| `needs`        | no       | Commands that must exist: `command`, `hint`, and `target` to need it for one agent only                |
-| `cli`          | no       | `command`, `package`, and `version`, `install`, `uninstall` as argument lists; `minVersion` like 1.2.3 |
-| `skills`       | no       | `from` (`corpus` for ai-skills, `part` for `skills/<name>/`), `name`, `targets`                        |
-| `skillCommand` | no       | `run`, a command that writes skills under `HOME` and holds `{target}`; `targetNames` renames agents    |
-| `settings`     | no       | `target`, `file` (`.json` or `.toml`), `path` (list of keys), `value`                                  |
-| `lists`        | no       | `target`, `file` (`.json`), `path`, `add` (entries)                                                    |
-| `hooks`        | no       | Claude Code hooks: `event`, `matcher`, `hook` (`type`, `command`, `timeout`, `async`, `statusMessage`) |
-| `mcp`          | no       | `target`, `name`, `entry`: `command`, `args`, `env`, or `type` `"http"` and `url`                      |
-| `rules`        | no       | `id`, `category`, `rule`, and optionally `scope`, `appliesWhen`, `source`, `createdAt`, `updatedAt`    |
-| `notes`        | no       | `text`, and optionally `target`; shown in the preview when the part changes something                  |
+| Field          | Required | What it is                                                                                                                                                                                                              |
+| -------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`           | yes      | `a-z`, `0-9` and hyphens, unique                                                                                                                                                                                        |
+| `label`        | yes      | The checkbox label                                                                                                                                                                                                      |
+| `description`  | yes      | Shown after the label                                                                                                                                                                                                   |
+| `recommended`  | no       | `true` marks the checkbox "(recommended)"                                                                                                                                                                               |
+| `targets`      | no       | Agents it applies to; all three by default                                                                                                                                                                              |
+| `requires`     | no       | Ids of parts that are ticked with it                                                                                                                                                                                    |
+| `needs`        | no       | Commands that must exist: `command`, `hint`, and `target` to need it for one agent only                                                                                                                                 |
+| `cli`          | no       | `command`, `package`, and `version`, `install`, `uninstall` as argument lists; optionally `minVersion` like 1.2.3                                                                                                       |
+| `skills`       | no       | `from` (`corpus` for ai-skills, `part` for `skills/<name>/`), `name`, and optionally `targets`                                                                                                                          |
+| `skillCommand` | no       | `run`, a command that holds `{target}` and writes to that agent's folder under `HOME`: `.claude/skills/<name>/SKILL.md`, `.codex/skills/…` or `.gemini/config/skills/…`; optionally `targetNames`, which renames agents |
+| `settings`     | no       | `target`, `file` (`.json` or `.toml`), `path` (list of keys), `value`                                                                                                                                                   |
+| `lists`        | no       | `target`, `file` (`.json`), `path`, `add` (entries)                                                                                                                                                                     |
+| `hooks`        | no       | Claude Code hooks: `event`, `hook` (`type`, always `command`, and `command`; optionally `timeout`, `async`, `statusMessage`), and optionally `matcher`                                                                  |
+| `mcp`          | no       | `target`, `name`, `entry`: `command` and optionally `args` and `env`, or `type` `"http"` and `url`                                                                                                                      |
+| `rules`        | no       | `id`, `category`, `rule`, and optionally `scope`, `appliesWhen`, `source`, `createdAt`, `updatedAt`                                                                                                                     |
+| `notes`        | no       | `text`, and optionally `target`; shown in the preview when the part changes something                                                                                                                                   |
 
 Rules for a definition:
 
+- A field that is not listed above stops the run.
+- A value for a `.toml` file is a string, a boolean, a whole number or a list of strings.
+- An MCP `name` holds only letters, digits, `_` and hyphens.
 - Paths to files are written `~/…` and stay inside the home folder.
 - It may not name `~/.claude.json` or a credential file: `auth.json`, `.credentials.json`, SSH keys, `.env`, `.npmrc`,
   `.netrc`, key files, anything in a `secrets` folder or with `credential`, `oauth`, `secret` or `token` in its name.
