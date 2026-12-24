@@ -12,8 +12,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { mayHoldCredential } from "./definitions.mjs";
 import { attempt, FileError, homeRelative, mayBeCredential } from "./files.mjs";
+import { mayHoldCredential } from "./protected.mjs";
 
 // Finder adds it to any folder it shows.
 const IGNORED = ".DS_Store";

@@ -12,11 +12,11 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import { test } from "node:test";
 import {
 	DefinitionError,
-	isProtectedPath,
 	loadParts,
 	PUBLIC_FIELDS,
 } from "../src/definitions.mjs";
 import { BEGIN } from "../src/preferences/block.mjs";
+import { isProtectedPath } from "../src/protected.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
 import { repoFilePath } from "./helpers/test-paths.mjs";
 

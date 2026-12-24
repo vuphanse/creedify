@@ -36,7 +36,7 @@ import {
 	CREDENTIAL_FILES,
 	isProtectedPath,
 	mayHoldCredential,
-} from "./definitions.mjs";
+} from "./protected.mjs";
 
 // Folders whose new files may come to hold a token.
 const PRIVATE_FOLDERS = [".claude", ".codex", ".creedify"];
