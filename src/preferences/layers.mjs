@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { FileError, readManaged } from "../files.mjs";
 
 const PREFERENCE_KEYS = [
 	"hard",
@@ -24,9 +25,19 @@ export function localPreferencesPath(homeDir, explicitFile) {
 	return explicitFile || join(homeDir, ".creedify", "preferences.local.json");
 }
 
-export function readJson(file) {
-	return JSON.parse(readFileSync(file, "utf8"));
+// Undefined when there is no such file.
+export function readLocal(ctx, file) {
+	const text = readManaged(ctx, file);
+	if (text === null) return undefined;
+	try {
+		return JSON.parse(text);
+	} catch {
+		// The parser's own message can quote what the file holds.
+		throw new FileError(`${ctx.tilde(file)}: is not valid JSON`);
+	}
 }
+
+const readOwn = (file) => JSON.parse(readFileSync(file, "utf8"));
 
 export function normalizePreferences(data = {}) {
 	const preferences = {};
@@ -64,18 +75,18 @@ function partLayer(rules) {
 	};
 }
 
-export function loadLayers({ repoRoot, localFile, profile, partRules = [] }) {
-	const folder = join(repoRoot, "preferences");
-	const local =
-		localFile && existsSync(localFile) ? readJson(localFile) : undefined;
+export function loadLayers(ctx, { localFile, profile, partRules = [] } = {}) {
+	const folder = join(ctx.repoRoot, "preferences");
+	const local = localFile && readLocal(ctx, localFile);
 	const name = profile ?? local?.selectedProfile ?? "personal";
 	const profileFile = join(folder, "profiles", `${name}.json`);
-	if (!existsSync(profileFile)) {
+	// The user writes the name, and a path would lead out of the folder.
+	if (basename(`${name}`) !== name || !existsSync(profileFile)) {
 		throw new Error(`Unknown selectedProfile: ${name}`);
 	}
 	return mergeLayers([
-		readJson(join(folder, "base.json")),
-		readJson(profileFile),
+		readOwn(join(folder, "base.json")),
+		readOwn(profileFile),
 		partLayer(partRules),
 		local ?? {},
 	]);

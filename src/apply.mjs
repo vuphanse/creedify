@@ -1,5 +1,5 @@
 // Makes the changes of a settled plan. Each is recorded before it is made and marked after.
-import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { symlinkSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { applyRemoval } from "./apply-removal.mjs";
 import {
@@ -12,6 +12,7 @@ import {
 import { stageBundle } from "./bundle.mjs";
 import {
 	createBackup,
+	FileError,
 	homeRelative,
 	makeOwnFolder,
 	readManaged,
@@ -54,13 +55,12 @@ const WRITES = {
 		return writeEntry(ctx, io, item.target, item.location, item.value);
 	},
 	import({ ctx }, { at }) {
+		const text = readManaged(ctx, at.from);
+		if (text === null) throw new FileError(`${ctx.tilde(at.from)} is gone`);
 		makeOwnFolder(ctx);
 		// Never over a file that has appeared since the preview.
 		attempt(ctx, "write", at.path, () =>
-			writeFileSync(at.path, readFileSync(at.from), {
-				mode: 0o600,
-				flag: "wx",
-			}),
+			writeFileSync(at.path, text, { mode: 0o600, flag: "wx" }),
 		);
 	},
 	link({ ctx, store }, { at }) {

@@ -331,7 +331,7 @@ test("memorize that saves nothing says so and lets go of the lock", async () => 
 	assert.equal((await add()).status, 0);
 	for (const [text, problem] of [
 		[s.read(LOCAL), /already exists: dup/],
-		["{", /preferences\.local\.json is not valid JSON/],
+		["{", /preferences\.local\.json: is not valid JSON/],
 	]) {
 		s.write(LOCAL, text);
 		const again = await add();

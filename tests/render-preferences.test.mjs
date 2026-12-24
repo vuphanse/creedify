@@ -196,7 +196,7 @@ test("renderer honours the minimal profile", () => {
 });
 
 test("rendered body stays under Antigravity's 24,000-byte limit", () => {
-	const data = loadLayers({ repoRoot });
+	const data = loadLayers({ home: "/nowhere", repoRoot });
 	const { text } = writeBlock(null, renderBody(data));
 
 	assert.ok(text.includes("### Conditional"));
@@ -216,7 +216,10 @@ test("layers apply in order: base, profile, part rules, local file", () => {
 	];
 	const localFile = join(home, ".creedify", "preferences.local.json");
 
-	const { preferences } = loadLayers({ repoRoot, localFile, partRules });
+	const { preferences } = loadLayers(
+		{ home, repoRoot },
+		{ localFile, partRules },
+	);
 	const text = (id) => preferences.hard.find((r) => r.id === id).rule;
 
 	assert.equal(text("ask-when-unsure"), "Local wins.");
@@ -230,7 +233,10 @@ test("a named profile overrides the one the local file selects", () => {
 	writeLocal([], "minimal");
 	const localFile = join(home, ".creedify", "preferences.local.json");
 
-	const data = loadLayers({ repoRoot, localFile, profile: "personal" });
+	const data = loadLayers(
+		{ home, repoRoot },
+		{ localFile, profile: "personal" },
+	);
 
 	assert.ok(data.preferences.hard.some((r) => r.id === "ask-when-unsure"));
 	assert.ok(!data.preferences.hard.some((r) => r.id === "do-not-hallucinate"));

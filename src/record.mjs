@@ -10,6 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { onProcessEnd } from "./context.mjs";
 import {
 	attempt,
+	guardPath,
 	makeOwnFolder,
 	ownFolder,
 	replaceFile,
@@ -105,7 +106,9 @@ function readOptional(path) {
 }
 
 const readState = (ctx) =>
-	attempt(ctx, "read", stateFile(ctx), () => readOptional(stateFile(ctx)));
+	attempt(ctx, "read", stateFile(ctx), () =>
+		readOptional(guardPath(ctx, stateFile(ctx))),
+	);
 
 const kindOf = (value) => (Array.isArray(value) ? "array" : typeof value);
 

@@ -27,10 +27,10 @@ export const PUBLIC_FIELDS = [
 
 const TARGET_IDS = TARGETS.map((target) => target.id);
 const HOOKS_FILE = "~/.claude/settings.json";
-const PROTECTED_HOME_FILE = ".claude.json";
+export const CLAUDE_FILE = ".claude.json";
 // Where these are kept, relative to home, so that a second name of one can be told.
 export const CREDENTIAL_FILES = [
-	PROTECTED_HOME_FILE,
+	CLAUDE_FILE,
 	".claude/.credentials.json",
 	".codex/auth.json",
 	".codex/.credentials.json",
@@ -161,7 +161,7 @@ export function isProtectedPath(ctx, path) {
 		isCredentialName(name) ||
 		hasProtectedWord(name) ||
 		folders.includes(PROTECTED_FOLDER) ||
-		(home !== undefined && !folders.length && name === PROTECTED_HOME_FILE)
+		(home !== undefined && !folders.length && name === CLAUDE_FILE)
 	);
 }
 

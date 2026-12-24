@@ -1,11 +1,11 @@
 // Reads, writes and puts back the one MCP server entry that goes by a given name, for each agent.
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-	attempt,
 	homeRelative,
 	ownFolder,
+	readClaudeFile,
 	readManaged,
 	writeManaged,
 } from "./files.mjs";
@@ -115,18 +115,10 @@ export function claudeWouldDrop(entry) {
 // The file also holds account data: nothing from it but the named entry may leave this function,
 // an error message included, and it is never copied.
 function readClaude(ctx, name) {
-	const path = ctx.expand("~/.claude.json");
 	const fail = (problem) => {
-		throw new McpError(`${ctx.tilde(path)}: ${problem}`);
+		throw new McpError(`~/.claude.json: ${problem}`);
 	};
-	const text = attempt(ctx, "read", path, () => {
-		try {
-			return readFileSync(path, "utf8");
-		} catch (error) {
-			if (error.code === "ENOENT") return null;
-			throw error;
-		}
-	});
+	const text = readClaudeFile(ctx);
 	if (text === null) return ABSENT;
 	let data;
 	try {
@@ -629,7 +621,7 @@ export function hasCopy(ctx, target, name, { value }) {
 	const holds = (run) => {
 		try {
 			const copy = join(backups, run, homeRelative(ctx, file));
-			const text = readFileSync(copy, "utf8");
+			const text = readManaged(ctx, copy);
 			if (target === "codex") return text.includes(value.text.trim());
 			const found = getAt(parseJson(text), ["mcpServers", name]);
 			return isDeepStrictEqual(found.value, value);

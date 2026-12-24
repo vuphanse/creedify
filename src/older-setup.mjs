@@ -2,7 +2,7 @@
 // that stay where they are.
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { homeRelative, readManaged } from "./files.mjs";
+import { homeRelative, ProtectedFileError, readManaged } from "./files.mjs";
 import {
 	loadLayers,
 	localPreferencesPath,
@@ -30,15 +30,10 @@ function problemWith(ctx, file) {
 		if (!isObject(JSON.parse(readManaged(ctx, file)))) {
 			return "it does not hold preferences";
 		}
-		renderBody(
-			loadLayers({
-				repoRoot: ctx.repoRoot,
-				localFile: file,
-				profile: "personal",
-			}),
-		);
+		renderBody(loadLayers(ctx, { localFile: file, profile: "personal" }));
 		return null;
 	} catch (error) {
+		if (error instanceof ProtectedFileError) return error.message;
 		return error.name === "SyntaxError"
 			? "it is not valid JSON"
 			: "it does not hold preferences in the form creedify reads";

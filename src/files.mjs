@@ -32,6 +32,7 @@ import {
 } from "node:path";
 import { realPath } from "./context.mjs";
 import {
+	CLAUDE_FILE,
 	CREDENTIAL_FILES,
 	isProtectedPath,
 	mayHoldCredential,
@@ -184,39 +185,56 @@ export function isSameFile(a, b) {
 	return id !== null && id === fileId(b);
 }
 
-// The credential file that `path` is under another name, or undefined.
-function sameAsCredential(ctx, path) {
+// The credential file that `path` is under another name than `except`, or undefined.
+function sameAsCredential(ctx, path, except) {
 	const id = fileId(path);
 	if (id === null) return undefined;
-	return CREDENTIAL_FILES.find((rel) => fileId(join(ctx.home, rel)) === id);
+	return CREDENTIAL_FILES.find(
+		(rel) => rel !== except && fileId(join(ctx.home, rel)) === id,
+	);
 }
 
-// Gives the path that `path` leads to. Nothing is opened to decide.
-export function guardPath(ctx, path) {
+// `except` is the one protected file, from home, that may be opened by its own name.
+function pathBehind(ctx, path, except) {
 	const given = resolve(path);
 	const refuse = (problem) => {
 		throw new ProtectedFileError(`${shown(ctx, given)} ${problem}`);
 	};
 	const never = "creedify never reads or writes";
-	if (isProtectedPath(ctx, given)) refuse(`is a file that ${never}`);
+	const isExcepted = (path) =>
+		except !== undefined && underHome(ctx, path) === except;
+	const isProtected = (path) => isProtectedPath(ctx, path) && !isExcepted(path);
+	if (isProtected(given)) refuse(`is a file that ${never}`);
 	// A link may be named for what it holds and still lead on to an ordinary name.
 	const check = (path) => {
-		if (isProtectedPath(ctx, path)) {
+		if (isProtected(path)) {
 			refuse(`leads to ${shown(ctx, path)}, a file that ${never}`);
 		}
 	};
 	return attempt(ctx, "follow", given, () => {
 		const real = follow(ctx, given, check);
 		check(real);
-		const credential = sameAsCredential(ctx, real);
+		const credential = sameAsCredential(ctx, real, except);
 		if (credential)
 			refuse(`is the same file as ~/${credential}, which ${never}`);
 		return real;
 	});
 }
 
-export function readManaged(ctx, path) {
-	const real = guardPath(ctx, path);
+// Gives the path that `path` leads to. Nothing is opened to decide.
+export const guardPath = (ctx, path) => pathBehind(ctx, path);
+
+export const readManaged = (ctx, path) =>
+	readText(ctx, path, guardPath(ctx, path));
+
+// The text of ~/.claude.json, which holds account data beside the MCP entries. It alone may be
+// read of the protected files, and may be a link to an ordinary file but to no other protected one.
+export function readClaudeFile(ctx) {
+	const path = join(ctx.home, CLAUDE_FILE);
+	return readText(ctx, path, pathBehind(ctx, path, CLAUDE_FILE));
+}
+
+function readText(ctx, path, real) {
 	const bytes = attempt(ctx, "read", path, () => {
 		try {
 			return readFileSync(real);

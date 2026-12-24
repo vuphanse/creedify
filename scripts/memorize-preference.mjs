@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { createContext } from "../src/context.mjs";
@@ -8,7 +8,7 @@ import {
 	getHomeDir,
 	localPreferencesPath,
 	normalizePreferences,
-	readJson,
+	readLocal,
 } from "../src/preferences/layers.mjs";
 import { LockError, openRecord, withLock } from "../src/record.mjs";
 import { settleInterrupted } from "../src/settle.mjs";
@@ -95,21 +95,12 @@ const ctx = createContext({
 	repoRoot: join(import.meta.dirname, ".."),
 });
 
-function readPreferences(path) {
-	if (!existsSync(path)) return { selectedProfile: "personal" };
-	try {
-		return readJson(path);
-	} catch (error) {
-		if (error.name !== "SyntaxError") throw error;
-		// The parser's own message can quote what the file holds.
-		throw new Error(`${ctx.tilde(file)} is not valid JSON`, { cause: error });
-	}
-}
-
 function save() {
 	// The file may be a link, which replacing it by its own name would undo.
 	const real = guardPath(ctx, file);
-	const data = normalizePreferences(readPreferences(real));
+	const data = normalizePreferences(
+		readLocal(ctx, file) ?? { selectedProfile: "personal" },
+	);
 	const entries = data.preferences[key];
 	const index = entries.findIndex((entry) => entry.id === nextEntry.id);
 	if (index !== -1 && !values.replace) {
@@ -129,7 +120,7 @@ function save() {
 function render() {
 	const store = openRecord(ctx);
 	if (!store.exists) {
-		if (renderDetected(homeDir, file)) return;
+		if (renderDetected(ctx, file)) return;
 		throw new Error("Not every rules block could be written.");
 	}
 	// Once creedify has a record, only the agents it installed the block for get it.

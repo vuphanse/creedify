@@ -1,6 +1,13 @@
 // The rules block: what it holds and which instruction files take it. Writes nothing.
 import { existsSync } from "node:fs";
-import { guardPath, homeRelative, isSameFile, readManaged } from "./files.mjs";
+import {
+	FileError,
+	guardPath,
+	homeRelative,
+	isSameFile,
+	ProtectedFileError,
+	readManaged,
+} from "./files.mjs";
 import { PlanError, proposeItem, sha } from "./plan-item.mjs";
 import { readBlock } from "./preferences/block.mjs";
 import {
@@ -45,19 +52,13 @@ export function blockText(ctx, { order, records, localFile: given }, targets) {
 	try {
 		return renderBody(
 			// The local file's choice of profile is for the standalone render script only.
-			loadLayers({
-				repoRoot: ctx.repoRoot,
-				localFile,
-				profile: "personal",
-				partRules,
-			}),
+			loadLayers(ctx, { localFile, profile: "personal", partRules }),
 		);
 	} catch (error) {
-		if (!existsSync(localFile)) throw error;
-		// The parser's message can quote what the file holds.
-		const why =
-			error.name === "SyntaxError" ? "is not valid JSON" : error.message;
-		throw new PlanError(`${ctx.tilde(localFile)}: ${why}`);
+		const saysWhich =
+			error instanceof FileError || error instanceof ProtectedFileError;
+		if (saysWhich || !existsSync(localFile)) throw error;
+		throw new PlanError(`${ctx.tilde(localFile)}: ${error.message}`);
 	}
 }
 
