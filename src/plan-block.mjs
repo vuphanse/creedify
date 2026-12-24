@@ -93,11 +93,19 @@ export function orderOn({ ruleOrders, knownParts, parts }, ...groups) {
 	}, ruleOrders[first]);
 }
 
+// The parts that give one of these agents rules: in the order of the list, then those no longer
+// listed.
+export const withRules = ({ order, records }, targets) =>
+	[...new Set([...order, ...Object.keys(records)])].filter(
+		(id) => rulesFor(records[id], targets).length,
+	);
+
 // The block for agents that read one instruction file, from the rules of the parts whose records
-// name one of them: in the order of the list, then those no longer listed.
+// name one of them.
 export function blockText(ctx, { order, records, localFile: given }, targets) {
-	const ids = [...new Set([...order, ...Object.keys(records)])];
-	const partRules = ids.flatMap((id) => rulesFor(records[id], targets));
+	const partRules = withRules({ order, records }, targets).flatMap((id) =>
+		rulesFor(records[id], targets),
+	);
 	const localFile = localPreferencesPath(ctx.home, given);
 	try {
 		return renderBody(

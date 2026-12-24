@@ -329,6 +329,110 @@ test("an agent's first block has the order of the last run for it", async () => 
 	await assertSilent(s, () => run(s, "fx-rules", BOTH_AGENTS));
 });
 
+// The parts are in a folder each. A run is given the folders of `list` in that order, which is that of
+// the parts.
+function listBox(prepare = () => {}) {
+	const s = sandbox();
+	prepare(s);
+	for (const id of [...TWINS, "ccc"]) {
+		const rules = [ruleOf("same", `Of ${id}.`)];
+		s.addPart({ ...twin(id), rules }, join(s.root, id));
+	}
+	const listed = (list, parts, targets, ...more) => [
+		...list.flatMap((id) => ["--extra-parts", join(s.root, id)]),
+		...["--parts", parts, "--targets", targets],
+		...(more.length ? more : ["--yes"]),
+	];
+	return { s, install: (...args) => runOk(s, listed(...args)) };
+}
+
+// What is installed for Claude Code when the list gets another order that changes no file, and the
+// run after it by which the order shows.
+const HIDDEN = {
+	"an agent has no block yet": {
+		list: ["aaa", "bbb"],
+		parts: "aaa,bbb",
+		reversed: ["bbb", "aaa"],
+		next: (s) => run(s, "fx-rules", BOTH_AGENTS),
+	},
+	"its block shows the rule of a part behind the two": {
+		list: ["aaa", "bbb", "ccc"],
+		parts: "fx-rules,aaa,bbb,ccc",
+		reversed: ["bbb", "aaa", "ccc"],
+		next: (s) => runOk(s, ["remove", "ccc", "--yes"]),
+	},
+};
+const ONLY_ORDER = /only creedify's record changes, for Part bbb, Part aaa$/m;
+
+for (const [when, { list, parts, reversed, next }] of Object.entries(HIDDEN)) {
+	test(`a new order of the parts is recorded although ${when}`, async () => {
+		const { s, install } = listBox();
+		await install(list, parts, BOTH_AGENTS);
+
+		const before = s.snapshot();
+		const dry = await install(reversed, parts, "claude", "--dry-run");
+		assert.match(dry.out, ONLY_ORDER);
+		assert.deepEqual(s.snapshot(), before);
+
+		const { out } = await install(reversed, parts, "claude");
+		assert.match(out, ONLY_ORDER);
+		await assertSilent(s, () => install(reversed, parts, "claude"));
+		await next(s);
+		assert.deepEqual(shown(s), ["Of aaa.", "Of bbb."]);
+	});
+}
+
+// Runs that leave the order as it is on record, or change only that of parts which have no say in it.
+const SAME_ORDER = {
+	async "a record without the orders"({ s, install }) {
+		await install(["aaa", "bbb"], "aaa,bbb", BOTH_AGENTS);
+		editState(s, (state) => delete state.ruleOrders);
+		return () => install(["aaa", "bbb"], "aaa,bbb", BOTH_AGENTS);
+	},
+	async "a folder that is left out"({ install }) {
+		await install(["aaa", "bbb", "ccc"], "aaa,bbb,ccc", BOTH_AGENTS);
+		return () => install(["aaa", "ccc"], "aaa,ccc", "claude");
+	},
+	async "listed parts that are not installed"({ install }) {
+		await install(["aaa", "bbb", "ccc"], "fx-rules,aaa", BOTH_AGENTS);
+		return () => install(["ccc", "bbb", "aaa"], "fx-rules,aaa", BOTH_AGENTS);
+	},
+};
+
+for (const [what, prepare] of Object.entries(SAME_ORDER)) {
+	test(`a run with ${what} has no new order to record`, async () => {
+		const box = listBox();
+		const again = await prepare(box);
+		await assertSilent(box.s, again);
+	});
+}
+
+test("a repeated run is silent after a new order for agents that share a file", async () => {
+	for (const targets of ["claude", "codex", BOTH_AGENTS]) {
+		const { s, install } = listBox(lead);
+		await install(["aaa", "bbb"], "fx-rules,aaa,bbb", BOTH_AGENTS);
+		await install(["ccc"], "ccc", "codex");
+		const reversed = () => install(["ccc", "bbb", "aaa"], "aaa,bbb", targets);
+		await reversed();
+		await assertSilent(s, reversed);
+		await assertSilent(s, () => run(s, "fx-rules", BOTH_AGENTS));
+	}
+});
+
+test("a run without the folders records the order that a file has for an agent linked to it", async () => {
+	const { s, install } = listBox();
+	const parts = "fx-rules,aaa,bbb";
+	await install(["aaa", "bbb"], parts, "claude");
+	await install(["bbb", "aaa"], parts, "codex");
+	assert.deepEqual(shown(s), ["Of bbb.", "Of aaa."]);
+	rmSync(s.path(CODEX));
+	lead(s);
+	await run(s, "fx-rules", BOTH_AGENTS);
+	const { claude, codex } = ordersOf(s);
+	assert.deepEqual(codex, claude);
+	await assertSilent(s, () => run(s, "fx-rules", BOTH_AGENTS));
+});
+
 test("agents whose files become one know each other's parts in the order of them", async () => {
 	for (const next of [
 		(s) => run(s, "fx-rules", BOTH_AGENTS),

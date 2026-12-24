@@ -172,8 +172,8 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
   it as it is until you install for an agent that reads that file, or run `remove`, and still asks before it replaces
   an edit. If no agent reads that file any more, delete the block by hand.
 - A setting or skill that moves to another part stays where it is; the preview says only the record changes.
-- When a part is new or changed in a way that changes none of your files, such as a rule while no block is installed, the
-  preview says that only the record changes and names the part.
+- When a part is new, changed or in another place of the list in a way that changes none of your files, such as a rule
+  while no block is installed, the preview says that only the record changes and names the part.
 - If you move the clone, run `./install.sh` from its new place.
 
 ## Options

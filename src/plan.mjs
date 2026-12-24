@@ -14,6 +14,7 @@ import {
 	proposeBlock,
 	recordsWithout,
 	ruleOrder,
+	withRules,
 } from "./plan-block.mjs";
 import {
 	emptyOut,
@@ -173,6 +174,21 @@ function isOutdated({ data }, id, record) {
 	const earlier = data.parts[id];
 	if (!earlier) return hasRules(record);
 	return !isDeepStrictEqual(meaningOf(earlier), meaningOf(record));
+}
+
+// The parts whose rules now stand elsewhere among those of an agent than its order on record says.
+// Parts that give the agent no rules have no say in what its block holds.
+function reorderedParts({ data }, records, orders) {
+	const found = new Set();
+	for (const [agent, order] of Object.entries(orders)) {
+		const earlier = orderOn(data, [agent]);
+		const before = withRules({ order: earlier, records }, [agent]);
+		const now = withRules({ order, records }, [agent]);
+		for (const [i, id] of now.entries()) {
+			if (id !== before[i]) found.add(id);
+		}
+	}
+	return found;
 }
 
 const hasSkill = (store, name, target) =>
@@ -517,9 +533,14 @@ export function makePlan({
 	const unfinished = [...planned.keys()].some((id) =>
 		finishedUnrecorded(store, world.store, id, records[id]),
 	);
-	const outdated = chosen
-		.filter(({ id }) => planned.has(id) && isOutdated(store, id, records[id]))
-		.map(({ label }) => label);
+	const reordered = reorderedParts(store, records, orders);
+	const changed = chosen
+		.map(({ id }) => id)
+		.filter((id) => planned.has(id) && isOutdated(store, id, records[id]));
+	// Two agents that share a file from now on can give another place to parts that are not loaded too.
+	const outdated = [...new Set([...parts.map(({ id }) => id), ...reordered])]
+		.filter((id) => reordered.has(id) || changed.includes(id))
+		.map((id) => records[id].label);
 	addInstalls(planned, installs);
 	if (older.from) addImport(ctx, planned, older);
 	// A part that failed keeps what it has.
