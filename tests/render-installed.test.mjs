@@ -1,6 +1,6 @@
 // The render script on a home that creedify set up, and both scripts while creedify is removed.
 import assert from "node:assert/strict";
-import fs, { rmSync, symlinkSync, watch } from "node:fs";
+import fs, { rmSync, symlinkSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -12,7 +12,7 @@ import { STATE } from "./helpers/install.mjs";
 import { moduleUrl, startModule } from "./helpers/module-child.mjs";
 import { runOk } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
-import { LOCAL, memorize, render } from "./helpers/scripts.mjs";
+import { LOCAL, memorize, render, startHeld } from "./helpers/scripts.mjs";
 import { repoRoot } from "./helpers/test-paths.mjs";
 
 const CLAUDE = ".claude/CLAUDE.md";
@@ -217,38 +217,28 @@ test("without a block on record the render script writes one for every agent", a
 	for (const file of [CLAUDE, CODEX]) assert.ok(s.read(file).includes(END));
 });
 
-// Starts a run while the lock is held, and returns it once it waits: each try to take the lock
-// shows as a file for a moment. A run that does not wait is returned when it is done.
-async function startWaiting(s, start) {
-	const watcher = watch(s.path(".creedify"));
-	const own = `lock.${process.pid}`;
-	const tried = new Promise((done) => {
-		watcher.on("change", (_, name) => {
-			if (/^lock\.\d+$/.test(name) && name !== own) done();
-		});
-	});
-	const run = start(s);
-	await Promise.race([tried, run]);
-	watcher.close();
-	return { run };
-}
-
 // Does `before`, starts the script, does `after` once it waits, and gives what the script said.
 // All of it is under one lock, as within one run of creedify.
 async function meanwhile(s, start, { before, after, removes }) {
 	const ctx = s.context();
-	let waiting;
+	let script;
+	let run;
 	const work = async () => {
 		await before?.(ctx);
-		waiting = await startWaiting(s, start);
+		script = start(s);
+		await script.waits;
 		await after?.(ctx);
 	};
-	await withLock(ctx, work, { removes });
-	const run = await waiting.run;
-	ctx.cleanup();
+	try {
+		await withLock(ctx, work, { removes });
+	} finally {
+		// Also when `work` failed, or the script would wait for ever.
+		run = await script?.goOn();
+		ctx.cleanup();
+	}
 	assert.equal(run.code, 0, run.stderr);
 	assert.ok(!s.exists(LOCK));
-	return run;
+	return { ...run, waited: await script.waits };
 }
 
 const removal = (what) => async (ctx) => {
@@ -259,12 +249,12 @@ const removeRules = removal({ parts: ["fx-rules"] });
 const removeAll = removal(null);
 
 for (const [name, start] of [
-	["memorize", (s) => memorize(s, "late")],
-	["the render script", render],
+	["memorize", (s) => memorize(s, "late", undefined, [], startHeld)],
+	["the render script", (s) => render(s, [], startHeld)],
 ]) {
 	const saved = (s) => {
 		assert.match(s.read(LOCAL), /Rule own\./);
-		if (start !== render) assert.match(s.read(LOCAL), /Rule late\./);
+		if (name === "memorize") assert.match(s.read(LOCAL), /Rule late\./);
 	};
 
 	for (const [moment, steps] of Object.entries({
@@ -280,6 +270,7 @@ for (const [name, start] of [
 				assert.ok(!s.exists(file), file);
 			}
 			assert.match(run.stdout, /creedify was removed meanwhile/);
+			assert.ok(run.waited);
 			saved(s);
 		});
 	}
@@ -292,6 +283,7 @@ for (const [name, start] of [
 		for (const file of [CLAUDE, CODEX]) assert.ok(!s.exists(file), file);
 		assert.ok(s.exists(STATE));
 		assert.match(run.stdout, /No rules block is installed/);
+		assert.ok(run.waited);
 		saved(s);
 	});
 
@@ -313,13 +305,15 @@ for (const [name, start] of [
 			await withLock(createContext(${given}), forever, { removes: true });
 		`);
 		await firstLine;
-		const waiting = await startWaiting(s, start);
+		const script = start(s);
+		const waited = await script.waits;
 		child.kill("SIGKILL");
 		await done;
-		const run = await waiting.run;
+		const run = await script.goOn();
 		assert.equal(run.code, 0, run.stderr);
 		for (const file of [CLAUDE, CODEX, LOCK]) assert.ok(!s.exists(file), file);
 		assert.match(run.stdout, /No rules block is installed/);
+		assert.ok(waited);
 		saved(s);
 	});
 
@@ -328,9 +322,10 @@ for (const [name, start] of [
 		const made = [STATE, CLAUDE].map((file) => [file, s.read(file)]);
 		for (const [file] of made) rmSync(s.path(file));
 		s.write(LOCAL, localRules("own"));
-		await meanwhile(s, start, {
+		const { waited } = await meanwhile(s, start, {
 			after: () => made.forEach(([file, text]) => s.write(file, text)),
 		});
+		assert.ok(waited);
 		assert.match(s.read(CLAUDE), /Rule own\./);
 		assert.match(s.read(CLAUDE), /Do extra\./);
 		assert.ok(!s.exists(CODEX));
