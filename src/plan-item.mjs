@@ -260,9 +260,11 @@ export function propose(world, out, change, recorded, action) {
 		if (action === "adopt") out.changes.push({ ...change, op: "adopt" });
 		return;
 	}
-	const isNewBlock = item.kind === "block" && !recorded;
-	// Also where the user has since deleted theirs: that is no yes to creedify's value. A block that
-	// is on no record then has nothing of theirs left to keep.
+	// "install" on record: a run was cut off before it wrote a block where there was none.
+	const isNewBlock =
+		item.kind === "block" && (!recorded || action === "install");
+	// Also where the user has since deleted theirs: that is no yes to creedify's value. A new block has
+	// nothing of theirs to keep.
 	if (!isNewBlock && keptAnswer(store, item)) {
 		skip(out, change, keptEarlier);
 		return;

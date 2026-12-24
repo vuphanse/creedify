@@ -151,6 +151,23 @@ test("a block that was left and then deleted by hand comes back with its part", 
 	}
 });
 
+test("a block that was left and then deleted by hand comes back after a cut-off run too", async () => {
+	const { s, unedited } = await editedBox();
+	await untick(s, ["codex"]);
+	rmSync(s.path(FILE));
+	const states = await afterEachCut(
+		s,
+		() => comeBack(s),
+		async () => {
+			await comeBack(s);
+			assert.ok(s.exists(FILE), "no block was written");
+			assert.equal(s.read(FILE), unedited);
+			assert.deepEqual(s.json(STATE).kept, []);
+		},
+	);
+	assert.ok(states > 3, `only ${states} states`);
+});
+
 test("a block whose edit was undone after it was left is creedify's again", async () => {
 	const { s, unedited } = await editedBox();
 	await untick(s, ["codex"]);
