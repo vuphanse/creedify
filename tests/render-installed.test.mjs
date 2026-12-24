@@ -1,6 +1,6 @@
 // The render script on a home that creedify set up, and both scripts while creedify is removed.
 import assert from "node:assert/strict";
-import { watch } from "node:fs";
+import { rmSync, symlinkSync, watch } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { applyPlan } from "../src/apply.mjs";
@@ -95,6 +95,76 @@ test("the render script leaves a block that the user edited or deleted", async (
 	const gone = await renderOk(s);
 	assert.equal(s.read(CODEX), "mine\n");
 	assert.match(gone.stdout, /AGENTS\.md.*no longer there/);
+});
+
+// What can be wrong with one agent's file alone, and how that is said.
+const BAD = {
+	"broken markers": [
+		(s, file) => s.write(file, `${s.read(file)}\n${BEGIN}\n`),
+		/begin and one end marker/,
+	],
+	"bytes that are no text": [
+		(s, file) => s.write(file, Buffer.from([0xff, 0xfe, 0x41])),
+		/not UTF-8 text/,
+	],
+	"a link to a credential file": [
+		(s, file) => {
+			rmSync(s.path(file));
+			s.write(".claude/.credentials.json", "{}");
+			symlinkSync(s.path(".claude/.credentials.json"), s.path(file));
+		},
+		/a file that creedify never reads or writes/,
+	],
+};
+
+for (const [name, start] of [
+	["the render script", render],
+	["memorize", (s) => memorize(s, "own")],
+]) {
+	test(`${name} goes on after a file it cannot update`, async () => {
+		for (const [what, [spoil, why]] of Object.entries(BAD)) {
+			for (const [agent, bad, good] of [
+				["codex", CLAUDE, CODEX],
+				["claude", CODEX, CLAUDE],
+			]) {
+				const s = await installedBox("claude,codex");
+				spoil(s, bad);
+				const before = s.snapshot()[bad];
+				if (start === render) s.write(LOCAL, localRules("own"));
+				const run = await start(s);
+				assert.equal(run.code, 1, `${what} in ${bad}: ${run.stdout}`);
+				assert.match(s.read(good), /Rule own\./);
+				assert.match(s.read(good), /Do extra\./);
+				assert.equal(s.snapshot()[bad], before);
+				assert.ok(
+					run.stdout.includes(`Updated the rules block for ${agent}\n`),
+					run.stdout,
+				);
+				assert.ok(run.stderr.includes(`~/${bad}`), run.stderr);
+				assert.match(run.stderr, why);
+				assert.ok(!run.stderr.includes(`~/${good}`), run.stderr);
+				if (start !== render) {
+					assert.match(run.stderr, /^The preference is saved\. /);
+				}
+			}
+		}
+	});
+}
+
+test("both scripts name every file they cannot update, and still clear the old block", async () => {
+	const s = await installedBox("claude,codex");
+	for (const file of [CLAUDE, CODEX]) {
+		s.write(file, `${s.read(file)}\n${BEGIN}\n`);
+	}
+	s.write(LEGACY, `# Mine\n\n${BEGIN}\nold\n${END}\n`);
+	for (const run of [await render(s), await memorize(s, "own")]) {
+		assert.equal(run.code, 1);
+		assert.doesNotMatch(run.stdout, /Updated the rules block/);
+		for (const file of [CLAUDE, CODEX]) {
+			assert.ok(run.stderr.includes(`~/${file}`), run.stderr);
+		}
+	}
+	assert.equal(s.read(LEGACY), "# Mine\n");
 });
 
 test("the render script waits for a lock and then gives up", async () => {

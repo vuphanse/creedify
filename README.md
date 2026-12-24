@@ -278,6 +278,9 @@ again without adding a rule. Where creedify installed them it works like the mem
 blocks alone, with the rules of every installed part, and leaves one you edited or deleted. Where creedify installed no
 block, run it from the clone to write one for every agent it finds; `./install.sh remove` does not take those out.
 
+When one agent's file cannot be updated, such as one with a broken BEGIN or END line, both commands still update the
+others, name that file and end with exit code 1.
+
 There are two profiles in `preferences/profiles/`. Every block that creedify installs, or that a script updates for it,
 uses `personal`. `minimal` holds a single rule. `"selectedProfile": "minimal"` in `preferences.local.json` picks it only
 for a block that `scripts/render-preferences.mjs` writes where creedify installed none.

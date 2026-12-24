@@ -96,11 +96,15 @@ export function renderDetected(ctx, localFile) {
 async function render(ctx, localFile) {
 	if (!holdsBlock(openRecord(ctx))) return renderDetected(ctx, localFile);
 	const work = () => {
-		updateBlocks(ctx, localFile);
+		const problems = updateBlocks(ctx, localFile);
+		for (const problem of problems) {
+			console.error(`${problem}; left as it is`);
+		}
 		const onCodex = openRecord(ctx).data.items.some(
 			(item) => item?.kind === "block" && item.target === "codex",
 		);
-		return !onCodex || clearLegacyBlock(ctx);
+		const cleared = !onCodex || clearLegacyBlock(ctx);
+		return cleared && !problems.length;
 	};
 	return withLock(ctx, work, { wait: LOCK_WAIT });
 }

@@ -129,10 +129,11 @@ function save() {
 
 // Once creedify has a record, only the agents it installed the block for get it.
 function render(wasInstalled) {
-	if (wasInstalled || hasRecord(ctx)) updateBlocks(ctx, file);
-	else if (!renderDetected(ctx, file)) {
-		throw new Error("Not every rules block could be written.");
-	}
+	const problem = "Not every rules block could be written";
+	if (wasInstalled || hasRecord(ctx)) {
+		const problems = updateBlocks(ctx, file);
+		if (problems.length) throw new Error(`${problem}: ${problems.join("; ")}`);
+	} else if (!renderDetected(ctx, file)) throw new Error(`${problem}.`);
 }
 
 function failure(error) {
