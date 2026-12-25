@@ -328,6 +328,23 @@ test("a skill that the user edits after its hand-over was cut off stays the user
 	}
 });
 
+test("a skill of their own that the user put back is not handed over, also after a cut", async () => {
+	for (const isCut of [false, true]) {
+		const { s, had } = await handOverHome("a skill of the user's", true);
+		if (isCut) {
+			await cutBeforeWrite(
+				s,
+				() => runOk(s, REMOVE),
+				() => s.exists(WIP_FILE) && bundled(s),
+			);
+		}
+		s.write(WIP_FILE, had);
+		await runOk(s, REMOVE);
+		assert.equal(s.read(WIP_FILE), had);
+		assert.deepEqual(wipItems(s), []);
+	}
+});
+
 test("a hand-over that failed is finished by the same command", async () => {
 	const { s } = await bothHome();
 	const folder = s.path(".claude/skills");
