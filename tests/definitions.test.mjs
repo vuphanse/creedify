@@ -384,6 +384,50 @@ test("two parts declaring the same key, hook, list entry or MCP name are refused
 	assert.doesNotThrow(entries({}, { target: "codex" }));
 	assert.doesNotThrow(entries({}, { name: "n" }));
 
+	for (const [target, file, servers] of [
+		["codex", "~/.codex/config.toml", "mcp_servers"],
+		["antigravity", "~/.gemini/config/mcp_config.json", "mcpServers"],
+	]) {
+		const server = { mcp: [mcp({ target })] };
+		const under = (...path) => ({
+			settings: [setting({ target, file, path })],
+		});
+		for (const path of [
+			[servers],
+			[servers, "m"],
+			[servers, "m", "command"],
+			[servers, "m", "not_in_the_entry"],
+			[servers, "m", "env", "A"],
+			[servers, "m", "tools", "a", "approval_mode"],
+		]) {
+			refused(two(server, under(...path)), "settings[0]", clash);
+			refused(two(under(...path), server), "mcp[0]", clash);
+		}
+		refused(
+			() => load({ ...server, ...under(servers, "m", "command") }),
+			"mcp[0]",
+			/already declared in .*\/p\/part\.json, settings\[0\]/,
+		);
+		assert.doesNotThrow(two(server, under(servers, "n", "command")));
+		assert.doesNotThrow(two(server, under("m", "command")));
+		assert.doesNotThrow(two({ mcp: [mcp()] }, under(servers, "m", "command")));
+	}
+	refused(
+		two(
+			{ mcp: [mcp({ target: "antigravity" })] },
+			{
+				lists: [
+					list({
+						file: "~/.gemini/config/mcp_config.json",
+						path: ["mcpServers", "m", "args"],
+					}),
+				],
+			},
+		),
+		"lists[0].add[0]",
+		clash,
+	);
+
 	const skill = { skills: [{ from: "corpus", name: "s" }] };
 	assert.doesNotThrow(two(skill, skill));
 

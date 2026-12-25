@@ -119,13 +119,9 @@ const PLACES = {
 		return { where: instructions, at };
 	},
 	mcp(ctx, { location, target }) {
-		if (typeof location !== "string" || !targetOf(target)) return null;
-		const where = {
-			claude: "~/.claude.json",
-			codex: "~/.codex/config.toml",
-			antigravity: "~/.gemini/config/mcp_config.json",
-		}[target];
-		return { where, at: {} };
+		const agent = targetOf(target);
+		if (typeof location !== "string" || !agent) return null;
+		return { where: agent.mcp.file, at: {} };
 	},
 };
 

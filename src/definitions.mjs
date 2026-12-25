@@ -540,19 +540,15 @@ function claimsOf(part) {
 			path: ["hooks", event],
 			entry: [matcherKey(matcher), hook.command],
 		})),
-		...part.mcp.map(({ target, name }, i) => ({
-			kind: "mcp",
-			field: `mcp[${i}]`,
-			target,
-			entry: name,
-		})),
+		// Also what the entry does not hold: a removal takes a key under a server for the user's own.
+		...part.mcp.map(({ target, name }, i) => {
+			const { file, key } = TARGETS.find(({ id }) => id === target).mcp;
+			return { kind: "key", field: `mcp[${i}]`, file, path: [key, name] };
+		}),
 	];
 }
 
 function clashes(a, b) {
-	if (a.kind === "mcp" || b.kind === "mcp") {
-		return a.kind === b.kind && a.target === b.target && a.entry === b.entry;
-	}
 	// The place written is what counts, whichever target names it and however it is spelled.
 	if (foldName(a.file) !== foldName(b.file)) return false;
 	const shared = Math.min(a.path.length, b.path.length);

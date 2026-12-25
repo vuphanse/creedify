@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 
+// `mcp` is the file that holds the agent's MCP servers, and the key they are under.
 export const TARGETS = [
 	{
 		id: "claude",
@@ -7,6 +8,7 @@ export const TARGETS = [
 		detect: "~/.claude",
 		skillsDir: "~/.claude/skills",
 		instructions: "~/.claude/CLAUDE.md",
+		mcp: { file: "~/.claude.json", key: "mcpServers" },
 	},
 	{
 		id: "codex",
@@ -14,6 +16,7 @@ export const TARGETS = [
 		detect: "~/.codex",
 		skillsDir: "~/.codex/skills",
 		instructions: "~/.codex/AGENTS.md",
+		mcp: { file: "~/.codex/config.toml", key: "mcp_servers" },
 	},
 	{
 		id: "antigravity",
@@ -21,6 +24,7 @@ export const TARGETS = [
 		detect: "~/.gemini/config",
 		skillsDir: "~/.gemini/config/skills",
 		instructions: "~/.gemini/AGENTS.md",
+		mcp: { file: "~/.gemini/config/mcp_config.json", key: "mcpServers" },
 	},
 ];
 

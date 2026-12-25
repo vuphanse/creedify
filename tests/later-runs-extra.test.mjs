@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { test } from "node:test";
 import { items, STATE } from "./helpers/install.mjs";
+import { realSandbox } from "./helpers/lived-in.mjs";
 import { runOk } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
 import { repoFilePath } from "./helpers/test-paths.mjs";
@@ -28,6 +29,30 @@ const EXTRA = {
 	],
 	rules: [{ id: "extra", category: "testing", rule: "Do extra." }],
 };
+
+for (const [target, file, servers] of [
+	["codex", "~/.codex/config.toml", "mcp_servers"],
+	["antigravity", "~/.gemini/config/mcp_config.json", "mcpServers"],
+]) {
+	test(`an extra setting under a server of creedify's for ${target} stops the run before it changes anything`, async () => {
+		for (const field of [["command"], ["tools", "a", "approval_mode"]]) {
+			const s = realSandbox();
+			const folder = join(s.root, "extra");
+			const path = [servers, "ai-cortex", ...field];
+			const settings = [{ target, file, path, value: "other" }];
+			s.addPart({ ...EXTRA, settings }, folder);
+			const before = s.snapshot();
+			const run = await s.run([
+				...["--extra-parts", folder, "--parts", "ai-cortex,my-extra"],
+				...["--targets", target, "--yes", "--install-clis"],
+			]);
+			assert.equal(run.code, 1, run.out);
+			assert.match(run.out, /my-extra\/part\.json: settings\[0\]: already/);
+			assert.deepEqual(s.snapshot(), before);
+			assert.deepEqual(s.calls(), []);
+		}
+	});
+}
 
 test("extra parts are listed after creedify's and survive a plain run", async () => {
 	const s = sandbox({ targets: ["claude"] });

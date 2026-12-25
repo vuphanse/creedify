@@ -362,8 +362,10 @@ Rules for a definition:
 - It may not name `~/.claude.json` or a credential file: `auth.json`, `.credentials.json`, SSH keys, `.env`, `.npmrc`,
   `.netrc`, key files, anything in a `secrets` folder or with `credential`, `oauth`, `secret` or `token` in its name.
 - It may not name the setting that skips the dangerous-mode permission prompt.
-- Two parts may not declare the same key, hook, list entry or MCP name. Two parts may declare the same skill; the later
-  part supplies the copy.
+- Two parts may not declare the same key, hook, list entry or MCP name. An MCP server takes all that is under its name in
+  the agent's file: no `settings` entry, of the same part or another, may name a key there, such as
+  `["mcp_servers", "example-tool", "tools", "search", "approval_mode"]`.
+- Two parts may declare the same skill; the later part supplies the copy.
 - No part may supply a skill whose name begins with `ai-14all-` or `ai-whisper-`. The first kind is never installed; the
   second comes only from the ai-whisper command, through creedify's own part. In `skills` such a name stops the run. When
   a `skillCommand` writes one, that part fails.

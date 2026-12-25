@@ -27,6 +27,7 @@ import {
 	whatOf,
 } from "./report.mjs";
 import { readSkill } from "./skills.mjs";
+import { TARGETS } from "./targets.mjs";
 import { getToml, getTomlRaw, setToml } from "./toml-settings.mjs";
 
 export class PlanError extends Error {
@@ -340,7 +341,10 @@ export function proposeItem(
 	const { ctx, store } = world;
 	const item = { kind, target, location, part: part.id, value };
 	const change = { part: part.id, target, item, at, isFree };
-	change.where = kind === "mcp" ? MCP_FILES[target] : ctx.tilde(at.file);
+	change.where =
+		kind === "mcp"
+			? TARGETS.find(({ id }) => id === target).mcp.file
+			: ctx.tilde(at.file);
 	change.seen = readState(ctx, change);
 	const recorded = given ?? findItem(store, item);
 	item.origin = kind === "block" ? "added" : "already-there";
@@ -360,12 +364,6 @@ export function proposeItem(
 	}
 	propose(world, out, change, recorded, action);
 }
-
-const MCP_FILES = {
-	claude: "~/.claude.json",
-	codex: "~/.codex/config.toml",
-	antigravity: "~/.gemini/config/mcp_config.json",
-};
 
 // The commands a change to Claude Code's entry runs, and whether it costs comments.
 function describeMcp(change) {
