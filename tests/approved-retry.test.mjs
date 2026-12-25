@@ -313,6 +313,17 @@ for (const [how, start] of Object.entries(OTHERS)) {
 	});
 }
 
+for (const how of ["a removal of its own part", "unticking its agent"]) {
+	test(`an edit that was yet to be replaced is asked about when its block comes back after ${how}`, async () => {
+		const { s, edited } = await editedBlock();
+		await OTHERS[how](s);
+		const back = ["--parts", RULES.join(), "--targets", "claude"];
+		const answers = { [`block:claude:${CLAUDE}`]: "theirs", confirm: true };
+		assert.equal(questions(await runOk(s, back, answers)).length, 1);
+		assert.equal(s.read(CLAUDE), edited);
+	});
+}
+
 test("a removal leaves a block from before creedify that was yet to be replaced", async () => {
 	const s = sandbox({ targets: ["claude"] });
 	const argv = ["--parts", "fx-rules", "--targets", "claude", "--yes"];

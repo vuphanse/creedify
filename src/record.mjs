@@ -289,10 +289,11 @@ function createStore(ctx, bytes) {
 			data.kept = answersBeside([item]);
 			store.save();
 		},
-		// Takes a block off the record that stays in its file.
+		// Takes a block off the record that stays in its file, and with it a yes to replace an edit there.
 		leave(item) {
 			const at = indexOf(item);
 			if (at === -1) return;
+			store.refuse([item]);
 			data.left.push(...data.items.splice(at, 1));
 			store.save();
 		},
