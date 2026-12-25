@@ -517,6 +517,9 @@ export function pruneToml(text, tables) {
 	return checked(next);
 }
 
+// Whether the table has a header of its own, which is what `setToml` makes for one.
+export const hasTable = (text, path) => headerOf(scan(text), path) !== -1;
+
 // A table's header and its own lines, without its subtables or what follows its last key.
 function findTable(text, path) {
 	const doc = scan(text);

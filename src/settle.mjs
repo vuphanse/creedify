@@ -1,4 +1,5 @@
 // Finds out how far a run that was cut off got, from what the machine holds now.
+import { forgetContainers } from "./containers.mjs";
 import { isUnrecorded } from "./mcp.mjs";
 import { holder, readState } from "./plan-item.mjs";
 import { changeFor, isAt } from "./plan-removal.mjs";
@@ -29,7 +30,9 @@ export function settleInterrupted(ctx, store) {
 			item.before?.present &&
 			isUnrecorded(item, item.before.value);
 		if (item.status === "removing" && isAt(ctx, change, item.prior)) {
-			if (!holdsEntry) gone.add(item);
+			if (holdsEntry) continue;
+			gone.add(item);
+			forgetContainers(ctx, store, change);
 		} else if (seen.present && holder(ctx, change)(item.value)) {
 			settleItem(store, item, { keepBefore: holdsEntry });
 		}

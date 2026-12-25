@@ -1,9 +1,10 @@
 // A run that stops after any of its writes is finished by running the command again.
 import assert from "node:assert/strict";
-import { symlinkSync } from "node:fs";
+import { rmSync, symlinkSync } from "node:fs";
 import { test } from "node:test";
 import {
 	afterEachCut,
+	cutAfterRemoval,
 	cutBeforeWrite,
 	repeatAfterEachCut,
 } from "./helpers/cut-off.mjs";
@@ -80,16 +81,19 @@ const IN_CONTAINERS = {
 	},
 };
 
+// A home with the file as it was `before`, and what installs the part that `declares` the item.
+function boxOf({ target, file, before, declares }) {
+	const s = sandbox({ targets: ["claude", "codex", "antigravity"] });
+	const part = { id: "one", label: "One", description: "x" };
+	s.addPart({ ...part, targets: [target], ...declares });
+	s.write(file, before);
+	const argv = ["--parts", "one", "--targets", target, "--yes"];
+	return { s, install: () => runOk(s, argv) };
+}
+
 for (const [name, kind] of Object.entries(IN_CONTAINERS)) {
-	const { target, file, before, empty, declares } = kind;
-	const box = () => {
-		const s = sandbox({ targets: ["claude", "codex", "antigravity"] });
-		const part = { id: "one", label: "One", description: "x" };
-		s.addPart({ ...part, targets: [target], ...declares });
-		s.write(file, before);
-		const argv = ["--parts", "one", "--targets", target, "--yes"];
-		return { s, install: () => runOk(s, argv) };
-	};
+	const { file, before, empty } = kind;
+	const box = () => boxOf(kind);
 
 	test(`${name}: the container goes too when the install was cut off after any write`, async () => {
 		for (const isRepeated of [true, false]) {
@@ -112,6 +116,51 @@ for (const [name, kind] of Object.entries(IN_CONTAINERS)) {
 		await runOk(s, ["remove", "--yes"]);
 		assert.equal(s.read(file), empty);
 	});
+}
+
+// How the container goes while another part keeps the record. Each ends with the user's file as it was,
+// or without it.
+const DEPARTURES = {
+	"its part was removed": (s) => runOk(s, ["remove", "one", "--yes"]),
+	"the user deleted it and its part was removed"(s, { file, before }) {
+		s.write(file, before);
+		return runOk(s, ["remove", "one", "--yes"]);
+	},
+	"the user deleted its file and its part was removed"(s, { file }) {
+		rmSync(s.path(file));
+		return runOk(s, ["remove", "one", "--yes"]);
+	},
+	async "an install finished the removal of its part that was cut off"(
+		s,
+		{ file, before },
+	) {
+		await cutAfterRemoval(
+			s,
+			() => runOk(s, ["remove", "one", "--yes"]),
+			() => s.read(file) === before,
+		);
+		// One with nothing to change would not write the record.
+		const all = "claude,codex,antigravity";
+		await runOk(s, ["--parts", "fx-skills", "--targets", all, "--yes"]);
+		assert.ok(items(s).every(({ status }) => status === "done"));
+	},
+};
+
+for (const [name, kind] of Object.entries(IN_CONTAINERS)) {
+	const { target, file, empty } = kind;
+	for (const [how, leave] of Object.entries(DEPARTURES)) {
+		test(`${name}: a container that the user made stays, where creedify's went because ${how}`, async () => {
+			const { s, install } = boxOf(kind);
+			await runOk(s, ["--parts", "fx-skills", "--targets", target, "--yes"]);
+			await install();
+			await leave(s, kind);
+			s.write(file, empty);
+			await install();
+			assert.notEqual(s.read(file), empty);
+			await runOk(s, ["remove", "--yes"]);
+			assert.equal(s.read(file), empty);
+		});
+	}
 }
 
 test("a removal that was cut off names its rule in a block that was edited since", async () => {

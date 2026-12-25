@@ -69,18 +69,28 @@ export async function afterEachCut(s, start, next) {
 	return folders.length;
 }
 
+// Leaves the home as the first of `folders` in which an item has this status and `isSo` holds.
+function putBackFirst(s, folders, wanted, isSo) {
+	for (const folder of folders) {
+		putBack(s, folder);
+		const isWanted = s.exists(STATE)
+			? items(s).some(({ status }) => status === wanted)
+			: false;
+		if (isWanted && isSo()) return;
+	}
+	assert.fail(`no home has an item that is ${wanted} in that state`);
+}
+
 // Leaves the home as `start` does when it is cut off with a change on record that it had yet to make.
 // `isUnmade` says of a home whether what the change is about is still there.
 export async function cutBeforeWrite(s, start, isUnmade) {
 	const folders = await cutRun(s, start);
-	for (const folder of folders.toReversed()) {
-		putBack(s, folder);
-		const isPending = s.exists(STATE)
-			? items(s).some(({ status }) => status === "pending")
-			: false;
-		if (isPending && isUnmade()) return;
-	}
-	assert.fail("no home has the change on record and not made");
+	putBackFirst(s, folders.toReversed(), "pending", isUnmade);
+}
+
+// Leaves the home as `start` does when it is cut off right after it took out what `isGone` asks about.
+export async function cutAfterRemoval(s, start, isGone) {
+	putBackFirst(s, await cutRun(s, start), "removing", isGone);
 }
 
 // Runs `argv` in the sandbox, cut off after any write, and gives the number of states it left.

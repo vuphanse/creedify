@@ -2,6 +2,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { containersOf, forgetContainersIn } from "./containers.mjs";
 import {
 	containersFor,
 	fileOnRecord,
@@ -726,17 +727,19 @@ export function restoreEntry(ctx, io, target, name, prior) {
 		io.store.startRemoval(key);
 		if (prior.present) setAt(doc, ["mcpServers", name], prior.value);
 		else if (current.present) {
-			const made = fileOnRecord(ctx, io.store, path)?.containers;
 			deleteAt(
 				doc,
 				["mcpServers", name],
-				(made ?? []).filter((at) => at.join(".") === "mcpServers"),
+				containersOf(ctx, io.store, path).filter(
+					(at) => at.join(".") === "mcpServers",
+				),
 			);
 		}
 		if (prior.present || current.present) {
 			const empty = Object.keys(doc.data).length === 0;
 			writeFile(ctx, io, path, printJson(doc), empty);
 		}
+		forgetContainersIn(ctx, io.store, path);
 	} else {
 		throw new McpError(`no such target: ${target}`);
 	}

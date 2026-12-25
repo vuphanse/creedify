@@ -7,6 +7,7 @@ import {
 	letSignalsIn,
 	writeSkill,
 } from "./apply-shared.mjs";
+import { containersOf, forgetContainers } from "./containers.mjs";
 import {
 	attempt,
 	fileOnRecord,
@@ -18,7 +19,6 @@ import {
 	addEntry,
 	addHook,
 	deleteAt,
-	getAt,
 	parseJson,
 	printJson,
 	pruneEmpty,
@@ -80,12 +80,11 @@ function undoText({ item, at, seen }, text) {
 function tidyText(file, kind, text, containers) {
 	if (kind === "block") {
 		// The block took the line breaks that creedify added with it, so one that is left is the user's.
-		return { text, containers, empty: !text.replace(/^\uFEFF/, "") };
+		return { text, empty: !text.replace(/^\uFEFF/, "") };
 	}
 	if (isToml(file)) {
 		const next = pruneToml(text, containers);
-		const empty = !next.replace(/^\uFEFF/, "").trim();
-		return { text: next, containers, empty };
+		return { text: next, empty: !next.replace(/^\uFEFF/, "").trim() };
 	}
 	const doc = parseJson(text);
 	const size = () => JSON.stringify(doc.data).length;
@@ -94,7 +93,6 @@ function tidyText(file, kind, text, containers) {
 	return {
 		// Printing an unchanged document again could still lay it out anew.
 		text: size() === before ? text : printJson(doc),
-		containers: containers.filter((path) => getAt(doc, path).present),
 		empty: Object.keys(doc.data).length === 0,
 	};
 }
@@ -106,23 +104,19 @@ function rewrite({ ctx, store, backup }, change, undo) {
 	const current = readManaged(ctx, at.file);
 	// A file that is gone is made again only for what was there before.
 	if (current === null && !(undo && item.prior.present)) return;
-	const entry = fileOnRecord(ctx, store, at.file);
-	const containers = Array.isArray(entry?.containers) ? entry.containers : [];
 	const undone = undo ? undoText(change, current ?? "") : current;
+	const containers = containersOf(ctx, store, at.file);
 	const tidy = tidyText(at.file, item.kind, undone, containers);
-	const gone = tidy.empty && entry?.created;
+	const gone = tidy.empty && fileOnRecord(ctx, store, at.file)?.created;
 	if (gone || tidy.text !== current) {
 		writeManaged(ctx, store, backup, at.file, gone ? null : tidy.text);
-	}
-	if (!gone && entry && tidy.containers.length !== entry.containers?.length) {
-		entry.containers = tidy.containers;
-		store.save();
 	}
 }
 
 function removeFromFile(run, change) {
 	for (const item of itemsOf(change)) run.store.startRemoval(item);
 	rewrite(run, change, true);
+	forgetContainers(run.ctx, run.store, change);
 	for (const item of itemsOf(change)) run.store.drop(item);
 }
 
@@ -192,6 +186,7 @@ function unmake(run, change, records) {
 		if (FILE_KINDS.includes(item.kind) && !change.quiet) {
 			rewrite(run, change, false);
 		}
+		if (seen !== undefined) forgetContainers(run.ctx, run.store, change);
 		// Before the item is dropped, so that one that cannot be saved stays on record.
 		const { target, location, prior } = item;
 		const saved =
