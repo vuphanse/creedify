@@ -147,8 +147,8 @@ async function steps(command, ctx) {
 		if (left) ctx.out(left);
 		for (const note of plan.notes) ctx.out(note);
 	}
-	const nothing =
-		!changes && !plan.remember.length && !declined.length && !chose;
+	const answered = [...plan.remember, ...plan.refused, ...declined];
+	const nothing = !changes && !answered.length && !chose;
 	if (nothing || command.dryRun) return exitCode(plan);
 	let question = "Remember these answers?";
 	if (changes) question = "Bring the record up to date?";

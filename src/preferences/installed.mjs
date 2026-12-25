@@ -14,7 +14,7 @@ import {
 	withBlockAgents,
 	withLock,
 } from "../record.mjs";
-import { PlanError, readState, sha } from "../plan-item.mjs";
+import { decide, holder, PlanError, readState, sha } from "../plan-item.mjs";
 import { changeFor } from "../plan-removal.mjs";
 import {
 	blockEdited,
@@ -53,11 +53,6 @@ function blocksByFile(ctx, store, problems) {
 	}
 	return [...files.values()];
 }
-
-// Whether the block is still as creedify left it, or as it was before a change that was cut off.
-const isOurs = ({ seen }, { status, value, before }) =>
-	seen.value === value ||
-	(status !== "done" && before?.present && seen.value === before.value);
 
 const isInstalled = ({ data }) => data.items.some(isBlock);
 
@@ -121,7 +116,10 @@ function writeAgain({ ctx, store, backup }, changes, body) {
 	first.seen = readState(ctx, first);
 	const { seen } = first;
 	const current = seen.present && seen.value === value;
-	if (!current && !changes.some(({ item }) => isOurs(first, item))) {
+	const isDue = ({ item }) =>
+		decide({ item: { ...item, value }, seen }, item, holder(ctx, first)) ===
+		"update";
+	if (!current && !changes.some(isDue)) {
 		const why = seen.present ? blockEdited : blockMissing;
 		ctx.out(why(ctx.tilde(file)));
 		return false;

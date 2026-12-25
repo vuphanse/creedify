@@ -12,6 +12,7 @@ import { rulesFor, shareRules, withEarlierRules } from "./part-rules.mjs";
 import {
 	findItem,
 	isAnswerAt,
+	isOwn,
 	keptAnswer,
 	PlanError,
 	proposeItem,
@@ -25,7 +26,6 @@ import {
 	renderBody,
 } from "./preferences/layers.mjs";
 import {
-	isAsLeft,
 	isFromBefore,
 	isOwnText,
 	isRefused,
@@ -153,15 +153,14 @@ function proposeShared(world, out, { part, place, agents, body, known }) {
 		}
 	} else if (seen.present) {
 		// What creedify wrote for one agent is not the user's edit for another.
-		recorded = known.find((item) => item.value === seen.value) ?? known[0];
+		const isOurs = (item) => isOwn(item, (own) => own === seen.value);
+		recorded = known.find(isOurs) ?? known[0];
 		const answerOf = (target) =>
 			keptAnswer(ctx, store, { ...itemOf(target), value });
 		const knownTargets = known.map(({ target }) => target);
 		// Where an agent has this very block on record and no answer, nobody has refused to have it replaced:
 		// an answer of another agent is about a file that this one had before.
-		const isOpen = known.some(
-			(item) => isAsLeft(item, seen.value) && !answerOf(item.target),
-		);
+		const isOpen = known.some((item) => isOurs(item) && !answerOf(item.target));
 		answer = isOpen
 			? null
 			: [...agents, ...knownTargets].map(answerOf).find(Boolean);
@@ -174,7 +173,12 @@ function proposeShared(world, out, { part, place, agents, body, known }) {
 	const takes = agents
 		.filter((other) => recorded && !findItem(store, itemOf(other)))
 		.map((other) => ({
-			item: { ...recorded, part: part.id, ...itemOf(other) },
+			item: {
+				...recorded,
+				value: recorded.last ?? recorded.value,
+				part: part.id,
+				...itemOf(other),
+			},
 			made,
 			answer,
 		}));

@@ -553,8 +553,10 @@ test("a removal takes out a rule that a run cut off before the block had left th
 	editState(s, ({ parts, items: recorded }) => {
 		parts[PART].rules = [];
 		const block = recorded.find(({ kind }) => kind === "block");
-		const before = { present: true, value: block.value };
-		Object.assign(block, { status: "pending", before, value: "not written" });
+		const { value: last } = block;
+		const before = { present: true, value: last };
+		const next = { status: "pending", before, last, value: "not written" };
+		Object.assign(block, next);
 	});
 	await runOk(s, ["remove", PART, "--yes"]);
 	assert.doesNotMatch(s.read(CLAUDE), /Old rule\./);

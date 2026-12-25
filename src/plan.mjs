@@ -691,6 +691,7 @@ export function settle(plan, answers) {
 	const skipped = [...plan.skipped];
 	const remember = [...plan.remember];
 	const takes = [...plan.takes];
+	const refused = [];
 	for (const asked of plan.questions) {
 		if (YES.includes(answers.get(asked))) {
 			changes.push(asked.change);
@@ -703,6 +704,7 @@ export function settle(plan, answers) {
 		for (const { target, location } of kept ? itemsOf(change) : []) {
 			remember.push({ ...kept, target, location });
 		}
+		if (asked.ends) refused.push(...itemsOf(change));
 		takes.push(...(asked.takes ?? []));
 	}
 	// An install that parts share changes all of them. A part's notes are about what it adds.
@@ -717,6 +719,7 @@ export function settle(plan, answers) {
 		questions: [],
 		skipped,
 		remember,
+		refused,
 		takes,
 		notes: [
 			...plan.parts

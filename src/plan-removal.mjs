@@ -9,8 +9,10 @@ import { hasRules, rulesFor } from "./part-rules.mjs";
 import { blockText, orderOn, recordsWithout } from "./plan-block.mjs";
 import {
 	ABSENT,
+	decide,
 	holder,
 	isAnswerTo,
+	isOwn,
 	PlanError,
 	readState,
 	reasonOf,
@@ -175,7 +177,7 @@ function halfRestored(change) {
 // before. "changed", "extended" and "deleted": the user did something since.
 function classify(ctx, change) {
 	const { item, seen } = change;
-	const { prior, before, status } = item;
+	const { prior, status } = item;
 	if (isAt(ctx, change, prior)) return "same";
 	const half = halfRestored(change);
 	if (half) return half;
@@ -184,9 +186,7 @@ function classify(ctx, change) {
 	const lost =
 		status !== "done" && !seen.present && prior.present && !item.missing;
 	if (lost && !isUncopied(item, prior)) return "undo";
-	const ours =
-		(seen.present && holder(ctx, change)(item.value)) ||
-		(status !== "done" && before !== undefined && isAt(ctx, change, before));
+	const ours = seen.present && isOwn(item, holder(ctx, change));
 	if (ours && isUncopied(item, prior)) return "same";
 	// Tables that stand beside an entry from before creedify can stay when that one comes back.
 	if (ours && change.beside?.length && !prior.present) return "extended";
@@ -443,11 +443,9 @@ function planRender(ctx, out, store, { drop, group, staying }) {
 		return;
 	}
 	// A run that was cut off can have recorded the value and not have written it.
-	const isDone = item.status === "done";
-	if (value === item.value && isDone) return;
-	const cutOff =
-		!isDone && item.before !== undefined && isAt(ctx, change, item.before);
-	if (seen.value === item.value || cutOff) {
+	if (value === item.value && item.status === "done") return;
+	const next = { item: { ...item, value }, seen };
+	if (decide(next, item, holder(ctx, change)) === "update") {
 		out.changes.push(change);
 		return;
 	}

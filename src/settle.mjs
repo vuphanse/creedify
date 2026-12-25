@@ -2,6 +2,7 @@
 import { isUnrecorded } from "./mcp.mjs";
 import { holder, readState } from "./plan-item.mjs";
 import { changeFor, isAt } from "./plan-removal.mjs";
+import { settleItem } from "./record.mjs";
 
 // Works on the record in memory, so that it is saved with the next changes. An item that fits
 // neither case stays as it is, for the plan to compare both of its values.
@@ -28,8 +29,7 @@ export function settleInterrupted(ctx, store) {
 		if (item.status === "removing" && isAt(ctx, change, item.prior)) {
 			if (!holdsEntry) gone.add(item);
 		} else if (seen.present && holder(ctx, change)(item.value)) {
-			item.status = "done";
-			if (!holdsEntry) delete item.before;
+			settleItem(item, { keepBefore: holdsEntry });
 		}
 	}
 	store.data.items = store.data.items.filter((item) => !gone.has(item));

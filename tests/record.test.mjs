@@ -77,11 +77,48 @@ test("beginning a recorded item again keeps what the user had and its origin", (
 		item({ value: "max", prior, before, origin: "already-there", part: "x" }),
 	);
 	const { items } = openRecord(ctx).data;
+	const last = first.value;
 	assert.deepEqual(items, [
-		{ ...first, value: "max", part: "x", before, status: "pending" },
+		{ ...first, value: "max", part: "x", before, last, status: "pending" },
 	]);
 	store.begin(item({ value: "max" }));
 	assert.ok(!("before" in openRecord(ctx).data.items[0]));
+});
+
+test("a change that was cut off keeps the value that creedify had there, until it is made", () => {
+	const { ctx } = box();
+	const store = openRecord(ctx);
+	const recorded = () => openRecord(ctx).data.items[0];
+	store.begin(item({ value: "1" }));
+	assert.ok(!("last" in recorded()));
+	store.begin(item({ value: "2" }));
+	assert.ok(!("last" in recorded()));
+	store.finish(item());
+	store.begin(item({ value: "3" }));
+	store.begin(item({ value: "4" }));
+	assert.equal(recorded().last, "2");
+	store.finish(item());
+	assert.ok(!("last" in recorded()));
+	assert.equal(recorded().value, "4");
+});
+
+test("a no ends a change that was cut off, until the next one begins", () => {
+	const { ctx } = box();
+	const store = openRecord(ctx);
+	const [cutOff, done] = [item(), item({ target: "codex" })];
+	const refused = () => {
+		store.save();
+		return openRecord(ctx).data.items.map((each) => each.refused);
+	};
+	for (const each of [cutOff, done]) store.begin(each);
+	store.finish(done);
+	store.refuse([cutOff, done, item({ location: "not on record" })]);
+	assert.deepEqual(refused(), [true, undefined]);
+	store.begin(cutOff);
+	assert.deepEqual(refused(), [undefined, undefined]);
+	store.refuse([cutOff]);
+	store.finish(cutOff);
+	assert.deepEqual(refused(), [undefined, undefined]);
 });
 
 test("items differ by kind, target and location, and removal is on disk at once", () => {

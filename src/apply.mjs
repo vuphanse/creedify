@@ -184,6 +184,7 @@ function recordRun(ctx, store, plan) {
 		(kept) => !plan.forget?.some((gone) => isDeepStrictEqual(gone, kept)),
 	);
 	for (const answer of plan.remember) remember(ctx, store, answer);
+	store.refuse(plan.refused ?? []);
 	store.save();
 }
 

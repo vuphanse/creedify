@@ -167,6 +167,11 @@ const wasBefore = ({ kind }, seen, before) =>
 const movesFirst = ({ kind, target }) =>
 	kind === "skill" || (kind === "mcp" && target === "claude");
 
+// Whether what is there is creedify's own by this record: the value on it, or, where a run was cut off
+// before it put that in place, the one that creedify had there until then.
+export const isOwn = ({ value, last }, holds) =>
+	holds(value) || (last !== undefined && holds(last));
+
 export function decide(change, recorded, holds) {
 	const { item, seen } = change;
 	if (!recorded) {
@@ -180,16 +185,19 @@ export function decide(change, recorded, holds) {
 			isDeepStrictEqual(recorded.value, item.value);
 		return upToDate ? "none" : "adopt";
 	}
-	if (seen.present && holds(recorded.value)) return "update";
-	// A change that was cut off: what was there before it, or nothing where it moved the old
-	// thing away first, is not the user's doing.
-	if (recorded.status !== "done") {
-		if (wasBefore(item, seen, recorded.before)) {
-			return seen.present ? "update" : "install";
-		}
-		if (!seen.present && movesFirst(item)) return "install";
+	if (seen.present && isOwn(recorded, holds)) return "update";
+	if (recorded.status === "done") return seen.present ? "differs" : "deleted";
+	// A change that was cut off. The user gave up what it was to replace for this one value, and only
+	// until they said no.
+	const isApproved =
+		!recorded.refused && isDeepStrictEqual(recorded.value, item.value);
+	if (isApproved && wasBefore(item, seen, recorded.before)) {
+		return seen.present ? "update" : "install";
 	}
-	return seen.present ? "differs" : "deleted";
+	if (seen.present) return "differs";
+	// Nothing is there where the change took the old thing away first, or creedify never had anything.
+	const isNew = recorded.status === "pending" && recorded.last === undefined;
+	return movesFirst(item) || isNew ? "install" : "deleted";
 }
 
 export const findItem = (store, { kind, target, location }) =>
@@ -323,7 +331,10 @@ export function propose(world, out, change, recorded, action) {
 		skip(out, change, cutDownReason(change));
 		return;
 	}
-	out.questions.push(question(next, { recorded: Boolean(recorded), deleted }));
+	const asked = question(next, { recorded: Boolean(recorded), deleted });
+	// A no to it ends a change that was cut off.
+	asked.ends = recorded?.status === "pending" && !recorded.refused;
+	out.questions.push(asked);
 }
 
 // Proposes a change to one item of a file, which `at` locates. `recorded` stands in for the

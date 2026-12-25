@@ -567,6 +567,7 @@ test("a change that an install left half made is undone too", async () => {
 			value: "max",
 			status: "pending",
 			before: { present: true, value: "xhigh" },
+			last: "xhigh",
 		});
 	});
 	await runOk(s, ["remove", "--yes"]);

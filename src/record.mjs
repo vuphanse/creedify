@@ -185,6 +185,14 @@ function parseRecord(bytes) {
 	return data;
 }
 
+// Marks the change of an item as made. `keepBefore` is for one that alone holds something of the user's.
+export function settleItem(item, { keepBefore = false } = {}) {
+	item.status = "done";
+	delete item.last;
+	delete item.refused;
+	if (!keepBefore) delete item.before;
+}
+
 // What each store last saw on disk.
 const seen = new WeakMap();
 
@@ -239,9 +247,11 @@ function createStore(ctx, bytes) {
 				data.items.push(next);
 			} else {
 				const earlier = { ...data.items[at] };
-				const { prior, origin } = earlier;
-				delete earlier.before;
-				data.items[at] = { ...earlier, ...next, prior, origin };
+				const { prior, origin, status, value } = earlier;
+				// What creedify has there: a change that was cut off may not have put its value in place.
+				const last = status === "pending" ? earlier.last : value;
+				settleItem(earlier);
+				data.items[at] = { ...earlier, ...next, prior, origin, last };
 			}
 			if (isBlock(item)) noteFile(ctx, data.items[indexOf(item)]);
 			data.left = data.left.filter((other) => !sameItem(other, item));
@@ -249,14 +259,20 @@ function createStore(ctx, bytes) {
 		},
 		finish(item) {
 			const found = recorded(item);
-			found.status = "done";
-			delete found.before;
+			settleItem(found);
 			const { value, separator } = found;
 			for (const other of leftBeside(item)) {
-				Object.assign(other, { value, separator, status: "done" });
-				delete other.before;
+				Object.assign(other, { value, separator });
+				settleItem(other);
 			}
 			store.save();
+		},
+		// Ends the changes of these items that were cut off, because the user said no to them since.
+		refuse(items) {
+			for (const item of items) {
+				const found = data.items[indexOf(item)];
+				if (found?.status === "pending") found.refused = true;
+			}
 		},
 		startRemoval(item) {
 			recorded(item).status = "removing";
