@@ -146,8 +146,9 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
   For a rules block it is remembered also after the part has left, until `remove` has taken out everything. A skipped
   skill is asked about every time.
 - A rules block that creedify has no record of may hold an edit of yours, so you are asked about it, and `--yes` keeps
-  it. A `remove` of everything leaves it in its file and names it. Without a question creedify replaces only a block that
-  was there before it wrote its first one, and that only while you have not answered "keep yours" about that file.
+  it. A `remove` of everything leaves it in its file and names it, unless its text is from before creedify. Without a
+  question creedify replaces only a block that was there before it wrote its first one, and that only while you have not
+  answered "keep yours" about that file.
 - A value you deleted is asked about again, and stays deleted under `--yes`.
 - What failed, was skipped for a missing need or was cut off is finished by running again. A run that was killed half way
   is settled by the next run.
@@ -173,7 +174,8 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
   an edit. If no agent reads that file any more, delete the block by hand.
 - A setting or skill that moves to another part stays where it is; the preview says only the record changes.
 - When a part is new, changed or in another place of the list in a way that changes none of your files, such as a rule
-  while no block is installed, the preview says that only the record changes and names the part.
+  while no block is installed, the preview says that only the record changes and names the part. A new place counts only
+  for an agent that has both of the parts that changed places.
 - If you move the clone, run `./install.sh` from its new place.
 
 ## Options
