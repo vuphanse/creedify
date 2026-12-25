@@ -12,9 +12,8 @@ import { stageBundle } from "./bundle.mjs";
 import {
 	createBackup,
 	FileError,
-	homeRelative,
+	fileOnRecord,
 	makeOwnFolder,
-	markCreated,
 	readManaged,
 	writeManaged,
 	attempt,
@@ -22,7 +21,7 @@ import {
 import { writeEntry, keepEdited } from "./mcp.mjs";
 import { withEarlierRules } from "./part-rules.mjs";
 import { orderOn } from "./plan-block.mjs";
-import { isAnswerTo, placeOf, sameItem } from "./plan-item.mjs";
+import { fileOf, isAnswerTo, sameItem } from "./plan-item.mjs";
 import {
 	applyOrder,
 	blockText,
@@ -35,7 +34,7 @@ import {
 } from "./plan.mjs";
 import { agentsInUse, updateChosen } from "./record.mjs";
 import { doneText, keptEdited, notAttempted, whatOf } from "./report.mjs";
-import { answerFor, recordedAt, shareAnswers } from "./shared-file.mjs";
+import { isBlock, noteFile, recordedAt } from "./shared-file.mjs";
 import { putInPlace } from "./skills.mjs";
 import { InstallError, runInstall, stillLacking } from "./tools.mjs";
 
@@ -86,10 +85,9 @@ const WRITES = {
 			}
 			store.begin(next);
 		}
-		const shared = change.also ? itemsOf(change).map((i) => i.location) : [];
-		writeManaged(ctx, store, backup, at.file, edit.text, shared);
+		writeManaged(ctx, store, backup, at.file, edit.text);
 		if (edit.containers?.length) {
-			const { containers } = store.data.files[homeRelative(ctx, at.file)];
+			const { containers } = fileOnRecord(ctx, store, at.file);
 			for (const path of edit.containers) {
 				if (!containers.some((known) => isDeepStrictEqual(known, path))) {
 					containers.push(path);
@@ -136,10 +134,6 @@ function make(run, planned) {
 		planned.op === "import" ? "import" : (planned.item?.kind ?? "link");
 	const change = kind === "block" ? blockAtItsTurn(run, planned) : planned;
 	if (!change) return null;
-	if (change.made) {
-		const names = itemsOf(change).map(({ location }) => location);
-		markCreated(run.store, names);
-	}
 	const write = change.op === "adopt" ? adopt : (WRITES[kind] ?? WRITES.file);
 	const kept = write(run, change)?.kept;
 	if (change.item) run.store.forgetAnswers(itemsOf(change));
@@ -188,10 +182,12 @@ function recordRun(ctx, store, plan) {
 	store.save();
 }
 
-// An item has one answer, the last, and a block one for each file that its agent has read.
-function remember(ctx, { data }, answer, item = answer) {
-	const others = data.kept.filter((kept) => !isAnswerTo(ctx, kept, item));
-	data.kept = [...others, answerFor(ctx, answer, item)];
+// An item has one answer, the last, and so has the block of a file.
+function remember(ctx, { data }, answer) {
+	const next = { ...answer };
+	if (isBlock(next)) noteFile(ctx, next);
+	const others = data.kept.filter((kept) => !isAnswerTo(ctx, kept, next));
+	data.kept = [...others, next];
 }
 
 // Runs each install once, however many parts wait for it.
@@ -241,11 +237,10 @@ function listSkills({ ctx, store, plan }, id, changes) {
 function dropReplaced({ ctx, store }, replaced) {
 	const goes = replaced.map(({ target }) => target);
 	for (const item of replaced) {
-		const place = placeOf(ctx, item);
-		const taken = recordedAt(ctx, store, place).some(
+		const taken = recordedAt(ctx, store, fileOf(ctx, item)).some(
 			({ target, status }) => status === "done" && !goes.includes(target),
 		);
-		if (place !== null && taken) store.leave(item);
+		if (taken) store.leave(item);
 	}
 }
 
@@ -294,10 +289,9 @@ export async function applyPlan(ctx, store, plan) {
 		updateChosen(store.data, { drop: { [id]: record.targets } });
 		store.save();
 	};
-	const isBlock = (change) => change.item?.kind === "block";
-	const blocks = changes.filter(isBlock);
+	const blocks = changes.filter(({ item }) => isBlock(item));
 	const others = changes.filter(
-		(change) => !isBlock(change) && change.op !== "command",
+		({ item, op }) => !isBlock(item) && op !== "command",
 	);
 	const of = (id, changes) => changes.filter((change) => change.part === id);
 	const install = installer(run, plan, done);
@@ -358,11 +352,8 @@ export async function applyPlan(ctx, store, plan) {
 		await apply(part.id, of(part.id, blocks));
 		finish(part);
 	}
-	for (const { item, made, answer } of plan.takes ?? []) {
+	for (const item of plan.takes ?? []) {
 		if (broken.has(item.part)) continue;
-		if (made) markCreated(store, [item.location]);
-		// First, or a run that is cut off in between would leave a block that no answer holds back.
-		if (answer) remember(ctx, store, answer, item);
 		store.begin(item);
 		store.finish(item);
 	}
@@ -378,7 +369,6 @@ export async function applyPlan(ctx, store, plan) {
 	for (const agent of Object.keys(store.data.ruleOrders)) {
 		if (!inUse.has(agent)) delete store.data.ruleOrders[agent];
 	}
-	shareAnswers(ctx, store.data);
 	// Saving would bring a deleted record back.
 	if (store.exists) store.save();
 	const backup = run.backup.dir && ctx.tilde(run.backup.dir);

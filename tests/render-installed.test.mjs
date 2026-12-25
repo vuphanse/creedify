@@ -116,7 +116,7 @@ const BAD = {
 			s.write(".claude/.credentials.json", "{}");
 			symlinkSync(s.path(".claude/.credentials.json"), s.path(file));
 		},
-		/a file that creedify never reads or writes/,
+		/creedify does not follow where ~\/\S+ leads now, so neither file was touched/,
 	],
 };
 

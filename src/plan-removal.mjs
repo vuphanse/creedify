@@ -10,9 +10,11 @@ import { blockText, orderOn, recordsWithout } from "./plan-block.mjs";
 import {
 	ABSENT,
 	decide,
+	fileOf,
 	holder,
 	isAnswerTo,
 	isOwn,
+	placeOf,
 	PlanError,
 	readState,
 	reasonOf,
@@ -32,7 +34,14 @@ import {
 	whatOf,
 	willBeSaved,
 } from "./report.mjs";
-import { unknownFiles } from "./shared-file.mjs";
+import {
+	hasMoved,
+	heldBack,
+	heldEntry,
+	isBlock,
+	isHeld,
+	unknownFiles,
+} from "./shared-file.mjs";
 import { readSkill, readSource } from "./skills.mjs";
 import { TARGETS } from "./targets.mjs";
 
@@ -103,7 +112,11 @@ const PLACES = {
 	block(ctx, { location, target }) {
 		const instructions = targetOf(target)?.instructions;
 		if (!instructions || location !== fromHome(instructions)) return null;
-		return { where: instructions, at: { file: ctx.expand(instructions) } };
+		const at = {
+			file: ctx.expand(instructions),
+			real: placeOf(ctx, { location }),
+		};
+		return { where: instructions, at };
 	},
 	mcp(ctx, { location, target }) {
 		if (typeof location !== "string" || !targetOf(target)) return null;
@@ -277,18 +290,18 @@ const quietly = (change) => ({ ...change, op: "forget", quiet: true });
 
 const alsoOf = (changes) => changes.slice(1).map(({ item }) => item);
 
-// Items that stand for one folder or one file, by where that leads.
-function shared(ctx, out, changes, kind, keyOf) {
+// Skills that stand for one folder, by where that leads.
+function skillsByPlace(ctx, out, changes) {
 	const groups = new Map();
 	for (const change of changes) {
-		if (change.item.kind !== kind) continue;
+		if (change.item.kind !== "skill") continue;
 		guarded(out, change.item, () => {
-			const key = keyOf(change);
-			if (!groups.has(key)) groups.set(key, []);
-			groups.get(key).push(change);
+			const place = realPlace(ctx, change.at.place);
+			if (!groups.has(place)) groups.set(place, []);
+			groups.get(place).push(change);
 		});
 	}
-	return [...groups.values()];
+	return groups.values();
 }
 
 // The last part in the list that is installed on the agent, stays, and by its record declares
@@ -367,8 +380,7 @@ function handOver(ctx, out, change, next) {
 // Two agents' skills folders can be one. It is left to the agent that still has it, and put
 // back a single time when the last one goes.
 function planSkills(ctx, out, changes, { goes, heir }) {
-	const keyOf = ({ at }) => realPlace(ctx, at.place);
-	for (const group of shared(ctx, out, changes, "skill", keyOf)) {
+	for (const group of skillsByPlace(ctx, out, changes)) {
 		const going = group.filter(({ item }) => goes(item));
 		if (!going.length) continue;
 		if (going.length < group.length) {
@@ -389,18 +401,21 @@ function planSkills(ctx, out, changes, { goes, heir }) {
 	}
 }
 
+// Whether a part that goes had a say in the block of these agents.
+const isTouched = (store, drop, agents) =>
+	Object.entries(drop).some(([id, from]) =>
+		installedAgents(store.data, id).some(
+			(target) => agents.includes(target) && (from?.includes(target) ?? true),
+		),
+	);
+
 // A block that stays loses the rules of the parts that go. `group` are the blocks on record for its
 // file, those that go included. An unedited one is compared even when these parts have no rules on
 // record, because it can hold one that an earlier run could not take out.
 function planRender(ctx, out, store, { drop, group, staying }) {
 	const all = group.map(({ target }) => target);
 	const agents = staying.map(({ target }) => target);
-	const touched = Object.entries(drop).some(([id, from]) =>
-		installedAgents(store.data, id).some(
-			(target) => all.includes(target) && (from?.includes(target) ?? true),
-		),
-	);
-	if (!touched) return;
+	if (!isTouched(store, drop, all)) return;
 
 	const before = withBlockAgents(store.data);
 	const records = recordsWithout(before, drop);
@@ -455,21 +470,35 @@ function planRender(ctx, out, store, { drop, group, staying }) {
 	out.skipped.push({ part: change.part, what: whatOf(change), why });
 }
 
-// `renders` are the agents whose block the run writes itself.
-function planBlocks(ctx, out, store, changes, { drop, goes, renders }) {
-	const keyOf = ({ at }) => guardPath(ctx, at.file);
+// `renders` are the agents whose block the run writes itself. Those of `pairs` only leave the record.
+function planBlocks(ctx, out, store, changes, { drop, goes, renders, pairs }) {
+	const blocks = changes.filter(({ item }) => isBlock(item));
+	const free = blocks.filter(({ item }) => !isHeld(pairs, item.target));
+	const leaving = blocks.filter(
+		(change) => !free.includes(change) && goes(change.item),
+	);
+	// Those that hold others back go last, or the others would be free after a run that was cut off.
+	leaving.sort((a, b) => hasMoved(ctx, a.item) - hasMoved(ctx, b.item));
+	out.changes.push(...leaving.map(quietly));
+	for (const pair of pairs) {
+		const isMeant =
+			pair.items.some(goes) ||
+			leaving.some(({ item }) => isHeld([pair], item.target));
+		if (!isMeant && !isTouched(store, drop, pair.agents)) continue;
+		out.skipped.push(heldEntry(ctx, pair, pair.items.every(goes)));
+	}
 	// By file, because the run can write it for an agent that has no block on record yet.
 	const rendered = new Set(
 		[...renders].map((id) =>
 			guardPath(ctx, ctx.expand(targetOf(id).instructions)),
 		),
 	);
-	for (const group of shared(ctx, out, changes, "block", keyOf)) {
+	for (const [place, group] of Map.groupBy(free, ({ at }) => at.real)) {
 		const going = group.filter(({ item }) => goes(item));
 		const staying = group.filter(({ item }) => !goes(item));
 		const [first] = going.length ? going : staying;
 		guarded(out, first.item, () => {
-			const written = rendered.has(keyOf(first));
+			const written = rendered.has(place);
 			if (!staying.length && !written) {
 				planItem(ctx, out, { ...first, also: alsoOf(going) });
 				return;
@@ -570,7 +599,8 @@ export function planRemoval(ctx, store, choose) {
 
 	// The `remove` command also looks again at the blocks that stayed when their part went. They come
 	// last, so that a file is named for an agent that has its block on record.
-	const again = choose?.goes ? [] : store.data.left.filter(goes);
+	const left = choose?.goes ? [] : store.data.left;
+	const again = left.filter((item) => goes(item) && !hasMoved(ctx, item));
 	// Newest first, so that what one item made for another is undone after it.
 	const located = [];
 	for (const item of [...again, ...store.data.items].toReversed()) {
@@ -585,10 +615,19 @@ export function planRemoval(ctx, store, choose) {
 		guarded(out, change.item, () => planItem(ctx, out, change));
 	}
 	planSkills(ctx, out, located, { goes, heir });
-	planBlocks(ctx, out, store, located, { drop, goes, renders });
+	// Those that stayed in one of two files which are left alone stay for as long as that holds.
+	const besides = ({ was, now }) =>
+		again
+			.filter((item) => [was, now].includes(fileOf(ctx, item)))
+			.map(({ target }) => target);
+	const pairs = heldBack(ctx, store, { left }).map((pair) => ({
+		...pair,
+		agents: [...pair.agents, ...besides(pair)],
+	}));
+	planBlocks(ctx, out, store, located, { drop, goes, renders, pairs });
 	if (!choose) {
 		// Once the record is gone, nothing can tell these from blocks that were there before creedify.
-		for (const file of unknownFiles(ctx, store)) {
+		for (const file of unknownFiles(ctx, store, pairs)) {
 			out.skipped.push({ what: `rules block in ~/${file}`, why: unknownStays });
 		}
 		planOwn(ctx, out, store);

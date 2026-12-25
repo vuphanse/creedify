@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { assertHeld, assertNoneHeld } from "./helpers/changed-links.mjs";
 import { items, STATE } from "./helpers/install.mjs";
 import { editState, runOk } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
@@ -419,6 +420,17 @@ test("a repeated run is silent after a new order for agents that share a file", 
 	}
 });
 
+// Codex gets a link in place of its file, whose block says something else. The steps that creedify gives
+// for that lead to one block for both.
+const LINKED = {
+	...{ at: CODEX, was: CODEX, now: CLAUDE },
+	others: ["Claude Code"],
+};
+async function joined(s) {
+	await runOk(s, ["remove", "fx-rules", "--yes"]);
+	assertNoneHeld(await run(s, "fx-rules", BOTH_AGENTS));
+}
+
 test("a run without the folders records the order that a file has for an agent linked to it", async () => {
 	const { s, install } = listBox();
 	const parts = "fx-rules,aaa,bbb";
@@ -427,7 +439,8 @@ test("a run without the folders records the order that a file has for an agent l
 	assert.deepEqual(shown(s), ["Of bbb.", "Of aaa."]);
 	rmSync(s.path(CODEX));
 	lead(s);
-	await run(s, "fx-rules", BOTH_AGENTS);
+	await assertHeld(s, () => run(s, "fx-rules", BOTH_AGENTS), LINKED);
+	await joined(s);
 	const { claude, codex } = ordersOf(s);
 	assert.deepEqual(codex, claude);
 	await assertSilent(s, () => run(s, "fx-rules", BOTH_AGENTS));
@@ -436,7 +449,7 @@ test("a run without the folders records the order that a file has for an agent l
 test("agents whose files become one know each other's parts in the order of them", async () => {
 	for (const next of [
 		(s) => run(s, "fx-rules", BOTH_AGENTS),
-		(s) => ok(memorize(s, "memo")),
+		(s) => memorize(s, "memo"),
 		(s) => runOk(s, ["remove", PART, "--yes"]),
 	]) {
 		const { s, both, one } = folderBox();
@@ -444,7 +457,8 @@ test("agents whose files become one know each other's parts in the order of them
 		await both(`fx-rules,${PART},aaa,bbb`, "codex");
 		rmSync(s.path(CODEX));
 		lead(s);
-		await next(s);
+		await assertHeld(s, next, LINKED);
+		await joined(s);
 		assert.match(s.read(CLAUDE), /Of bbb\./);
 		assert.doesNotMatch(s.read(CLAUDE), /Of aaa\./);
 	}

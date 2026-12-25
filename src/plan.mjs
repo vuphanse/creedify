@@ -328,8 +328,9 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 		try {
 			const out = planned.get(part.id);
 			const by = { records, inRun };
-			Object.assign(orders, proposeBlock(world, out, part, targets, by));
-			for (const target of targets) renders.add(target);
+			const written = proposeBlock(world, out, part, targets, by);
+			Object.assign(orders, written);
+			for (const target of Object.keys(written)) renders.add(target);
 			if (targets.includes("codex")) notes.push(...legacyNote(ctx));
 			if (targets.length) notes.push(...localDocsNote(ctx));
 		} catch (error) {
@@ -641,7 +642,11 @@ export function makePlan({
 	return {
 		...all,
 		changes: [...(removal?.changes ?? []), ...all.changes],
-		skipped: [...(removal?.skipped ?? []), ...all.skipped],
+		// Both halves of a run can meet one pair of files that is left alone.
+		skipped: [...(removal?.skipped ?? []), ...all.skipped].filter(
+			({ pair }, i, entries) =>
+				!pair || entries.findIndex((entry) => entry.pair === pair) === i,
+		),
 		notes,
 		failed: [
 			...(removal?.failed ?? []),
@@ -700,10 +705,7 @@ export function settle(plan, answers) {
 		const { part, change, why, kept } = asked;
 		const { unread = [] } = asked;
 		skipped.push({ part, what: whatOf(change), why }, ...unread);
-		// For each agent that reads the file, since it can be the file of any of them alone later.
-		for (const { target, location } of kept ? itemsOf(change) : []) {
-			remember.push({ ...kept, target, location });
-		}
+		if (kept) remember.push(kept);
 		if (asked.ends) refused.push(...itemsOf(change));
 		takes.push(...(asked.takes ?? []));
 	}

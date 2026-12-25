@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { cpSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { test } from "node:test";
 import { BEGIN, END } from "../src/preferences/block.mjs";
+import { assertHeld } from "./helpers/changed-links.mjs";
 import { afterEachCut } from "./helpers/cut-off.mjs";
 import { items, questions, STATE } from "./helpers/install.mjs";
 import { editState, runOk } from "./helpers/remove.mjs";
@@ -50,7 +51,7 @@ async function linkedBox(file) {
 	return s;
 }
 
-// What makes creedify drop what it knew of a block whose file it cannot read any more.
+// What takes a block off the record while creedify cannot read its file.
 const LOSES = {
 	"its part is unticked for the agent": (s) =>
 		runOk(s, ["--targets", "codex"], { parts: ["fx-skills"], confirm: true }),
@@ -60,12 +61,6 @@ const LOSES = {
 			confirm: true,
 		}),
 	"its part is removed": (s) => runOk(s, ["remove", "fx-rules", "--yes"]),
-	"the agent gets a block of its own"(s) {
-		// An answer that was given before does not hold for new rules.
-		giveRule(s, "fx-rules", "A new rule.");
-		const answers = { [idOf("codex")]: "ours", confirm: true };
-		return runOk(s, flags("codex"), answers);
-	},
 };
 
 // How the file is out of reach meanwhile, and what brings Claude Code to it.
@@ -116,11 +111,47 @@ for (const [where, { file, away, back: comesBack }] of Object.entries(FAR)) {
 					away(s);
 					await lose(s);
 					comesBack(s, edited);
-					await assertKept(s, file, edited, back);
+					const { out } = await back(s);
+					assert.equal(s.read(file), edited);
+					const said = asked ? "kept earlier" : "kept yours";
+					assert.ok(out.includes(`the rules block: ${said}`), out);
+					// The block was left in its file, so it is known there.
+					assert.ok(blocks(s).includes("claude"));
+					const before = s.snapshot();
+					const again = await back(s);
+					assert.deepEqual(questions(again), []);
+					assert.match(again.out, /^Nothing to change\.$/m);
+					assert.deepEqual(s.snapshot(), before);
+					await runOk(s, ["remove", "--yes"]);
+					assert.equal(s.read(file), edited);
 				}
 			}
 		});
 	}
+
+	test(`an edit ${where} keeps its agent from getting a block of its own`, async () => {
+		const change = { at: FILES.codex, was: file, now: FILES.codex };
+		for (const asked of [true, false]) {
+			for (const back of Object.values(RETURNS)) {
+				const s = await linkedBox(file);
+				const edited = edit(s, file);
+				if (asked) await yes(s, "codex");
+				away(s);
+				// An answer that was given before does not hold for new rules.
+				giveRule(s, "fx-rules", "A new rule.");
+				const answers = { [idOf("codex")]: "ours", confirm: true };
+				const own = (box) => runOk(box, flags("codex"), answers);
+				assert.deepEqual(questions(await assertHeld(s, own, change)), []);
+				comesBack(s, edited);
+				const others = ["Claude Code"];
+				const run = await assertHeld(s, back, { ...change, others });
+				assert.deepEqual(questions(run), []);
+				const remove = (box) => runOk(box, ["remove", "--yes"]);
+				await assertHeld(s, remove, change);
+				assert.equal(s.read(file), edited);
+			}
+		}
+	});
 }
 
 // The user moves the file of Codex to where Claude Code reads it, and links to it for a while.
@@ -449,20 +480,27 @@ for (const [what, textOf] of Object.entries(PUT_BACK)) {
 		const { s, text } = await refusedBox();
 		link(s, "antigravity", FILES.claude);
 		const { out } = await yes(s, "antigravity");
-		assert.match(out, /the rules block: kept yours/);
+		assert.match(out, /the rules block: kept earlier/);
+		assert.equal(s.read(FILES.claude), text);
+		giveRule(s, "fx-rules", "A newer rule.");
+		const answers = { [idOf("antigravity")]: "theirs", confirm: true };
+		const run = await runOk(s, flags("antigravity"), answers);
+		assert.equal(questions(run).length, 1);
 		assert.equal(s.read(FILES.claude), text);
 	});
 }
 
 // The file that Claude Code is linked to, and how Codex comes to be the only one to read it.
 const LINKED = {
-	"in the other agent's file": { file: FILES.codex },
+	"in the other agent's file": { file: FILES.codex, said: "kept earlier" },
 	"in a file that both are linked to": {
 		file: DOTFILE,
+		said: "kept earlier",
 		before: (s) => link(s, "codex", DOTFILE),
 	},
 	"in a file that was moved since": {
 		file: FILES.codex,
+		said: "kept yours",
 		after(s) {
 			s.write(DOTFILE, s.read(FILES.codex));
 			unlink(s, "codex");
@@ -483,16 +521,15 @@ async function refusedLink({ file, before = () => {} }) {
 	return s;
 }
 
-for (const [where, { file, before, after = () => {} }] of Object.entries(
-	LINKED,
-)) {
+for (const [where, linked] of Object.entries(LINKED)) {
 	test(`an answer about a block ${where} outlives the link by which it was given`, async () => {
-		const s = await refusedLink({ file, before });
+		const { file, said, after = () => {} } = linked;
+		const s = await refusedLink(linked);
 		s.write(file, older("old rules"));
 		unlink(s, "claude");
 		after(s);
 		const { out } = await yes(s, "codex");
-		assert.match(out, /the rules block: kept yours/);
+		assert.ok(out.includes(`the rules block: ${said}`), out);
 		assert.equal(s.read(FILES.codex), older("old rules"));
 	});
 }
@@ -555,7 +592,7 @@ for (const [what, act] of Object.entries(ELSEWHERE)) {
 		await runOk(s, ["--parts", "fx-skills", "--targets", "claude", "--yes"]);
 		await act(s);
 		link(s, "codex", DOTFILE);
-		assert.match((await yes(s, "codex")).out, /the rules block: kept yours/);
+		assert.match((await yes(s, "codex")).out, /the rules block: kept/);
 		assert.equal(s.read(DOTFILE), older("old rules"));
 	});
 }
@@ -576,12 +613,13 @@ test("an answer about a file does not hold back the block that its agent has in 
 	assert.equal(s.read(FILES.claude), declined);
 });
 
-test("an answer without its file, as an earlier version kept it, holds while its link is there", async () => {
+test("an answer without its file, as an earlier version kept it, is asked for again and replaces nothing", async () => {
 	const s = await refusedLink(LINKED["in the other agent's file"]);
 	editState(s, ({ kept }) => kept.forEach((answer) => delete answer.file));
 	s.write(FILES.codex, older("old rules"));
+	assert.match((await yes(s, "claude")).out, /the rules block: kept yours/);
 	assert.match((await yes(s, "claude")).out, /the rules block: kept earlier/);
-	assert.match((await yes(s, "codex")).out, /the rules block: kept yours/);
+	assert.match((await yes(s, "codex")).out, /the rules block: kept earlier/);
 	assert.equal(s.read(FILES.codex), older("old rules"));
 });
 

@@ -3,6 +3,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
+	fileOnRecord,
 	homeRelative,
 	ownFolder,
 	readClaudeFile,
@@ -540,7 +541,7 @@ function beginItem({ store, part }, target, name, entry, current) {
 
 // Writes a changed file, or deletes one that creedify made and that holds nothing again.
 function writeFile(ctx, io, path, text, empty) {
-	const created = io.store.data.files[homeRelative(ctx, path)]?.created;
+	const created = fileOnRecord(ctx, io.store, path)?.created;
 	writeManaged(ctx, io.store, io.backup, path, created && empty ? null : text);
 }
 
@@ -595,7 +596,7 @@ export function writeEntry(ctx, io, target, name, entry) {
 		beginItem(io, target, name, entry, current);
 		writeFile(ctx, io, path, printJson(doc), false);
 		if (made.length) {
-			io.store.data.files[homeRelative(ctx, path)].containers.push(...made);
+			fileOnRecord(ctx, io.store, path).containers.push(...made);
 			io.store.save();
 		}
 		return finish();
@@ -716,7 +717,7 @@ export function restoreEntry(ctx, io, target, name, prior) {
 		io.store.startRemoval(key);
 		if (prior.present) setAt(doc, ["mcpServers", name], prior.value);
 		else if (current.present) {
-			const made = io.store.data.files[homeRelative(ctx, path)]?.containers;
+			const made = fileOnRecord(ctx, io.store, path)?.containers;
 			deleteAt(
 				doc,
 				["mcpServers", name],

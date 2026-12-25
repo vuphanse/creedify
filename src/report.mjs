@@ -493,6 +493,32 @@ export function leftReason(change, state) {
 	}
 }
 
+// Why a block is left alone whose agent reads another file by now than the one that creedify wrote it to,
+// and what to do by hand. `now` is null where creedify does not follow the path, `holds` are those of the
+// two files that can have a block. `isLeft` says that the part is off the record, and `isGone` that this
+// run takes it off, so that it is not to be installed again.
+export function heldReason(pair) {
+	const { path, was, now, isThere, holds, own, others } = pair;
+	const { part, isLeft, isGone } = pair;
+	const leads = now
+		? `${now}${isThere ? "" : ", which does not exist,"} is read in its place now`
+		: `creedify does not follow where ${path} leads now`;
+	const also = others.length
+		? `, nor for another agent that reads one of them (${others.join(", ")})`
+		: "";
+	const why = `creedify last wrote it to ${was}, and ${leads}, so neither file was touched for ${own.join(" and ")}${also}`;
+	const steps = holds.length
+		? [
+				`delete the block by hand, from its BEGIN line to its END line, in ${holds.join(" and in ")}`,
+			]
+		: [];
+	if (isGone) return [why, ...steps].join("; ");
+	// A part that was removed is not ticked any more, so it has to be named.
+	const remove = isLeft ? "" : `./install.sh remove ${part} and `;
+	steps.push(`run ${remove}./install.sh --parts ${part}`);
+	return `${why}; put ${path} back as before and run ./install.sh, or ${steps.join(", then ")}`;
+}
+
 export const editedBlockReason = (rules) =>
 	`you edited the block, so it is left as it is; take these rules out by hand: ${rules.map((rule) => rule.rule).join(" / ")}`;
 

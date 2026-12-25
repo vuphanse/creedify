@@ -5,7 +5,9 @@ import { setImmediate as turn } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { homeRelative } from "./files.mjs";
 import { sameEntry, tablesBeside } from "./mcp.mjs";
+import { placeOf } from "./plan-item.mjs";
 import { itemsOf, PlanError, readState } from "./plan.mjs";
+import { heldBack, isBlock, isHeld } from "./shared-file.mjs";
 import { backupSkill, installSkill } from "./skills.mjs";
 
 // A signal that arrived while a command ran is acted on only when the event loop turns, which
@@ -66,8 +68,20 @@ const sameBeside = (ctx, { item, beside }) =>
 	!beside ||
 	isDeepStrictEqual(tablesBeside(ctx, item.target, item.location), beside);
 
-export function checkUnchanged({ ctx, plan }, planned) {
+// The paths of the agents can come to lead to other files while the preview waits.
+function samePlace({ ctx, store }, change) {
+	if (!isBlock(change.item)) return true;
+	const pairs = heldBack(ctx, store);
+	return itemsOf(change).every(
+		(item) =>
+			placeOf(ctx, item) === change.at.real && !isHeld(pairs, item.target),
+	);
+}
+
+export function checkUnchanged(run, planned) {
+	const { ctx, plan } = run;
 	if (
+		samePlace(run, planned) &&
 		sameState(planned, readState(ctx, planned), planned.seen) &&
 		sameBeside(ctx, planned)
 	) {

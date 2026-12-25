@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { lstatSync, mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { test } from "node:test";
 import { BEGIN } from "../src/preferences/block.mjs";
+import { assertHeld, assertNoneHeld } from "./helpers/changed-links.mjs";
 import { items } from "./helpers/install.mjs";
 import { runOk } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
@@ -104,7 +105,17 @@ async function linkedLater(owner, order, text, gone, between = () => {}) {
 	return s;
 }
 
-test("a file that a link makes the file of both is as before when they go one by one", async () => {
+const LABELS = { claude: "Claude Code", codex: "Codex" };
+
+// What changed when a link to the file of `owner` took the place of the other one.
+const linkTo = (owner) => ({
+	at: FILES[other(owner)],
+	was: FILES[other(owner)],
+	now: FILES[owner],
+	others: [LABELS[owner]],
+});
+
+test("a file that a link makes the file of both is left alone when they go one by one", async () => {
 	for (const owner of ["claude", "codex"]) {
 		for (const [text, gone] of [
 			["orig", "mine\n"],
@@ -113,9 +124,13 @@ test("a file that a link makes the file of both is as before when they go one by
 			for (const order of [owner, other(owner)]) {
 				for (const first of [owner, other(owner)]) {
 					const s = await linkedLater(owner, order, text, gone);
-					await untick(s, first);
-					assert.match(s.read(FILES[owner]), /PERSONAL-PREFERENCES/);
-					await remove(s);
+					await assertHeld(s, (box) => untick(box, first), linkTo(owner));
+					if (first === owner) {
+						await assertHeld(s, remove, linkTo(owner));
+						continue;
+					}
+					// The other block went with its file, so no changed path is on record any more.
+					assertNoneHeld(await remove(s));
 					assertAsBefore(s, owner, text);
 				}
 			}
@@ -123,11 +138,11 @@ test("a file that a link makes the file of both is as before when they go one by
 	}
 });
 
-test("a file that a linked folder makes the file of both is as before", async () => {
+test("a file that a linked folder makes the file of both is left alone", async () => {
 	const file = "AGENTS.md";
-	for (const [own, linked] of [
-		[".codex", ".gemini"],
-		[".gemini", ".codex"],
+	for (const [own, linked, label] of [
+		[".codex", ".gemini", "Codex"],
+		[".gemini", ".codex", "Antigravity"],
 	]) {
 		for (const order of [
 			["codex", "antigravity"],
@@ -140,8 +155,12 @@ test("a file that a linked folder makes the file of both is as before", async ()
 			for (const agent of order) await installFor(s, agent);
 			rmSync(s.path(linked), { recursive: true });
 			symlinkSync(s.path(own), s.path(linked));
-			await remove(s);
-			assert.equal(s.read(`${own}/${file}`), "orig");
+			await assertHeld(s, remove, {
+				at: `${linked}/${file}`,
+				was: `${linked}/${file}`,
+				now: `${own}/${file}`,
+				others: [label],
+			});
 		}
 	}
 });
@@ -156,17 +175,23 @@ test("a block that differed from the other agent's is not taken for an edited on
 		for (const order of [owner, other(owner)]) {
 			for (const first of [null, owner, other(owner)]) {
 				const s = await linkedLater(owner, order, "orig", "mine\n", addRule);
-				if (first) await untick(s, first);
-				const { out } = await remove(s);
+				if (first) {
+					await assertHeld(s, (box) => untick(box, first), linkTo(owner));
+				}
+				if (first === other(owner)) {
+					const { out } = await remove(s);
+					assert.doesNotMatch(out, /you edited/);
+					assertAsBefore(s, owner, "orig");
+					continue;
+				}
+				const { out } = await assertHeld(s, remove, linkTo(owner));
 				assert.doesNotMatch(out, /you edited/);
-				assertAsBefore(s, owner, "orig");
 			}
 		}
 	}
 });
 
-// The blocks differ, so what the file holds says which of the two it is.
-test("a block that moved to the other agent's file with its file is still creedify's", async () => {
+test("a block that moved to the other agent's file with its file is left alone there", async () => {
 	const TEXTS = [
 		["orig", "mine\n"],
 		["orig\n", "mine"],
@@ -184,13 +209,14 @@ test("a block that moved to the other agent's file with its file is still creedi
 					await installFor(s, other(order));
 					renameSync(s.path(FILES[other(owner)]), s.path(FILES[owner]));
 					symlinkSync(s.path(FILES[owner]), s.path(FILES[other(owner)]));
+					const before = s.read(FILES[owner]);
+					assert.ok(before.startsWith(moved));
 					if (update) {
-						const again = await runOk(s, ["--yes"]);
-						assert.doesNotMatch(again.out, /kept yours/);
-						assert.match(s.read(FILES[owner]), /A new rule\./);
+						const again = (box) => runOk(box, ["--yes"]);
+						const { out } = await assertHeld(s, again, linkTo(owner));
+						assert.doesNotMatch(out, /kept yours/);
 					}
-					await remove(s);
-					assertAsBefore(s, owner, moved);
+					await assertHeld(s, remove, linkTo(owner));
 				}
 			}
 		}
@@ -212,7 +238,7 @@ test("an instruction file that the user deleted stops no run", async () => {
 
 for (const update of [false, true]) {
 	const after = update ? "and an update" : "and no update";
-	test(`a file that a link makes the file of both is as before, after a link ${after}`, async () => {
+	test(`a file that a link makes the file of both is left alone, after a link ${after}`, async () => {
 		const TEXTS = [
 			["orig", "mine\n"],
 			["orig\n", "mine"],
@@ -226,11 +252,10 @@ for (const update of [false, true]) {
 					const s = await linkedLater(owner, order, text, gone);
 					if (update) {
 						addRule(s);
-						await runOk(s, ["--yes"]);
-						assert.match(s.read(FILES[owner]), /A new rule\./);
+						const again = (box) => runOk(box, ["--yes"]);
+						await assertHeld(s, again, linkTo(owner));
 					}
-					await remove(s);
-					assertAsBefore(s, owner, text);
+					await assertHeld(s, remove, linkTo(owner));
 				}
 			}
 		}
@@ -238,15 +263,18 @@ for (const update of [false, true]) {
 }
 
 const DOTFILE = "dotfiles/AGENTS.md";
-const linkTo = (s, agent, file) =>
+const link = (s, agent, file) =>
 	symlinkSync(s.path(file), s.path(FILES[agent]));
 const unlink = (s, agent) => rmSync(s.path(FILES[agent]));
+
+// What changed when a file of Claude Code's own took the place of its link to `file`.
+const ownFor = (file) => ({ at: FILES.claude, was: file, now: FILES.claude });
 
 // These agents have the block in `file`, where the user had `text`, each by a link unless it is its own.
 async function linked(file, text, agents = ["claude"]) {
 	const s = sandbox();
 	if (text !== null) s.write(file, text);
-	for (const agent of agents) linkTo(s, agent, file);
+	for (const agent of agents) link(s, agent, file);
 	await installFor(s, agents.join());
 	return s;
 }
@@ -283,9 +311,8 @@ for (const [which, replace] of Object.entries(REPLACED)) {
 				for (const own of ["mine\n\n", "", "\n\n"]) {
 					const s = await linked(file, text);
 					await replace(s, file, own);
-					await remove(s);
-					assertHolds(s, FILES.claude, own);
-					if (file !== DOTFILE) assertHolds(s, file, text);
+					assert.ok(s.read(FILES.claude).startsWith(own));
+					await assertHeld(s, remove, ownFor(file));
 				}
 			}
 		}
@@ -298,25 +325,36 @@ test("a run without news says and writes nothing after an own file took the plac
 		putOwn(s, file, "mine\n\n");
 		await installFor(s, "claude");
 		const before = s.snapshot();
-		const again = await installFor(s, "claude");
+		const install = (box) => installFor(box, "claude");
+		const again = await assertHeld(s, install, ownFor(file));
 		assert.match(again.out, /^Nothing to change\.$/m);
 		assert.deepEqual(s.snapshot(), before);
 	}
 });
 
-// What moves the file, or writes it anew, and leaves it the same one. Gives where it is then.
+test("a link that is turned round leaves the file alone in its new place", async () => {
+	for (const text of ["orig", "orig\n\n", null]) {
+		for (const update of [false, true]) {
+			const s = await linked(FILES.codex, text);
+			renameSync(s.path(FILES.codex), s.path(FILES.claude));
+			link(s, "codex", FILES.claude);
+			if (update) {
+				addRule(s);
+				const install = (box) => installFor(box, "claude");
+				await assertHeld(s, install, ownFor(FILES.codex));
+			}
+			await assertHeld(s, remove, ownFor(FILES.codex));
+		}
+	}
+});
+
+// What writes the file anew, or not at all, and leaves it where it is.
 const SAME = {
-	"a link that is turned round"(s) {
-		renameSync(s.path(FILES.codex), s.path(FILES.claude));
-		linkTo(s, "codex", FILES.claude);
-		return FILES.claude;
-	},
 	"an editor that saves a new file under the same path"(s) {
 		s.write("saved.md", s.read(FILES.codex));
 		renameSync(s.path("saved.md"), s.path(FILES.codex));
-		return FILES.codex;
 	},
-	"a link that stays": () => FILES.codex,
+	"a link that stays": () => {},
 };
 
 for (const [what, change] of Object.entries(SAME)) {
@@ -324,14 +362,14 @@ for (const [what, change] of Object.entries(SAME)) {
 		for (const text of ["orig", "orig\n\n", null]) {
 			for (const update of [false, true]) {
 				const s = await linked(FILES.codex, text);
-				const file = change(s);
+				change(s);
 				if (update) {
 					addRule(s);
 					await installFor(s, "claude");
-					assert.match(s.read(file), /A new rule\./);
+					assert.match(s.read(FILES.codex), /A new rule\./);
 				}
 				await remove(s);
-				assertHolds(s, file, text);
+				assertHolds(s, FILES.codex, text);
 			}
 		}
 	});
@@ -341,10 +379,13 @@ for (const [what, change] of Object.entries(SAME)) {
 async function linkedAgain(file, text, agents, between) {
 	const s = await linked(file, text, agents);
 	putOwn(s, file, "mine\n\n");
+	const texts = () => [file, FILES.claude].map((each) => s.read(each));
+	const before = texts();
 	await between(s);
+	assert.deepEqual(texts(), before);
 	unlink(s, "claude");
-	linkTo(s, "claude", file);
-	await installFor(s, "claude");
+	link(s, "claude", file);
+	assertNoneHeld(await installFor(s, "claude"));
 	return s;
 }
 
@@ -363,10 +404,8 @@ const READERS = {
 };
 
 for (const [what, [file, agents]] of Object.entries(READERS)) {
-	test(`${what} is as before when a run wrote before the link to it came back`, async () => {
+	test(`${what} is as before when there was a run before the link to it came back`, async () => {
 		const runs = [anotherPart, newRulesFor("codex"), newRulesFor("claude")];
-		// Without a reader the old rules stay in the file, as the next test has it.
-		if (what === "a file that no other agent reads") runs.pop();
 		for (const text of ["orig", "orig\n\n", null]) {
 			for (const between of runs) {
 				const s = await linkedAgain(file, text, agents, between);
@@ -377,12 +416,14 @@ for (const [what, [file, agents]] of Object.entries(READERS)) {
 	});
 }
 
-test("a file that no agent read when its agent's rules changed keeps what the user had in it", async () => {
+test("a file that no agent read when its agent's rules changed is as before too", async () => {
 	for (const text of ["orig\n\n", "orig\n\n\n"]) {
-		const between = newRulesFor("claude");
+		const between = (s) =>
+			assertHeld(s, newRulesFor("claude"), ownFor(DOTFILE));
 		const s = await linkedAgain(DOTFILE, text, ["claude"], between);
+		assert.match(s.read(DOTFILE), /A new rule\./);
 		await remove(s);
-		assert.ok(s.read(DOTFILE).startsWith(`${text}${BEGIN}`));
+		assertHolds(s, DOTFILE, text);
 	}
 });
 

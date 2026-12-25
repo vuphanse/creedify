@@ -11,9 +11,7 @@ import {
 import { rulesFor, shareRules, withEarlierRules } from "./part-rules.mjs";
 import {
 	findItem,
-	isAnswerAt,
 	isOwn,
-	keptAnswer,
 	PlanError,
 	proposeItem,
 	readState,
@@ -26,7 +24,10 @@ import {
 	renderBody,
 } from "./preferences/layers.mjs";
 import {
+	heldBack,
+	heldEntry,
 	isFromBefore,
+	isHeld,
 	isOwnText,
 	isRefused,
 	leftAt,
@@ -139,7 +140,6 @@ function proposeShared(world, out, { part, place, agents, body, known }) {
 	const isUnknown = seen.present && !known.length;
 	let lead = agents[0];
 	let recorded;
-	let answer;
 	if (seen.present && seen.value === value) {
 		// One whose record lacks this value, so that it is brought up to date with the others.
 		const isCurrent = (target) => {
@@ -147,40 +147,23 @@ function proposeShared(world, out, { part, place, agents, body, known }) {
 			return found?.status === "done" && found.value === value;
 		};
 		lead = agents.find((target) => !isCurrent(target)) ?? lead;
-		// No edit is there any more for any of them to have kept.
-		for (const kept of store.data.kept) {
-			if (isAnswerAt(ctx, kept, place)) world.stale.add(kept);
-		}
 	} else if (seen.present) {
 		// What creedify wrote for one agent is not the user's edit for another.
-		const isOurs = (item) => isOwn(item, (own) => own === seen.value);
-		recorded = known.find(isOurs) ?? known[0];
-		const answerOf = (target) =>
-			keptAnswer(ctx, store, { ...itemOf(target), value });
-		const knownTargets = known.map(({ target }) => target);
-		// Where an agent has this very block on record and no answer, nobody has refused to have it replaced:
-		// an answer of another agent is about a file that this one had before.
-		const isOpen = known.some((item) => isOurs(item) && !answerOf(item.target));
-		answer = isOpen
-			? null
-			: [...agents, ...knownTargets].map(answerOf).find(Boolean);
+		recorded =
+			known.find((item) => isOwn(item, (own) => own === seen.value)) ??
+			known[0];
 	}
 
 	// Any of the agents can be the last one left, so each keeps what is known of the file.
 	const { separator } = known.find((item) => item.separator) ?? {};
-	const made = known.some((item) => store.data.files[item.location]?.created);
 	// What the agents without a record of the block get when it stays as it is.
 	const takes = agents
 		.filter((other) => recorded && !findItem(store, itemOf(other)))
 		.map((other) => ({
-			item: {
-				...recorded,
-				value: recorded.last ?? recorded.value,
-				part: part.id,
-				...itemOf(other),
-			},
-			made,
-			answer,
+			...recorded,
+			value: recorded.last ?? recorded.value,
+			part: part.id,
+			...itemOf(other),
 		}));
 
 	const before = out.changes.length;
@@ -192,9 +175,8 @@ function proposeShared(world, out, { part, place, agents, body, known }) {
 		target,
 		location,
 		value,
-		at: { file: instructionsOf(ctx, target), body },
+		at: { file: instructionsOf(ctx, target), real: place, body },
 		recorded,
-		answer,
 		isFree:
 			isUnknown &&
 			!isRefused(ctx, store, place) &&
@@ -214,24 +196,31 @@ function proposeShared(world, out, { part, place, agents, body, known }) {
 		return;
 	}
 	if (seen.present && separator) change.item.separator = separator;
-	change.made = made;
 	change.also = agents
 		.filter((other) => other !== target)
 		.map((other) => ({ ...change.item, ...itemOf(other) }));
 }
 
 // `inRun` are the parts of this run, whose `records` are brought up to date for the agents that
-// read a block along with one of `targets`. Gives the order of the rules for each agent.
+// read a block along with one of `targets`. Gives the order of the rules for each agent, but none for
+// those whose file is left alone.
 export function proposeBlock(world, out, part, targets, { records, inRun }) {
 	const { ctx, parts, store, before } = world;
 	const orders = {};
+	const left = before.data.left.filter(({ target }) =>
+		targets.includes(target),
+	);
+	const pairs = heldBack(ctx, before, { left, targets });
+	out.skipped.push(
+		...pairs
+			.filter(({ agents }) => agents.some((id) => targets.includes(id)))
+			.map((pair) => heldEntry(ctx, pair)),
+	);
 	// Instruction files that are one file, by a link, take one block.
-	const places = new Map();
-	for (const target of targets) {
-		const place = guardPath(ctx, instructionsOf(ctx, target));
-		if (!places.has(place)) places.set(place, []);
-		places.get(place).push(target);
-	}
+	const places = Map.groupBy(
+		targets.filter((target) => !isHeld(pairs, target)),
+		(target) => guardPath(ctx, instructionsOf(ctx, target)),
+	);
 	for (const [place, reading] of places) {
 		// Agents that are not in this run read the file all the same.
 		const others = recordedAt(ctx, store, place)

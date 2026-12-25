@@ -3,6 +3,11 @@
 import assert from "node:assert/strict";
 import { rmSync, symlinkSync } from "node:fs";
 import { test } from "node:test";
+import {
+	assertHeld,
+	assertNoneHeld,
+	linkTo,
+} from "./helpers/changed-links.mjs";
 import { afterEachCut } from "./helpers/cut-off.mjs";
 import { items, questions, STATE } from "./helpers/install.mjs";
 import { editState, runOk } from "./helpers/remove.mjs";
@@ -292,7 +297,11 @@ test("an edit made after one of two readers left is still there when that one co
 	assert.equal(s.read(FILE), edited);
 });
 
-test("a block that a run changed after one of two readers left is creedify's when that one comes back alone", async () => {
+// What changed when the link of Codex to the file of Claude Code went.
+const LINK_GONE = { at: FILES.codex, was: FILE, now: FILES.codex };
+const AND_CLAUDE = { ...LINK_GONE, others: ["Claude Code"] };
+
+test("a block that a run changed after one of two readers left is creedify's when that one comes back too", async () => {
 	const text = "orig\n";
 	const { s } = await blockBox({ links: { codex: "claude" }, text });
 	await untick(s, ["codex"]);
@@ -301,6 +310,8 @@ test("a block that a run changed after one of two readers left is creedify's whe
 	assert.match(s.read(FILE), /A second rule\./);
 	rmSync(s.path(FILES.codex));
 	giveRule(s, "A third rule.");
+	await assertHeld(s, comeBack, AND_CLAUDE);
+	linkTo(s, FILES.codex, FILE);
 	await comeBack(s);
 	assert.match(s.read(FILE), /A third rule\./);
 	await runOk(s, ["remove", "--yes"]);
@@ -320,27 +331,39 @@ async function unlink(s, { leaves }) {
 }
 
 for (const [how, back] of Object.entries(RETURNS)) {
-	for (const leaves of [true, false]) {
-		const which = leaves ? "had left" : "has the block on record";
-		test(`an edit outlives that the link goes of an agent that ${which}, and its return ${how}`, async () => {
-			for (const asked of [true, false]) {
-				const { s, edited } = await editedBox({ ...THROUGH_CODEX, asked });
-				await unlink(s, { leaves });
-				const run = await back(s);
-				assert.equal(s.read(FILE), edited);
-				const said = asked ? "kept earlier" : "kept yours";
-				assert.ok(run.out.includes(`the rules block: ${said}`), run.out);
-				assert.ok(blocks(s).includes("claude"));
-				const before = s.snapshot();
-				const again = await back(s);
-				assert.deepEqual(questions(again), []);
-				assert.deepEqual(s.snapshot(), before);
-				const removed = await runOk(s, ["remove", "--yes"]);
-				assert.match(removed.out, EDITED);
-				assert.equal(s.read(FILE), edited);
-			}
-		});
-	}
+	test(`an edit outlives that the link goes of an agent that had left, and its return ${how}`, async () => {
+		for (const asked of [true, false]) {
+			const { s, edited } = await editedBox({ ...THROUGH_CODEX, asked });
+			await unlink(s, { leaves: true });
+			const run = await back(s);
+			assert.equal(s.read(FILE), edited);
+			const said = asked ? "kept earlier" : "kept yours";
+			assert.ok(run.out.includes(`the rules block: ${said}`), run.out);
+			assert.ok(blocks(s).includes("claude"));
+			const before = s.snapshot();
+			const again = await back(s);
+			assert.deepEqual(questions(again), []);
+			assert.deepEqual(s.snapshot(), before);
+			const removed = await runOk(s, ["remove", "--yes"]);
+			assert.match(removed.out, EDITED);
+			assert.equal(s.read(FILE), edited);
+		}
+	});
+
+	test(`an edit outlives that the link goes of an agent that has the block on record, and its return ${how}`, async () => {
+		for (const asked of [true, false]) {
+			const { s } = await editedBox({ ...THROUGH_CODEX, asked });
+			await unlink(s, { leaves: false });
+			const run = await assertHeld(s, back, AND_CLAUDE);
+			assert.deepEqual(questions(run), []);
+			assert.ok(!blocks(s).includes("claude"));
+			const before = s.snapshot();
+			await assertHeld(s, back, AND_CLAUDE);
+			assert.deepEqual(s.snapshot(), before);
+			const remove = (box) => runOk(box, ["remove", "--yes"]);
+			await assertHeld(s, remove, LINK_GONE);
+		}
+	});
 }
 
 test("runs for others leave alone the block of a link that went, and still know of it", async () => {
@@ -353,41 +376,52 @@ test("runs for others leave alone the block of a link that went, and still know 
 		await unlink(s, { leaves: edits });
 		const on = blocks(s);
 		const before = s.snapshot();
-		assert.match((await runOk(s, others)).out, /^Nothing to change\.$/m);
+		const silent = await runOk(s, others);
+		assertNoneHeld(silent);
+		assert.match(silent.out, /^Nothing to change\.$/m);
 		assert.deepEqual(s.snapshot(), before);
 		giveRule(s, "A new rule.");
-		await runOk(s, others);
-		assert.equal((await memorize(s, "memo")).code, 0);
-		assert.equal((await render(s)).code, 0);
-		assert.match(s.read(FILES.antigravity), /A new rule\./);
+		assertNoneHeld(await runOk(s, others));
+		for (const script of [(box) => memorize(box, "memo"), render]) {
+			const { code } = edits
+				? await script(s)
+				: await assertHeld(s, script, LINK_GONE);
+			assert.equal(code, edits ? 0 : 1);
+		}
+		assert.match(s.read(FILES.antigravity), /A new rule\.[^]*memo/);
 		assert.equal(s.read(FILE), held);
 		assert.deepEqual(blocks(s), on);
-		const back = await comeBack(s);
-		assert.equal(/kept yours/.test(back.out), edits);
-		if (edits) assert.equal(s.read(FILE), held);
-		else assert.match(s.read(FILE), /A new rule\./);
-		if (edits) s.write(FILE, unedited);
+		if (edits) {
+			assert.match((await comeBack(s)).out, /kept yours/);
+			assert.equal(s.read(FILE), held);
+			s.write(FILE, unedited);
+		} else {
+			await assertHeld(s, comeBack, AND_CLAUDE);
+			linkTo(s, FILES.codex, FILE);
+			await comeBack(s);
+			assert.match(s.read(FILE), /A new rule\./);
+		}
 		await runOk(s, ["remove", "--yes"]);
 		assertAsBefore(s, null);
 	}
 });
 
-test("a removal takes out the block of a link that went, or names it when it is edited", async () => {
+test("a removal names the block of a link that went and leaves it, whether edited or not", async () => {
 	for (const leaves of [true, false]) {
 		for (const text of ["orig\n", null]) {
 			for (const edits of [true, false]) {
 				const { s } = await blockBox({ ...THROUGH_CODEX, text });
 				if (edits) edit(s);
-				const held = s.read(FILE);
 				await unlink(s, { leaves });
-				const run = await runOk(s, ["remove", "--yes"]);
-				if (!edits) {
-					assertAsBefore(s, text);
+				const remove = (box) => runOk(box, ["remove", "--yes"]);
+				if (edits || !leaves) {
+					await assertHeld(s, remove, LINK_GONE);
 					continue;
 				}
-				assert.equal(s.read(FILE), held);
-				assert.match(run.out, EDITED);
-				assert.ok(run.out.includes(`~/${FILE}`), run.out);
+				// An unedited block went when its agent was unticked, before the link did.
+				assertAsBefore(s, text);
+				assertNoneHeld(await remove(s));
+				assertAsBefore(s, text);
 			}
 		}
 	}
@@ -405,6 +439,8 @@ test("an edit in a file that is no agent's own outlives that one of the links to
 	s.write(shared, unedited.replace("### ", "BY HAND\n\n### "));
 	const edited = s.read(shared);
 	rmSync(s.path(FILES.codex));
+	await assertHeld(s, comeBack, { ...AND_CLAUDE, was: shared });
+	linkTo(s, FILES.codex, shared);
 	assert.match((await comeBack(s)).out, /the rules block: kept yours/);
 	assert.equal(s.read(shared), edited);
 	s.write(shared, unedited);
@@ -412,7 +448,7 @@ test("an edit in a file that is no agent's own outlives that one of the links to
 	assert.equal(s.read(shared), "orig\n");
 });
 
-test("a block that a cut-off run changed is creedify's after the link to its file went", async () => {
+test("a block that a cut-off run changed is creedify's after the link to its file went and came back", async () => {
 	const { s } = await blockBox({ ...THROUGH_CODEX, text: "orig\n" });
 	giveRule(s, "A second rule.");
 	const states = await afterEachCut(
@@ -420,6 +456,8 @@ test("a block that a cut-off run changed is creedify's after the link to its fil
 		() => runOk(s, [...flags("codex,antigravity"), "--yes"]),
 		async () => {
 			rmSync(s.path(FILES.codex));
+			await assertHeld(s, comeBack, AND_CLAUDE);
+			linkTo(s, FILES.codex, FILE);
 			await comeBack(s);
 			assert.match(s.read(FILE), /A second rule\./);
 			await runOk(s, ["remove", "--yes"]);
@@ -445,11 +483,19 @@ test("a damaged file of a block on record ends no run in an error of its own", a
 					if (item.kind === "block") item.file = file;
 				}
 			});
-			const before = s.read(FILE);
-			await runOk(s, [...flags("claude,codex"), "--yes"]);
-			assert.equal(s.read(FILE), before);
-			await runOk(s, ["remove", "--yes"]);
-			assertAsBefore(s, leaves ? before : null);
+			const texts = () =>
+				[FILE, FILES.codex].map((each) => s.exists(each) && s.read(each));
+			const before = texts();
+			// No file on record says that it is the agent's own.
+			const isNamed = file !== null;
+			const said = /the rules block: creedify last wrote it to /;
+			const run = await runOk(s, [...flags("claude,codex"), "--yes"]);
+			assert.equal(said.test(run.out), isNamed, run.out);
+			assert.deepEqual(texts(), before);
+			const removed = await runOk(s, ["remove", "--yes"]);
+			assert.equal(said.test(removed.out), isNamed, removed.out);
+			if (isNamed) assert.deepEqual(texts(), before);
+			else assertAsBefore(s, leaves ? before[0] : null);
 		}
 	}
 });
@@ -505,8 +551,14 @@ const BETWEEN = {
 		runOk(s, [...flags("antigravity"), "--yes"]),
 };
 
+// What changed when a link to the file of Codex took the place of Claude Code's own.
+const LINKED_TO_CODEX = {
+	...{ at: FILE, was: FILE, now: FILES.codex },
+	others: ["Codex"],
+};
+
 for (const [what, between] of Object.entries(BETWEEN)) {
-	test(`an answer about a file does not hold for the one that its agent is linked to after ${what}`, async () => {
+	test(`an answer about a file says nothing of the one that its agent is linked to after ${what}`, async () => {
 		for (const targets of ["codex", "claude", "claude,codex"]) {
 			// Codex has the block from before the new rule.
 			const { s } = await blockBox({ targets: ALL });
@@ -516,36 +568,49 @@ for (const [what, between] of Object.entries(BETWEEN)) {
 			const asked = await runOk(s, flags("claude"), answers);
 			assert.equal(questions(asked).length, 1);
 
-			rmSync(s.path(FILE));
-			symlinkSync(s.path(FILES.codex), s.path(FILE));
+			linkTo(s, FILE, FILES.codex);
 			await between(s);
-			const run = await runOk(s, flags(targets), answers);
+			const install = (box) => runOk(box, flags(targets), answers);
+			const run = await assertHeld(s, install, LINKED_TO_CODEX);
 			assert.deepEqual(questions(run), []);
 			assert.doesNotMatch(run.out, /kept earlier/);
-			assert.match(s.read(FILES.codex), /A new rule\./, targets);
-			const again = await runOk(s, flags("claude,codex"), answers);
+			const both = (box) => runOk(box, flags("claude,codex"), answers);
+			await assertHeld(s, both, LINKED_TO_CODEX);
+			const again = await assertHeld(s, both, LINKED_TO_CODEX);
 			assert.match(again.out, /^Nothing to change\.$/m);
+
+			// The way out: only the file of Codex still has a block, and it is creedify's.
+			await runOk(s, ["remove", "fx-rules", "--yes"]);
+			const last = await both(s);
+			assertNoneHeld(last);
+			assert.deepEqual(questions(last), []);
+			assert.match(s.read(FILES.codex), /A new rule\./, targets);
 		}
 	});
 }
 
-test("an answer about another file does not hold back an update that was cut off", async () => {
+test("an answer about another file does not hold back an update that was cut off, once a link between went", async () => {
 	for (const targets of ["codex", "claude", "claude,codex"]) {
 		const { s } = await blockBox({ targets: ALL });
 		edit(s);
 		giveRule(s, "A new rule.");
 		const answers = { ...THEIRS, confirm: true };
+		const both = (box) => runOk(box, flags("claude,codex"), answers);
 		await runOk(s, flags("claude"), answers);
-		rmSync(s.path(FILE));
-		symlinkSync(s.path(FILES.codex), s.path(FILE));
+		const edited = s.read(FILE);
 		const states = await afterEachCut(
 			s,
-			() => runOk(s, flags(targets), answers),
+			() => both(s),
 			async () => {
+				linkTo(s, FILE, FILES.codex);
 				await runOk(s, [...flags("antigravity"), "--yes"]);
-				const run = await runOk(s, flags(targets), answers);
-				assert.deepEqual(questions(run), []);
+				const install = (box) => runOk(box, flags(targets), answers);
+				await assertHeld(s, install, LINKED_TO_CODEX);
+				rmSync(s.path(FILE));
+				s.write(FILE, edited);
+				assert.deepEqual(questions(await both(s)), []);
 				assert.match(s.read(FILES.codex), /A new rule\./, targets);
+				assert.equal(s.read(FILE), edited);
 			},
 		);
 		assert.ok(states > 3, `only ${states} states`);

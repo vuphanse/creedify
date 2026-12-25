@@ -27,7 +27,9 @@ import {
 	localPreferencesPath,
 	renderBody,
 } from "../src/preferences/layers.mjs";
+import { fileOf } from "../src/plan-item.mjs";
 import { LockError, openRecord } from "../src/record.mjs";
+import { isBlock } from "../src/shared-file.mjs";
 
 const AGENTS = [
 	{ name: "codex", marker: ".codex", file: ".codex/AGENTS.md" },
@@ -55,11 +57,13 @@ function editFile(ctx, file, change) {
 }
 
 // Codex reads AGENTS.md; a block left in instructions.md would be a stale copy, unless that name
-// leads to a file that an agent does read. Gives false when the file was left as it is.
-function clearLegacyBlock(ctx) {
+// leads to a file that an agent does read, or to one of `recorded`, which hold a block on record. Gives
+// false when the file was left as it is.
+function clearLegacyBlock(ctx, recorded = []) {
 	const legacyFile = join(ctx.home, ".codex", "instructions.md");
-	const live = AGENTS.some(({ file }) =>
-		isSameFile(legacyFile, join(ctx.home, file)),
+	const files = AGENTS.map(({ file }) => join(ctx.home, file));
+	const live = [...files, ...recorded].some((file) =>
+		isSameFile(legacyFile, file),
 	);
 	if (live || !existsSync(legacyFile)) return true;
 	return editFile(ctx, legacyFile, (text) => {
@@ -101,13 +105,11 @@ async function render(ctx, localFile) {
 	return withBlocks(ctx, onRecord, (installed) => {
 		if (!installed) return renderDetected(ctx, localFile);
 		const problems = updateBlocks(ctx, localFile);
-		for (const problem of problems) {
-			console.error(`${problem}; left as it is`);
-		}
-		const onCodex = openRecord(ctx).data.items.some(
-			(item) => item?.kind === "block" && item.target === "codex",
-		);
-		const cleared = !onCodex || clearLegacyBlock(ctx);
+		for (const problem of problems) console.error(problem);
+		const blocks = openRecord(ctx).data.items.filter(isBlock);
+		const onCodex = blocks.some(({ target }) => target === "codex");
+		const files = blocks.map((item) => fileOf(ctx, item));
+		const cleared = !onCodex || clearLegacyBlock(ctx, files);
 		return cleared && !problems.length;
 	});
 }

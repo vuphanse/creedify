@@ -9,7 +9,7 @@ import {
 } from "./apply-shared.mjs";
 import {
 	attempt,
-	homeRelative,
+	fileOnRecord,
 	ownFolder,
 	readManaged,
 	writeManaged,
@@ -105,22 +105,15 @@ function rewrite({ ctx, store, backup }, change, undo) {
 	const current = readManaged(ctx, at.file);
 	// A file that is gone is made again only for what was there before.
 	if (current === null && !(undo && item.prior.present)) return;
-	const rels = [item, ...(change.also ?? [])].map(({ location }) =>
-		item.kind === "block" ? location : homeRelative(ctx, at.file),
-	);
-	const entries = rels.flatMap((rel) => store.data.files[rel] ?? []);
-	const containers = entries.flatMap((entry) =>
-		Array.isArray(entry.containers) ? entry.containers : [],
-	);
+	const entry = fileOnRecord(ctx, store, at.file);
+	const containers = Array.isArray(entry?.containers) ? entry.containers : [];
 	const undone = undo ? undoText(change, current ?? "") : current;
 	const tidy = tidyText(at.file, item.kind, undone, containers);
-	const gone = tidy.empty && entries.some((entry) => entry.created);
-	if (!gone && tidy.text !== current) {
-		writeManaged(ctx, store, backup, at.file, tidy.text);
+	const gone = tidy.empty && entry?.created;
+	if (gone || tidy.text !== current) {
+		writeManaged(ctx, store, backup, at.file, gone ? null : tidy.text);
 	}
-	if (gone) writeManaged(ctx, store, backup, at.file, null, rels);
-	const entry = store.data.files[rels[0]];
-	if (entry && tidy.containers.length !== entry.containers?.length) {
+	if (!gone && entry && tidy.containers.length !== entry.containers?.length) {
 		entry.containers = tidy.containers;
 		store.save();
 	}

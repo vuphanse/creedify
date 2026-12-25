@@ -2,7 +2,6 @@
 import {
 	createBackup,
 	FileError,
-	guardPath,
 	ProtectedFileError,
 	readManaged,
 	writeManaged,
@@ -23,7 +22,13 @@ import {
 	removedMeanwhile,
 } from "../report.mjs";
 import { settleInterrupted } from "../settle.mjs";
-import { isBlock, unknownFiles } from "../shared-file.mjs";
+import {
+	heldBack,
+	heldEntry,
+	isBlock,
+	isHeld,
+	unknownFiles,
+} from "../shared-file.mjs";
 import { writeBlock } from "./block.mjs";
 
 // For how many milliseconds a preference script waits for another run.
@@ -36,22 +41,22 @@ function apart(problems, work) {
 	} catch (error) {
 		const ofFile = [FileError, PlanError, ProtectedFileError];
 		if (!ofFile.some((kind) => error instanceof kind)) throw error;
-		problems.push(error.message);
+		problems.push(`${error.message}; left as it is`);
 	}
 }
 
 // Instruction files that are one file, by a link, hold one block for several agents.
 function blocksByFile(ctx, store, problems) {
-	const files = new Map();
-	for (const item of store.data.items.filter(({ kind }) => kind === "block")) {
-		apart(problems, () => {
-			const change = changeFor(ctx, item);
-			const key = guardPath(ctx, change.at.file);
-			if (!files.has(key)) files.set(key, []);
-			files.get(key).push(change);
-		});
+	const pairs = heldBack(ctx, store);
+	for (const { what, why } of pairs.map((pair) => heldEntry(ctx, pair))) {
+		problems.push(`${what}: ${why}`);
 	}
-	return [...files.values()];
+	const changes = [];
+	for (const item of store.data.items.filter(isBlock)) {
+		if (isHeld(pairs, item.target)) continue;
+		apart(problems, () => changes.push(changeFor(ctx, item)));
+	}
+	return Map.groupBy(changes, ({ at }) => at.real).values();
 }
 
 const isInstalled = ({ data }) => data.items.some(isBlock);

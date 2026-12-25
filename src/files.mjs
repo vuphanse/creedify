@@ -66,7 +66,7 @@ function underHome(ctx, path) {
 	return null;
 }
 
-const shown = (ctx, path) => {
+export const shown = (ctx, path) => {
 	const rel = underHome(ctx, path);
 	return rel === null ? path : join("~", rel);
 };
@@ -409,22 +409,18 @@ function newFileMode(ctx, ...paths) {
 	return top.some((name) => PRIVATE_FOLDERS.includes(name)) ? 0o600 : undefined;
 }
 
-// Records under each of these names of a file, by its path from home, that creedify made it.
-export function markCreated(store, names) {
-	for (const name of names) {
-		store.data.files[name] = {
-			containers: [],
-			...store.data.files[name],
-			created: true,
-		};
-	}
-	store.save();
+// The name on record of the file that `path` leads to, which is the same for every path to it.
+export function recordName(ctx, path) {
+	const real = guardPath(ctx, path);
+	return underHome(ctx, real) ?? real;
 }
 
-// `names` are all the names on record of a file that agents share by a link.
-export function writeManaged(ctx, store, backup, path, text, names = []) {
+export const fileOnRecord = (ctx, { data }, path) =>
+	data.files[recordName(ctx, path)];
+
+export function writeManaged(ctx, store, backup, path, text) {
 	const real = guardPath(ctx, path);
-	const rel = homeRelative(ctx, path);
+	const name = recordName(ctx, path);
 	const stat = attempt(ctx, "read", path, () =>
 		statSync(real, { throwIfNoEntry: false }),
 	);
@@ -433,23 +429,22 @@ export function writeManaged(ctx, store, backup, path, text, names = []) {
 
 	if (text === null) {
 		attempt(ctx, "delete", path, () => unlinkSync(real));
-		const known = [rel, ...names].filter((name) =>
-			Object.hasOwn(store.data.files, name),
-		);
-		for (const name of known) delete store.data.files[name];
-		if (known.length) store.save();
+		if (Object.hasOwn(store.data.files, name)) {
+			delete store.data.files[name];
+			store.save();
+		}
 		return;
 	}
 
-	if (!stat && names.length) markCreated(store, names);
-	const known = store.data.files[rel];
+	const known = store.data.files[name];
 	const created = !stat || (known?.created ?? false);
 	if (known?.created !== created) {
-		store.data.files[rel] = { containers: [], ...known, created };
+		store.data.files[name] = { containers: [], ...known, created };
 		store.save();
 	}
 	attempt(ctx, "write", path, () => {
-		if (rel.split(sep)[0] === ".creedify") makeOwnFolder(ctx);
+		const [folder] = homeRelative(ctx, path).split(sep);
+		if (folder === ".creedify") makeOwnFolder(ctx);
 		mkdirSync(dirname(real), { recursive: true });
 		const mode = stat ? stat.mode & 0o7777 : newFileMode(ctx, path, real);
 		replaceFile(real, text, mode);

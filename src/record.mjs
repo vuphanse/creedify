@@ -19,14 +19,14 @@ import {
 	replaceFile,
 	utf8Text,
 } from "./files.mjs";
-import { isAnswerAt, isAnswerTo, placeOf, sameItem } from "./plan-item.mjs";
+import { fileOf, isAnswerAt, isAnswerTo, sameItem } from "./plan-item.mjs";
 import {
-	agreeOnShared,
 	blocksNow,
-	followLinks,
 	isBlock,
 	leftAt,
+	mayHold,
 	noteFile,
+	recordedAt,
 } from "./shared-file.mjs";
 
 const VERSION = 1;
@@ -198,7 +198,6 @@ const seen = new WeakMap();
 
 function createStore(ctx, bytes) {
 	const data = bytes === null ? emptyRecord() : parseRecord(bytes);
-	agreeOnShared(ctx, data, followLinks(ctx, data));
 
 	// A damaged record can hold what is no item, which must not stop the others being removed.
 	const indexOf = ({ kind, target, location }) =>
@@ -208,17 +207,23 @@ function createStore(ctx, bytes) {
 				item.target === target &&
 				item.location === location,
 		);
-	const leftBeside = (item) =>
-		isBlock(item) ? leftAt(ctx, { data }, placeOf(ctx, item)) : [];
-	// The answers that stay once creedify has written the blocks of these items or taken them out: those
-	// about other files, for whichever agent.
-	const answersBeside = (items) => {
-		const places = items.filter(isBlock).map((item) => placeOf(ctx, item));
-		return data.kept.filter(
+	const placeFor = (item) => fileOf(ctx, data.items[indexOf(item)] ?? item);
+	// The answers that stay once creedify has written these items or taken them out. For a block those are
+	// the ones about other files, for whichever agent.
+	const answersBeside = (items) =>
+		data.kept.filter(
 			(answer) =>
-				!items.some((item) => isAnswerTo(ctx, answer, item)) &&
-				!places.some((place) => isAnswerAt(ctx, answer, place)),
+				!items.some((item) =>
+					isBlock(item)
+						? isAnswerAt(ctx, answer, placeFor(item))
+						: isAnswerTo(ctx, answer, item),
+				),
 		);
+	// Those that were left in a file say nothing more of it once creedify has written the block there or
+	// taken it out, for whichever agent.
+	const dropLeft = (item) => {
+		const gone = isBlock(item) ? leftAt(ctx, { data }, placeFor(item)) : [];
+		data.left = data.left.filter((other) => !gone.includes(other));
 	};
 	const recorded = (item) => {
 		const found =
@@ -258,13 +263,8 @@ function createStore(ctx, bytes) {
 			store.save();
 		},
 		finish(item) {
-			const found = recorded(item);
-			settleItem(found);
-			const { value, separator } = found;
-			for (const other of leftBeside(item)) {
-				Object.assign(other, { value, separator });
-				settleItem(other);
-			}
+			settleItem(recorded(item));
+			dropLeft(item);
 			store.save();
 		},
 		// Ends the changes of these items that were cut off, because the user said no to them since.
@@ -278,23 +278,29 @@ function createStore(ctx, bytes) {
 			recorded(item).status = "removing";
 			store.save();
 		},
-		// Takes the answers about an item along. A block that is out of its file is left there for no
-		// other agent either.
+		// Takes the answers about an item along.
 		drop(item) {
-			const gone = [item, ...leftBeside(item)];
-			const stays = (other) => !gone.some((each) => sameItem(each, other));
+			dropLeft(item);
+			data.kept = answersBeside([item]);
 			const at = indexOf(item);
 			if (at !== -1) data.items.splice(at, 1);
-			data.left = data.left.filter(stays);
-			data.kept = answersBeside([item]);
 			store.save();
 		},
 		// Takes a block off the record that stays in its file, and with it a yes to replace an edit there.
+		// Where the user has deleted it by hand, nothing is kept of it or its file.
 		leave(item) {
 			const at = indexOf(item);
 			if (at === -1) return;
-			store.refuse([item]);
-			data.left.push(...data.items.splice(at, 1));
+			const { file, location } = data.items[at];
+			const place = placeFor(item);
+			if (mayHold(ctx, place)) {
+				store.refuse([item]);
+				data.left.push(...data.items.splice(at, 1));
+			} else {
+				store.drop(item);
+				const isUsed = recordedAt(ctx, store, place).length > 0;
+				if (!isUsed) delete data.files[file ?? location];
+			}
 			store.save();
 		},
 		// An answer about a value is no longer of use once ours is in its place.

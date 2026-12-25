@@ -3,13 +3,15 @@ import { isUnrecorded } from "./mcp.mjs";
 import { holder, readState } from "./plan-item.mjs";
 import { changeFor, isAt } from "./plan-removal.mjs";
 import { settleItem } from "./record.mjs";
+import { hasMoved } from "./shared-file.mjs";
 
 // Works on the record in memory, so that it is saved with the next changes. An item that fits
 // neither case stays as it is, for the plan to compare both of its values.
 export function settleInterrupted(ctx, store) {
 	const gone = new Set();
 	for (const item of store.data.items) {
-		if (item?.status === "done") continue;
+		// What an agent reads now says nothing of a change to the file that it read then.
+		if (item?.status === "done" || hasMoved(ctx, item)) continue;
 		let change;
 		let seen;
 		try {

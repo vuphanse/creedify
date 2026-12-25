@@ -1,7 +1,7 @@
 // How one item of a plan is read, compared with the record and put into the plan. Writes nothing.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readlinkSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, readlinkSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { guardPath, readManaged } from "./files.mjs";
 import {
@@ -56,9 +56,8 @@ const present = (value) => ({ present: true, value });
 export const sha = (text) => createHash("sha256").update(text).digest("hex");
 const isToml = (file) => file.endsWith(".toml");
 
-// `takes` are blocks that stay as they are, for the record of one more agent, with the earlier answer
-// that keeps them. `without` are the agents that keep a block which is on no record, and so have none
-// of creedify's.
+// `takes` are blocks that stay as they are, for the record of one more agent. `without` are the agents
+// that keep a block which is on no record, and so have none of creedify's.
 export const emptyOut = () => ({
 	changes: [],
 	questions: [],
@@ -211,40 +210,34 @@ export const findItem = (store, { kind, target, location }) =>
 export const sameItem = (a, b) =>
 	a.kind === b.kind && a.target === b.target && a.location === b.location;
 
-// The file that a recorded block stands in, by whatever link, or null for none that creedify may
-// open.
-export function placeOf(ctx, { location }) {
+// The file that a path leads to now, by whatever link, or null for none that creedify may open.
+export function endOf(ctx, path) {
 	try {
-		return guardPath(ctx, join(ctx.home, location));
+		return guardPath(ctx, path);
 	} catch {
 		return null;
 	}
 }
 
-// The file that was put on record with a block or an answer, by whatever link its path leads somewhere
-// now, or null when that one is not there any more, or none was.
-export function notedPlace(ctx, { file }) {
-	const place = file === undefined ? null : placeOf(ctx, { location: file });
-	const isThere = place !== null && existsSync(place);
-	return isThere && statSync(place).isFile() ? place : null;
-}
+// The one that the agent of this block reads now.
+export const placeOf = (ctx, { location }) =>
+	endOf(ctx, join(ctx.home, String(location)));
 
-// The file whose block an answer is about: the one that it was given for while that is there, and else
-// the one that its agent reads, as after a move, or for an answer that names no file.
-const answeredPlace = (ctx, answer) =>
-	notedPlace(ctx, answer) ?? placeOf(ctx, answer);
+// The file that a block, or an answer about one, was put on record for. It has a `file` where the path of
+// its agent led there by a link.
+export const fileOf = (ctx, { file, location }) =>
+	resolve(guardPath(ctx, ctx.home), String(file ?? location));
 
 // Whether an answer is about the block of the file at `place`, whichever agent it was for.
 export const isAnswerAt = (ctx, answer, place) =>
-	answer.kind === "block" &&
-	place !== null &&
-	answeredPlace(ctx, answer) === place;
+	answer.kind === "block" && fileOf(ctx, answer) === place;
 
-// Whether an answer is about this item. One about a block says nothing of another file that its agent
-// reads by now.
+// Whether an answer is about this item. One about a block is about that of its file, which each agent
+// that reads it has.
 export const isAnswerTo = (ctx, answer, item) =>
-	sameItem(answer, item) &&
-	(item.kind !== "block" || answeredPlace(ctx, answer) === placeOf(ctx, item));
+	item.kind === "block"
+		? isAnswerAt(ctx, answer, placeOf(ctx, item))
+		: sameItem(answer, item);
 
 // The answer "keep yours" about this item, while creedify still declares the value declined.
 export const keptAnswer = (ctx, store, item) =>
@@ -288,7 +281,7 @@ export const skip = (out, change, why) =>
 // Puts one item into the plan: as a change, a question, something left alone, or nothing.
 export function propose(world, out, change, recorded, action) {
 	const { ctx, store } = world;
-	const { item, seen, answer = keptAnswer(ctx, store, item) } = change;
+	const { item, seen } = change;
 	if (action === "none" || action === "adopt") {
 		// The machine holds creedify's value, so an earlier "no" to it says nothing any more.
 		for (const kept of store.data.kept) {
@@ -303,7 +296,7 @@ export function propose(world, out, change, recorded, action) {
 		(action === "install" || (!recorded && change.isFree));
 	// Also where the user has since deleted theirs: that is no yes to creedify's value. A new block has
 	// nothing of theirs to keep.
-	if (!isNewBlock && answer) {
+	if (!isNewBlock && keptAnswer(ctx, store, item)) {
 		skip(out, change, keptEarlier);
 		return;
 	}
@@ -338,16 +331,15 @@ export function propose(world, out, change, recorded, action) {
 }
 
 // Proposes a change to one item of a file, which `at` locates. `recorded` stands in for the
-// item's own record, and `answer` for its own "keep yours", with null for none. `isFree` says of a
-// block on no record that it cannot be an edit of the user's.
+// item's own record. `isFree` says of a block on no record that it cannot be an edit of the user's.
 export function proposeItem(
 	world,
 	out,
-	{ part, kind, target, location, value, at, recorded: given, answer, isFree },
+	{ part, kind, target, location, value, at, recorded: given, isFree },
 ) {
 	const { ctx, store } = world;
 	const item = { kind, target, location, part: part.id, value };
-	const change = { part: part.id, target, item, at, answer, isFree };
+	const change = { part: part.id, target, item, at, isFree };
 	change.where = kind === "mcp" ? MCP_FILES[target] : ctx.tilde(at.file);
 	change.seen = readState(ctx, change);
 	const recorded = given ?? findItem(store, item);
