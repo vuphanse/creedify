@@ -204,32 +204,53 @@ function keepOld(ctx, backup, found, to, recorded) {
 	return backup.folder(to, { ships: (path) => shipped.has(path) });
 }
 
-// What installing `from` over `to` starts from.
-function compare(ctx, from, to, recorded) {
+// What installing `from` over `to` starts from. `value` is the hash that the source had in the preview.
+function compare(ctx, from, to, { recorded, value: given }) {
 	const place = skillPlace(ctx, to);
+	// First, because it refuses a source that may not be read.
 	const found = sourceEntries(ctx, from);
+	const value = given ?? sourceHash(ctx, from);
 	const current = readSkill(ctx, place, { from, recorded });
-	const same =
-		current.state === "folder" && current.hash === sourceHash(ctx, from);
-	return { place, found, current, same };
+	const same = current.state === "folder" && current.hash === value;
+	return { place, found, current, same, value };
 }
+
+function refuseOther(ctx, from, hash, value) {
+	if (hash === value) return;
+	throw new FileError(
+		`${ctx.tilde(from)} changed after the preview, so it was not copied; run creedify again`,
+	);
+}
+
+// Throws when the source is no longer what the preview was about.
+export const checkSource = (ctx, from, value) =>
+	refuseOther(ctx, from, readSource(ctx, from).hash, value);
 
 // Backs up the folder that installing `from` would replace and gives where it went, or null
 // when there is none to replace. A caller that has to record that first calls this.
-export function backupSkill(ctx, backup, from, to, { recorded } = {}) {
-	const { place, found, current, same } = compare(ctx, from, to, recorded);
+export function backupSkill(ctx, backup, from, to, options = {}) {
+	const { place, found, current, same } = compare(ctx, from, to, options);
 	if (current.state !== "folder" || same) return null;
-	return keepOld(ctx, backup, found, place, recorded);
+	return keepOld(ctx, backup, found, place, options.recorded);
 }
 
-export function installSkill(ctx, backup, from, to, { recorded } = {}) {
-	const { place, found, current, same } = compare(ctx, from, to, recorded);
+export function installSkill(ctx, backup, from, to, options = {}) {
+	const { place, found, current, same, value } = compare(
+		ctx,
+		from,
+		to,
+		options,
+	);
 	if (same) return;
 	if (current.state === "folder") {
-		keepOld(ctx, backup, found, place, recorded);
+		keepOld(ctx, backup, found, place, options.recorded);
 	}
 	attempt(ctx, "install", place, () =>
-		putInPlace(ctx, place, (made) => copyEntries(found, made)),
+		putInPlace(ctx, place, (made) => {
+			copyEntries(found, made);
+			// The source can change until its last file is read, so what counts is what was copied.
+			refuseOther(ctx, from, hashFolder(made), value);
+		}),
 	);
 }
 

@@ -8,7 +8,7 @@ import { sameEntry, tablesBeside } from "./mcp.mjs";
 import { placeOf } from "./plan-item.mjs";
 import { itemsOf, PlanError, readState } from "./plan.mjs";
 import { heldBack, isBlock, isHeld } from "./shared-file.mjs";
-import { backupSkill, installSkill } from "./skills.mjs";
+import { backupSkill, checkSource, installSkill } from "./skills.mjs";
 
 // A signal that arrived while a command ran is acted on only when the event loop turns, which
 // this lets it do before anything else is changed.
@@ -37,7 +37,10 @@ function noteNewFolder({ ctx, store }, folder) {
 // Copies a skill to its place and records each item of it.
 export function writeSkill({ ctx, store, backup }, change) {
 	const { from, place, recorded } = change.at;
-	const kept = backupSkill(ctx, backup, from, place, { recorded });
+	const { value } = change.item;
+	// Asked again of the copy, but here nothing is on record or in the backup yet.
+	checkSource(ctx, from, value);
+	const kept = backupSkill(ctx, backup, from, place, { recorded, value });
 	const backupPath = kept && homeRelative(ctx, kept);
 	let prior = { present: false };
 	if (change.seen.link !== undefined) prior = change.seen;
@@ -53,7 +56,7 @@ export function writeSkill({ ctx, store, backup }, change) {
 		store.begin({ ...item, prior: next, before: change.seen });
 	}
 	noteNewFolder({ ctx, store }, dirname(place));
-	installSkill(ctx, backup, from, place, { recorded });
+	installSkill(ctx, backup, from, place, { recorded, value });
 	for (const item of itemsOf(change)) store.finish(item);
 }
 

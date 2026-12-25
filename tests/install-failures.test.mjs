@@ -16,7 +16,14 @@ import { loadParts } from "../src/definitions.mjs";
 import { makePlan } from "../src/plan.mjs";
 import { BEGIN, END } from "../src/preferences/block.mjs";
 import { openRecord } from "../src/record.mjs";
-import { CONFIG, items, SETTINGS, STATE, under } from "./helpers/install.mjs";
+import {
+	CONFIG,
+	items,
+	SETTINGS,
+	skillId,
+	STATE,
+	under,
+} from "./helpers/install.mjs";
 import { appears, moduleUrl, startModule } from "./helpers/module-child.mjs";
 import { sandbox, walk } from "./helpers/sandbox.mjs";
 import { repoRoot } from "./helpers/test-paths.mjs";
@@ -86,6 +93,57 @@ test("a value changed after the preview is not overwritten", async () => {
 		items(s).filter((item) => item.location.includes("shaping-specs")),
 		[],
 	);
+});
+
+test("a skill whose source changes after the preview is not copied", async () => {
+	const s = sandbox();
+	const folder = join(s.root, "extra");
+	const source = join(folder, "mine", "skills", "sample");
+	const supply = (text) => {
+		mkdirSync(source, { recursive: true });
+		writeFileSync(join(source, "SKILL.md"), text);
+		return true;
+	};
+	const sample = ".claude/skills/sample";
+	const file = `${sample}/SKILL.md`;
+	const mine = { id: "mine", label: "Mine", description: "A skill of mine" };
+	s.addPart({ ...mine, skills: [{ from: "part", name: "sample" }] }, folder);
+	const argv = [
+		...["--extra-parts", folder, "--parts", "mine"],
+		...["--targets", "claude"],
+	];
+	const swap = async (from, to, answers) => {
+		supply(from);
+		const run = await s.run(argv, { ...answers, confirm: () => supply(to) });
+		assert.equal(run.code, 1, run.out);
+		assert.match(run.out, /sample: .*changed after the preview/);
+	};
+
+	await swap("A\n", "B\n");
+	assert.ok(!s.exists(sample));
+	assert.deepEqual(items(s, "skill"), []);
+	assert.equal(s.json(STATE).parts.mine, undefined);
+
+	s.write(file, "the user's\n");
+	const theirs = s.snapshot(["sample"]);
+	await swap("A\n", "B\n", { [skillId("sample")]: "replace" });
+	assert.deepEqual(s.snapshot(["sample"]), theirs);
+	assert.deepEqual(items(s, "skill"), []);
+
+	supply("A\n");
+	const first = await s.run(argv, { [skillId("sample")]: "replace" });
+	assert.equal(first.code, 0, first.out);
+	const installed = s.snapshot(["sample"]);
+	await swap("B\n", "C\n");
+	assert.deepEqual(s.snapshot(["sample"]), installed);
+	const next = await s.run([...argv, "--yes"]);
+	assert.equal(next.code, 0, next.out);
+	assert.equal(s.read(file), "C\n");
+
+	const removed = await s.run(["remove", "--yes"]);
+	assert.equal(removed.code, 0, removed.out);
+	assert.equal(s.read(file), "the user's\n");
+	assert.ok(!s.exists(STATE));
 });
 
 test("a key changed by another program beside ours is kept", async () => {

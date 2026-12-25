@@ -207,6 +207,30 @@ test("replacing a folder backs it up and removes files the new copy lacks", () =
 	assert.deepEqual(siblings(), ["demo"]);
 });
 
+test("a copy that is not the skill that was shown is not put in place", () => {
+	const { ctx, to, source, backup, siblings } = box();
+	const shown = readSource(ctx, source()).hash;
+	const other = source({ ...VERSION_1, "SKILL.md": "two\n" });
+	const refused = () =>
+		assert.throws(
+			() => installSkill(ctx, backup, other, to, { value: shown }),
+			(error) =>
+				error instanceof FileError &&
+				/changed after the preview/.test(error.message),
+		);
+	refused();
+	assert.deepEqual(siblings(), []);
+
+	// The folder that is there can be what the source came to hold.
+	installSkill(ctx, backup, other, to);
+	const before = readSkill(ctx, to);
+	refused();
+	assert.deepEqual(readSkill(ctx, to), before);
+	assert.deepEqual(siblings(), ["demo"]);
+	installSkill(ctx, backup, source(), to, { value: shown });
+	assert.equal(readSkill(ctx, to).hash, shown);
+});
+
 test("an identical folder is left as it is", () => {
 	const { s, ctx, to, source, backup } = box();
 	const from = source();
