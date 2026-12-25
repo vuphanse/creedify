@@ -190,8 +190,7 @@ const seen = new WeakMap();
 
 function createStore(ctx, bytes) {
 	const data = bytes === null ? emptyRecord() : parseRecord(bytes);
-	followLinks(ctx, data);
-	agreeOnShared(ctx, data);
+	agreeOnShared(ctx, data, followLinks(ctx, data));
 
 	// A damaged record can hold what is no item, which must not stop the others being removed.
 	const indexOf = ({ kind, target, location }) =>

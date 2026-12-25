@@ -5,6 +5,7 @@ import { guardPath, homeRelative } from "./files.mjs";
 import {
 	isAnswerAt,
 	isAnswerTo,
+	notedPlace,
 	placeOf,
 	readState,
 	sameItem,
@@ -152,23 +153,51 @@ function handOver(ctx, data, item, { place, value }) {
 	return true;
 }
 
-// The link can be gone by which an agent had the block of another file. That block is still there,
-// so what is known of it goes to an agent that reads the file.
+// What the record says of the file that a block stands in: the line breaks that creedify added above
+// it, and whether it made the file.
+const factsOf = (data, { separator, location }) => ({
+	separator,
+	created: data.files[location]?.created ?? false,
+});
+
+function setFacts(data, item, { separator, created = false }) {
+	item.separator = separator;
+	const file = data.files[item.location];
+	data.files[item.location] = { containers: [], ...file, created };
+}
+
+// The link can be gone by which an agent had the block of another file. That block is still there, so
+// what is known of it goes to an agent that reads the file, and says nothing of a file that this one
+// has in its place. Where no agent reads the file, it is set aside for when one is linked to it again.
+// Gives the items whose agents have come to another file.
 export function followLinks(ctx, data) {
-	const home = guardPath(ctx, ctx.home);
 	const gone = [];
+	const arrived = new Set();
 	for (const item of [...data.items, ...data.left].filter(isBlock)) {
-		const place = typeof item.file === "string" ? join(home, item.file) : null;
-		if (place !== null && place !== placeOf(ctx, item)) {
+		const { file, aside } = item;
+		const now = placeOf(ctx, item);
+		const isBack = now !== null && aside && notedPlace(ctx, aside) === now;
+		if (isBack || (aside && aside.file === file)) {
+			setFacts(data, item, aside);
+			delete item.aside;
+		}
+		const place = notedPlace(ctx, item);
+		// The file itself can have been moved to where its agent reads it.
+		if (file !== undefined && place === null) continue;
+		if (place !== null && place !== now) {
 			const value = heldIn(ctx, place);
-			const isKnown =
-				recordedAt(ctx, { data }, place).length ||
-				leftAt(ctx, { data }, place).length;
-			if (value === undefined) continue;
-			if (!isKnown && !handOver(ctx, data, item, { place, value })) continue;
-			if (heldIn(ctx, placeOf(ctx, item)) === undefined) gone.push(item);
+			const isTaken =
+				value !== undefined &&
+				(recordedAt(ctx, { data }, place).length ||
+					leftAt(ctx, { data }, place).length ||
+					handOver(ctx, data, item, { place, value }));
+			if (!isTaken) item.aside = { file, ...factsOf(data, item) };
+			setFacts(data, item, {});
+			if (!isTaken) continue;
+			if (heldIn(ctx, now) === undefined) gone.push(item);
 		}
 		noteFile(ctx, item);
+		if (item.file !== file) arrived.add(item);
 	}
 	// An item on record stays, as after a deletion by hand, because its part is still installed there.
 	const stays = (item) => !gone.includes(item);
@@ -177,6 +206,7 @@ export function followLinks(ctx, data) {
 	data.kept = data.kept.filter(
 		(answer) => !forgotten.some((item) => isAnswerTo(ctx, answer, item)),
 	);
+	return arrived;
 }
 
 // Gives the last answer about an edited block to every agent that has or had it in the file, because
@@ -203,8 +233,9 @@ export function shareAnswers(ctx, data) {
 // Files that were two when the block went into each can be one now, by a link. What is on record
 // of the other file is then of one that is gone, and would pass this one's block for edited, or
 // leave it with a line break too many. The block that the file holds speaks for all, and where the
-// blocks are alike, or none of them is there, the item whose own path it is.
-export function agreeOnShared(ctx, data) {
+// blocks are alike, or none of them is there, the item whose own path it is. Without one, an item that
+// has been in this file knows more of it than those that have just `arrived`.
+export function agreeOnShared(ctx, data, arrived) {
 	const blocks = [...data.items, ...data.left].filter(isBlock);
 	const files = Map.groupBy(blocks, (item) => placeOf(ctx, item));
 	files.delete(null);
@@ -213,14 +244,16 @@ export function agreeOnShared(ctx, data) {
 		const value = heldIn(ctx, place);
 		const holds = items.filter((item) => item.value === value);
 		const owner = ownerOf(ctx, items, place);
-		const speaker = holds.includes(owner) ? owner : (holds[0] ?? owner);
+		const known = holds.find(
+			(item) => item.separator !== undefined && !arrived.has(item),
+		);
+		const speaker = holds.includes(owner)
+			? owner
+			: (known ?? holds[0] ?? owner);
 		if (!speaker) continue;
-		const created = data.files[speaker.location]?.created ?? false;
 		for (const item of items.filter((other) => other !== speaker)) {
-			item.separator = speaker.separator;
+			setFacts(data, item, factsOf(data, speaker));
 			if (holds.length) item.value = value;
-			const file = data.files[item.location];
-			data.files[item.location] = { containers: [], ...file, created };
 		}
 	}
 }
