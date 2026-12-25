@@ -418,6 +418,11 @@ export function recordName(ctx, path) {
 export const fileOnRecord = (ctx, { data }, path) =>
 	data.files[recordName(ctx, path)];
 
+// What a change is about to add to a file around its value, for the item's `makes`. It counts as
+// creedify's only once the change is known to be made: until then the user can make the same by hand.
+export const containersFor = (ctx, path, containers = []) =>
+	containers.length ? { file: recordName(ctx, path), containers } : undefined;
+
 export function writeManaged(ctx, store, backup, path, text) {
 	const real = guardPath(ctx, path);
 	const name = recordName(ctx, path);

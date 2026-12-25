@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { onProcessEnd } from "./context.mjs";
 import {
 	attempt,
@@ -185,12 +186,29 @@ function parseRecord(bytes) {
 	return data;
 }
 
-// Marks the change of an item as made. `keepBefore` is for one that alone holds something of the user's.
-export function settleItem(item, { keepBefore = false } = {}) {
+function endChange(item, { keepBefore = false } = {}) {
 	item.status = "done";
 	delete item.last;
 	delete item.refused;
+	delete item.makes;
 	if (!keepBefore) delete item.before;
+}
+
+// Puts on record as creedify's what the change of an item made around its value, which is there now.
+function ownContainers({ files }, { makes }) {
+	const entry = files[makes?.file];
+	if (!entry) return;
+	const known = Array.isArray(entry.containers) ? entry.containers : [];
+	const added = makes.containers.filter(
+		(path) => !known.some((other) => isDeepStrictEqual(other, path)),
+	);
+	entry.containers = [...known, ...added];
+}
+
+// Marks the change of an item as made. `keepBefore` is for one that alone holds something of the user's.
+export function settleItem({ data }, item, options) {
+	ownContainers(data, item);
+	endChange(item, options);
 }
 
 // What each store last saw on disk.
@@ -255,7 +273,7 @@ function createStore(ctx, bytes) {
 				const { prior, origin, status, value } = earlier;
 				// What creedify has there: a change that was cut off may not have put its value in place.
 				const last = status === "pending" ? earlier.last : value;
-				settleItem(earlier);
+				endChange(earlier);
 				data.items[at] = { ...earlier, ...next, prior, origin, last };
 			}
 			if (isBlock(item)) noteFile(ctx, data.items[indexOf(item)]);
@@ -263,7 +281,7 @@ function createStore(ctx, bytes) {
 			store.save();
 		},
 		finish(item) {
-			settleItem(recorded(item));
+			settleItem(store, recorded(item));
 			dropLeft(item);
 			store.save();
 		},
@@ -275,7 +293,10 @@ function createStore(ctx, bytes) {
 			}
 		},
 		startRemoval(item) {
-			recorded(item).status = "removing";
+			const found = recorded(item);
+			// Only a value that is there is taken out, also when the run that put it there was cut off.
+			ownContainers(data, found);
+			found.status = "removing";
 			store.save();
 		},
 		// Takes the answers about an item along.

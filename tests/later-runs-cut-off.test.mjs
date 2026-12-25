@@ -2,13 +2,18 @@
 import assert from "node:assert/strict";
 import { symlinkSync } from "node:fs";
 import { test } from "node:test";
-import { repeatAfterEachCut } from "./helpers/cut-off.mjs";
-import { items, SETTINGS, STATE } from "./helpers/install.mjs";
+import {
+	afterEachCut,
+	cutBeforeWrite,
+	repeatAfterEachCut,
+} from "./helpers/cut-off.mjs";
+import { CONFIG, items, SETTINGS, STATE } from "./helpers/install.mjs";
 import { editState, runOk } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
 
 const CLAUDE = ".claude/CLAUDE.md";
 const CODEX = ".codex/AGENTS.md";
+const AGY = ".gemini/config/mcp_config.json";
 
 test("a first install cut off after any write is finished by the next run", async () => {
 	const s = sandbox();
@@ -16,6 +21,98 @@ test("a first install cut off after any write is finished by the next run", asyn
 	const states = await repeatAfterEachCut(s, ["--yes"]);
 	assert.ok(states > 20, `only ${states} states`);
 });
+
+const inSettings = { target: "claude", file: `~/${SETTINGS}` };
+// Each is put into a container that the file does not have. `empty` is the file with that container made
+// by hand.
+const IN_CONTAINERS = {
+	"a key": {
+		target: "claude",
+		file: SETTINGS,
+		before: `{\n\t"mine": true\n}\n`,
+		empty: `{\n\t"mine": true,\n\t"env": {}\n}\n`,
+		declares: { settings: [{ ...inSettings, path: ["env", "A"], value: "X" }] },
+	},
+	"a list entry": {
+		target: "claude",
+		file: SETTINGS,
+		before: "{}\n",
+		empty: `{\n  "permissions": {\n    "ask": []\n  }\n}\n`,
+		declares: {
+			lists: [
+				{ ...inSettings, path: ["permissions", "ask"], add: ["Bash(x)"] },
+			],
+		},
+	},
+	"a hook": {
+		target: "claude",
+		file: SETTINGS,
+		before: "{}\n",
+		empty: `{\n  "hooks": {\n    "Stop": []\n  }\n}\n`,
+		declares: {
+			hooks: [{ event: "Stop", hook: { type: "command", command: "x" } }],
+		},
+	},
+	"a key of a TOML file": {
+		target: "codex",
+		file: CONFIG,
+		before: `model = "mine"\n`,
+		empty: `model = "mine"\n\n[features]\n`,
+		declares: {
+			settings: [
+				{
+					target: "codex",
+					file: `~/${CONFIG}`,
+					path: ["features", "a"],
+					value: true,
+				},
+			],
+		},
+	},
+	"an MCP entry of Antigravity": {
+		target: "antigravity",
+		file: AGY,
+		before: `{\n\t"mine": true\n}\n`,
+		empty: `{\n\t"mine": true,\n\t"mcpServers": {}\n}\n`,
+		declares: {
+			mcp: [{ target: "antigravity", name: "m", entry: { command: "x" } }],
+		},
+	},
+};
+
+for (const [name, kind] of Object.entries(IN_CONTAINERS)) {
+	const { target, file, before, empty, declares } = kind;
+	const box = () => {
+		const s = sandbox({ targets: ["claude", "codex", "antigravity"] });
+		const part = { id: "one", label: "One", description: "x" };
+		s.addPart({ ...part, targets: [target], ...declares });
+		s.write(file, before);
+		const argv = ["--parts", "one", "--targets", target, "--yes"];
+		return { s, install: () => runOk(s, argv) };
+	};
+
+	test(`${name}: the container goes too when the install was cut off after any write`, async () => {
+		for (const isRepeated of [true, false]) {
+			const { s, install } = box();
+			const states = await afterEachCut(s, install, async () => {
+				if (isRepeated) await install();
+				await s.run(["remove", "--yes"]);
+				assert.equal(s.read(file), before);
+			});
+			assert.ok(states > 5, `only ${states} states`);
+		}
+	});
+
+	test(`${name}: a container that the user made after the install was cut off stays`, async () => {
+		const { s, install } = box();
+		await cutBeforeWrite(s, install, () => s.read(file) === before);
+		s.write(file, empty);
+		await install();
+		assert.notEqual(s.read(file), empty);
+		await runOk(s, ["remove", "--yes"]);
+		assert.equal(s.read(file), empty);
+	});
+}
 
 test("a removal that was cut off names its rule in a block that was edited since", async () => {
 	const s = sandbox({ targets: ["claude"] });

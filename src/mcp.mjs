@@ -3,6 +3,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
+	containersFor,
 	fileOnRecord,
 	homeRelative,
 	ownFolder,
@@ -520,7 +521,7 @@ const recordedItem = (store, target, name) =>
 			item.kind === "mcp" && item.target === target && item.location === name,
 	);
 
-function beginItem({ store, part }, target, name, entry, current) {
+function beginItem({ store, part }, target, name, entry, current, makes) {
 	const recorded = recordedItem(store, target, name);
 	// A change that lost the entry and was never finished still holds the only record of it.
 	const lost =
@@ -534,6 +535,7 @@ function beginItem({ store, part }, target, name, entry, current) {
 		origin: "added",
 		prior: current,
 		before: lost ? recorded.before : current,
+		makes,
 		// What an earlier restore could not bring back is no longer news after a new change.
 		missing: undefined,
 	});
@@ -593,12 +595,9 @@ export function writeEntry(ctx, io, target, name, entry) {
 	if (target === "antigravity") {
 		const { path, doc, current } = parseAgy(ctx, name);
 		const made = setAt(doc, ["mcpServers", name], agyEntry(entry));
-		beginItem(io, target, name, entry, current);
+		const makes = containersFor(ctx, path, made);
+		beginItem(io, target, name, entry, current, makes);
 		writeFile(ctx, io, path, printJson(doc), false);
-		if (made.length) {
-			fileOnRecord(ctx, io.store, path).containers.push(...made);
-			io.store.save();
-		}
 		return finish();
 	}
 

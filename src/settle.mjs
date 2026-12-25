@@ -31,7 +31,7 @@ export function settleInterrupted(ctx, store) {
 		if (item.status === "removing" && isAt(ctx, change, item.prior)) {
 			if (!holdsEntry) gone.add(item);
 		} else if (seen.present && holder(ctx, change)(item.value)) {
-			settleItem(item, { keepBefore: holdsEntry });
+			settleItem(store, item, { keepBefore: holdsEntry });
 		}
 	}
 	store.data.items = store.data.items.filter((item) => !gone.has(item));

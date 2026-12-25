@@ -10,9 +10,9 @@ import {
 } from "./apply-shared.mjs";
 import { stageBundle } from "./bundle.mjs";
 import {
+	containersFor,
 	createBackup,
 	FileError,
-	fileOnRecord,
 	makeOwnFolder,
 	readManaged,
 	writeManaged,
@@ -77,7 +77,8 @@ const WRITES = {
 		const { at, seen } = change;
 		const edit = editText(change, readManaged(ctx, at.file));
 		for (const item of itemsOf(change)) {
-			const next = { ...item, before: seen };
+			const makes = containersFor(ctx, at.file, edit.containers);
+			const next = { ...item, before: seen, makes };
 			next.prior ??= seen;
 			// A block that is replaced keeps the separator it was added with.
 			if (item.kind === "block" && !seen.present) {
@@ -86,15 +87,6 @@ const WRITES = {
 			store.begin(next);
 		}
 		writeManaged(ctx, store, backup, at.file, edit.text);
-		if (edit.containers?.length) {
-			const { containers } = fileOnRecord(ctx, store, at.file);
-			for (const path of edit.containers) {
-				if (!containers.some((known) => isDeepStrictEqual(known, path))) {
-					containers.push(path);
-				}
-			}
-			store.save();
-		}
 		for (const item of itemsOf(change)) store.finish(item);
 	},
 };
