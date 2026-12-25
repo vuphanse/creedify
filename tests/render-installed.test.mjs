@@ -8,7 +8,7 @@ import { applyPlan } from "../src/apply.mjs";
 import { BEGIN, END } from "../src/preferences/block.mjs";
 import { openRecord, withLock } from "../src/record.mjs";
 import { planRemoval } from "../src/remove.mjs";
-import { STATE } from "./helpers/install.mjs";
+import { SETTINGS, STATE } from "./helpers/install.mjs";
 import { moduleUrl, startModule } from "./helpers/module-child.mjs";
 import { runOk } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
@@ -98,6 +98,20 @@ test("the render script leaves a block that the user edited or deleted", async (
 	const gone = await renderOk(s);
 	assert.equal(s.read(CODEX), "mine\n");
 	assert.match(gone.stdout, /AGENTS\.md.*no longer there/);
+});
+
+test("a file that the user deleted is no longer creedify's once a script has run", async () => {
+	const s = sandbox({ targets: ["claude"] });
+	await runOk(s, ["--parts", "fx-rules,fx-settings", "--yes"]);
+	const created = () => s.json(STATE).files[SETTINGS]?.created;
+	assert.equal(created(), true);
+	rmSync(s.path(SETTINGS));
+	const before = s.contents();
+	await renderOk(s);
+	assert.deepEqual(s.contents(), before);
+	const memo = await memorize(s, "memo");
+	assert.equal(memo.code, 0, memo.stderr);
+	assert.equal(created(), undefined);
 });
 
 // What can be wrong with one agent's file alone, and how that is said.

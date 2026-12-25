@@ -9,6 +9,7 @@ import {
 	writeSkill,
 } from "./apply-shared.mjs";
 import { stageBundle } from "./bundle.mjs";
+import { forgetEmpty } from "./containers.mjs";
 import {
 	containersFor,
 	createBackup,
@@ -247,6 +248,7 @@ export async function applyPlan(ctx, store, plan) {
 			({ part }) => part,
 		),
 	);
+	forgetEmpty(ctx, store);
 	recordRun(ctx, store, plan);
 	// What is removed goes first, so that the install sees the places it frees.
 	const { broken: unremoved = [], ...removed } = plan.removal

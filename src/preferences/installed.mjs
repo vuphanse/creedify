@@ -1,4 +1,5 @@
 // Writes the rules block again where creedify installed it, after the preferences changed.
+import { forgetEmpty } from "../containers.mjs";
 import {
 	createBackup,
 	FileError,
@@ -86,6 +87,7 @@ export function updateBlocks(ctx, localFile) {
 		ctx.out(noBlockInstalled(store.data.left, unknownFiles(ctx, store)));
 	} else {
 		settleInterrupted(ctx, store);
+		forgetEmpty(ctx, store);
 		const backup = createBackup(ctx);
 		let changed = false;
 		for (const changes of blocksByFile(ctx, store, problems)) {
