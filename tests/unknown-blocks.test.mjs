@@ -191,20 +191,21 @@ test("a copy of creedify's own block is brought up to date without a question", 
 	assert.deepEqual(questions(run), []);
 	assert.match(s.read(FILES.claude), /A new rule\./);
 	await runOk(s, ["remove", "--yes"]);
-	// The line break that creedify added stays, since no run saw where the file came from.
-	assert.equal(s.read(FILES.claude), "orig\n\n");
+	// The line breaks that creedify added stay, since no run saw where the file came from.
+	assert.equal(s.read(FILES.claude), "orig\n\n\n");
 });
 
 const blockOf = (text) => text.slice(text.indexOf(BEGIN));
 
 // How a file of the user's, that starts with `own`, comes to hold the block that creedify has on record
-// for Codex, before Claude Code gets one. A moved file can keep line breaks that creedify added.
+// for Codex, before Claude Code gets one, and what of it is not the block. A moved file can keep line
+// breaks that creedify added.
 const ARRIVALS = {
 	async "was moved"(s, own) {
 		s.write(FILES.antigravity, own);
 		await yes(s, "codex,antigravity");
 		renameSync(s.path(FILES.antigravity), s.path(FILES.claude));
-		return `${own.trimEnd()}\n\n`;
+		return `${own.trimEnd()}\n\n\n`;
 	},
 	async "was there before creedify"(s, own) {
 		await yes(s, "codex");
@@ -212,17 +213,17 @@ const ARRIVALS = {
 		await runOk(s, ["remove", "--yes"]);
 		s.write(FILES.claude, `${own}${block}`);
 		await yes(s, "codex");
-		return own;
+		return `${own}\n`;
 	},
 	async "got the block by hand"(s, own) {
 		await yes(s, "codex");
 		s.write(FILES.claude, `${own}${blockOf(s.read(FILES.codex))}`);
-		return own;
+		return `${own}\n`;
 	},
 };
 
 for (const [how, arrive] of Object.entries(ARRIVALS)) {
-	test(`a file that ${how} keeps the user's line breaks above a block like another one`, async () => {
+	test(`a file that ${how} keeps the user's line breaks around a block like another one`, async () => {
 		for (const own of ["mine", "mine\n", "mine\n\n"]) {
 			for (const other of ["orig", "orig\n\n"]) {
 				for (const isNew of [true, false]) {
@@ -250,7 +251,7 @@ test("a file of the user's stays that holds nothing but a block like one in a fi
 		await yes(s, "claude");
 		await runOk(s, ["remove", "--yes"]);
 		assert.ok(!s.exists(FILES.codex));
-		assert.equal(s.read(FILES.claude), own);
+		assert.equal(s.read(FILES.claude), `${own}\n`);
 	}
 });
 

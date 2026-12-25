@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { lstatSync, mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { test } from "node:test";
-import { BEGIN } from "../src/preferences/block.mjs";
+import { BEGIN, END } from "../src/preferences/block.mjs";
 import { assertHeld, assertNoneHeld } from "./helpers/changed-links.mjs";
 import { items } from "./helpers/install.mjs";
 import { runOk } from "./helpers/remove.mjs";
@@ -65,6 +65,17 @@ test("a file that ends in a line break keeps exactly that one", async () => {
 	await untick(s, "claude");
 	await remove(s);
 	assertAsBefore(s, "claude", "orig\n");
+});
+
+test("the line break after a block from before creedify stays when both agents go", async () => {
+	for (const start of ["claude", "codex"]) {
+		const s = shared("claude", `orig\n${BEGIN}\nold\n${END}\r\n`);
+		await installFor(s, start);
+		await installFor(s, other(start));
+		await untick(s, start);
+		await remove(s);
+		assertAsBefore(s, "claude", "orig\n\r\n");
+	}
 });
 
 test("an agent that joins a run of both is on record too", async () => {

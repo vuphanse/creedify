@@ -41,7 +41,8 @@ function separatorFor(text) {
 	return text.endsWith("\n") ? "\n" : "\n\n";
 }
 
-// `separator` is what this call added above the block; it is "" when a block was replaced.
+// `separator` is what this call added above the block, which can be nothing. A block that replaces
+// another has none: the line breaks around it, also the one after it, were there before.
 export function writeBlock(text, body) {
 	if (holdsMarker(body)) {
 		throw new BlockError("the new block body holds a block marker");
@@ -49,16 +50,16 @@ export function writeBlock(text, body) {
 	const block = `${BEGIN}\n${body}\n${END}`;
 	const current = text ?? "";
 	const found = readBlock(current);
-	if (found) {
-		return { text: found.before + block + found.after, separator: "" };
-	}
+	if (found) return { text: found.before + block + found.after };
 	const separator = separatorFor(current);
 	return { text: `${current}${separator}${block}\n`, separator };
 }
 
+// `separator` is what `writeBlock` gave for the block when it was first written.
 export function removeBlock(text, separator) {
 	const found = readBlock(text);
 	if (!found) return text;
+	if (separator === undefined) return found.before + found.after;
 	const tail = found.after.replace(/^\r?\n/, "");
 	let head = found.before.endsWith(separator)
 		? found.before.slice(0, found.before.length - separator.length)

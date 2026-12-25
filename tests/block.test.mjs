@@ -19,8 +19,28 @@ test("writeBlock keeps every outside byte", () => {
 		assert.equal(removeBlock(w.text, w.separator), text);
 		assert.equal(w.text.split(BEGIN).length, 2);
 	}
-	const w = writeBlock(`top\n${BEGIN}\nold\n${END}\n  tail`, "new");
-	assert.equal(w.text, `top\n${BEGIN}\nnew\n${END}\n  tail`);
+	for (const top of ["", "top", "top\n", "top\r\n\r\n"]) {
+		for (const tail of ["", "\n", "\n  tail", "\r\ntail\n", "\n\n", "tail"]) {
+			const w = writeBlock(`${top}${BEGIN}\nold\n${END}${tail}`, "new");
+			assert.equal(w.text, `${top}${BEGIN}\nnew\n${END}${tail}`);
+			assert.equal(removeBlock(w.text, w.separator), top + tail);
+		}
+	}
+});
+
+test("removeBlock takes out one line break of an added block and no other whitespace", () => {
+	const { text, separator } = writeBlock(null, "body");
+	for (const [above, below] of [
+		["", ""],
+		["\n", ""],
+		["  \n", ""],
+		["\t", ""],
+		["", "\n"],
+		["", " "],
+	]) {
+		const edited = `${above}${text}${below}`;
+		assert.equal(removeBlock(edited, separator), above + below);
+	}
 });
 
 test("broken markers are refused", () => {

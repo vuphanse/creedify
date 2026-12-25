@@ -54,7 +54,7 @@ const isToml = (file) => file.endsWith(".toml");
 // The text of a settings or instruction file without one item of ours, or with what was there.
 function undoText({ item, at, seen }, text) {
 	const { prior } = item;
-	if (item.kind === "block") return removeBlock(text, item.separator ?? "");
+	if (item.kind === "block") return removeBlock(text, item.separator);
 	if (item.kind === "key" && isToml(at.file)) {
 		return prior.present
 			? setToml(text, at.path, prior.value).text
@@ -79,7 +79,8 @@ function undoText({ item, at, seen }, text) {
 // nothing at all.
 function tidyText(file, kind, text, containers) {
 	if (kind === "block") {
-		return { text, containers, empty: !text.replace(/^\uFEFF/, "").trim() };
+		// The block took the line breaks that creedify added with it, so one that is left is the user's.
+		return { text, containers, empty: !text.replace(/^\uFEFF/, "") };
 	}
 	if (isToml(file)) {
 		const next = pruneToml(text, containers);

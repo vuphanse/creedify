@@ -359,6 +359,52 @@ test("remove brings back a skill it replaced", async () => {
 	assert.match(r.out, /shaping-specs.*backup.*is gone/);
 });
 
+const RULES_FOR_CODEX = ["--parts", "fx-rules", "--targets", "codex", "--yes"];
+const newRule = (s) =>
+	s.editPart("fx-rules", (part) => {
+		part.rules = [{ id: "fx", category: "testing", rule: "Another rule." }];
+	});
+
+test("every byte around a block from before creedify stays", async () => {
+	const agents = ".codex/AGENTS.md";
+	for (const [above, below] of [
+		["top\n", "\r\ntail\n"],
+		["top\n", "\ntail\n"],
+		["top\r\n\r\n", "\r\n"],
+		["", ""],
+	]) {
+		const s = sandbox();
+		s.write(agents, `${above}${BEGIN}\nold\n${END}${below}`);
+		await runOk(s, RULES_FOR_CODEX);
+		assert.equal(readBlock(s.read(agents)).after, below);
+		newRule(s);
+		await runOk(s, RULES_FOR_CODEX);
+		await remove(s);
+		assert.equal(s.read(agents), above + below);
+	}
+});
+
+test("a created instruction file stays when it holds even whitespace of the user's", async () => {
+	const agents = ".codex/AGENTS.md";
+	for (const [above, below] of [
+		["", ""],
+		["  \n", ""],
+		["\n", ""],
+		["\t", ""],
+		["", "\n"],
+	]) {
+		const s = sandbox();
+		await runOk(s, RULES_FOR_CODEX);
+		s.write(agents, `${above}${s.read(agents)}${below}`);
+		// An update keeps what creedify knows of the line break that it added.
+		newRule(s);
+		await runOk(s, RULES_FOR_CODEX);
+		await remove(s);
+		const left = s.exists(agents) ? s.read(agents) : null;
+		assert.equal(left, above + below || null);
+	}
+});
+
 test("created files go, unless someone added to them", async () => {
 	const made = [SETTINGS, CONFIG];
 	const install = async () => {
