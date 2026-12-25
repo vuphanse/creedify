@@ -384,6 +384,18 @@ test("every byte around a block from before creedify stays", async () => {
 	}
 });
 
+test("a line that the user puts right above the block keeps its line break", async () => {
+	const agents = ".codex/AGENTS.md";
+	for (const line of ["x\r\n", "More notes\n"]) {
+		const s = sandbox();
+		s.write(agents, "# notes\n");
+		await runOk(s, RULES_FOR_CODEX);
+		s.write(agents, s.read(agents).replace(BEGIN, line + BEGIN));
+		await remove(s);
+		assert.equal(s.read(agents), `# notes\n\n${line}`);
+	}
+});
+
 test("a created instruction file stays when it holds even whitespace of the user's", async () => {
 	const agents = ".codex/AGENTS.md";
 	for (const [above, below] of [

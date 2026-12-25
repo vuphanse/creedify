@@ -61,7 +61,8 @@ export function removeBlock(text, separator) {
 	if (!found) return text;
 	if (separator === undefined) return found.before + found.after;
 	const tail = found.after.replace(/^\r?\n/, "");
-	let head = found.before.endsWith(separator)
+	// A separator ends in a blank line. Without one there, the last line break is the user's.
+	let head = found.before.endsWith("\n\n")
 		? found.before.slice(0, found.before.length - separator.length)
 		: found.before;
 	// Text added below the block must not run on from the last line above it.

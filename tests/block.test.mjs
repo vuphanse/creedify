@@ -43,6 +43,27 @@ test("removeBlock takes out one line break of an added block and no other whites
 	}
 });
 
+test("removeBlock leaves every byte of a text that was put above an added block", () => {
+	for (const text of ["", "a", "a\n", "a\r\n", "a\n\n"]) {
+		const w = writeBlock(text, "body");
+		for (const added of ["x\r\n", "x\n", "x", "x\r\n\r\n"]) {
+			const edited = w.text.replace(BEGIN, added + BEGIN);
+			assert.equal(
+				removeBlock(edited, w.separator),
+				text + w.separator + added,
+				JSON.stringify([text, added]),
+			);
+		}
+	}
+});
+
+test("removeBlock takes no other line break where the one it added is gone", () => {
+	for (const text of ["a\n", "a\r\n"]) {
+		const { separator } = writeBlock(text, "body");
+		assert.equal(removeBlock(`${text}${BLOCK}\n`, separator), text);
+	}
+});
+
 test("broken markers are refused", () => {
 	const broken = {
 		"begin only": `a\n${BEGIN}\nb\n`,
