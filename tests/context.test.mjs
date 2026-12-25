@@ -35,6 +35,7 @@ test("target table", () =>
 			detect: "~/.claude",
 			skillsDir: "~/.claude/skills",
 			instructions: "~/.claude/CLAUDE.md",
+			mcp: { file: "~/.claude.json", key: "mcpServers" },
 		},
 		{
 			id: "codex",
@@ -42,6 +43,7 @@ test("target table", () =>
 			detect: "~/.codex",
 			skillsDir: "~/.codex/skills",
 			instructions: "~/.codex/AGENTS.md",
+			mcp: { file: "~/.codex/config.toml", key: "mcp_servers" },
 		},
 		{
 			id: "antigravity",
@@ -49,6 +51,7 @@ test("target table", () =>
 			detect: "~/.gemini/config",
 			skillsDir: "~/.gemini/config/skills",
 			instructions: "~/.gemini/AGENTS.md",
+			mcp: { file: "~/.gemini/config/mcp_config.json", key: "mcpServers" },
 		},
 	]));
 
