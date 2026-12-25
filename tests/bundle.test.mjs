@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 import { test } from "node:test";
 import { BundleError, stageBundle } from "../src/bundle.mjs";
 import { loadParts } from "../src/definitions.mjs";
-import { bundleCases, isInside } from "./helpers/bundle-cases.mjs";
+import { bundleCases, isInside, skillTrees } from "./helpers/bundle-cases.mjs";
 import { items, questions, skillId, STATE } from "./helpers/install.mjs";
 import { SKILL_FOLDERS } from "./helpers/lived-in.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
@@ -105,8 +105,12 @@ test("a bundle that fails after an in-run install is not used", async () => {
 	const r = await s.run([...BOTH, "--yes", "--install-clis"]);
 	assert.equal(r.code, 1, r.out);
 	assert.match(r.out, /fx-bundle: .*skill install.*failed/);
-	assert.ok(!s.exists(skill("ai-whisper-sdd")));
-	assert.ok(s.exists(skill("shaping-specs")));
+	const { claude, ...others } = skillTrees(s);
+	assert.ok(claude[skill("shaping-specs")]);
+	assert.ok(!Object.keys(claude).some((rel) => rel.includes("ai-whisper-")));
+	for (const [agent, tree] of Object.entries(others)) {
+		assert.deepEqual(tree, {}, agent);
+	}
 	assert.equal(s.json(STATE).commands.length, 1);
 	assert.equal(s.json(STATE).parts["fx-bundle"], undefined);
 });

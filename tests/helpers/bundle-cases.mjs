@@ -1,6 +1,8 @@
 // The two upgrade cases for a part whose CLI writes its own skills, run on any set of parts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { TARGETS } from "../../src/targets.mjs";
+import { under } from "./install.mjs";
 import { sandbox } from "./sandbox.mjs";
 
 export const KEPT = ["ai-whisper-ralph", "ai-whisper-sdd"];
@@ -10,6 +12,14 @@ export const isSkillInstall = (call) => call.args[0] === "skill";
 
 export const isInside = (path, folder) =>
 	path === folder || path.startsWith(`${folder}/`);
+
+// Every agent's skills folder with all that is in it, also for an agent that the run does not name.
+export function skillTrees(s) {
+	const all = s.snapshot();
+	return Object.fromEntries(
+		TARGETS.map(({ id, skillsDir }) => [id, under(all, skillsDir.slice(2))]),
+	);
+}
 
 export function bundleCases({ parts, id }) {
 	const ARGS = ["--parts", id, "--targets", "claude"];
@@ -47,15 +57,10 @@ export function bundleCases({ parts, id }) {
 	test("bundle that fails after writing is not used", async () => {
 		const s = await beforeUpgrade();
 		s.whisper.failAfterWrite = true;
-		const skills = () =>
-			Object.keys(s.snapshot()).filter(
-				(rel) => rel.startsWith(".claude/skills/") && rel.endsWith(".md"),
-			);
-		const before = skills();
+		const before = skillTrees(s);
 		const r = await upgrade(s);
 		assert.equal(r.code, 1, r.out);
 		assert.match(r.out, new RegExp(id));
-		assert.deepEqual(skills(), before);
-		for (const rel of before) assert.doesNotMatch(s.read(rel), /0\.25\.0/);
+		assert.deepEqual(skillTrees(s), before);
 	});
 }
