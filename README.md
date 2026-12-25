@@ -151,7 +151,8 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
   answered "keep yours" about that file.
 - A value you deleted is asked about again, and stays deleted under `--yes`.
 - What failed, was skipped for a missing need or was cut off is finished by running again. A run that was killed half way
-  is settled by the next run.
+  is settled by the next run. If creedify's value has changed by then, or you have said no since, you are asked again
+  before it replaces something of yours.
 - A part whose tool you declined, or that you unticked or removed, is no longer ticked. With `--targets`, unticking
   counts only for the agents you name.
 - Once `remove` has taken out everything, creedify's record is gone and the next run starts over, with every part ticked,
@@ -169,9 +170,12 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
 - The rules stand in the order of the parts in the list. Where two parts have a rule with the same id, the block shows
   that of the later part. A part from a folder that you did not name this time keeps its place.
 - If one agent's instruction file is a link to another's, both share one block with the rules of both. It stays until the
-  last of them goes. If you take such a link away, the block stays in the file that the link led to. creedify then leaves
-  it as it is until you install for an agent that reads that file, or run `remove`, and still asks before it replaces
-  an edit. If no agent reads that file any more, delete the block by hand.
+  last of them goes.
+- If an instruction file becomes a link, stops being one, or its link leads elsewhere after creedify wrote the block,
+  creedify touches neither the file it wrote to nor the one your agent reads now, also with `--yes` and in `remove`, and
+  names both. Another agent that reads one of the two waits as well. Put the path back as it was, or delete the block by
+  hand in each of the two files that has one, then run `./install.sh remove working-setup` and
+  `./install.sh --parts working-setup`. Everything else in a run goes on.
 - A setting or skill that moves to another part stays where it is; the preview says only the record changes.
 - When a part is new, changed or in another place of the list in a way that changes none of your files, such as a rule
   while no block is installed, the preview says that only the record changes and names the part. A new place counts only
@@ -305,8 +309,8 @@ which file it is in and how to get creedify's again. Where creedify has never wr
 write one for every agent it finds; `./install.sh remove` does not take those out. It waits for another creedify run in
 the same way, and writes nothing if the wait ends or if that run takes out the blocks.
 
-When one agent's file cannot be updated, such as one with a broken BEGIN or END line, both commands still update the
-others, name that file and end with exit code 1.
+When one agent's file cannot be updated, such as one with a broken BEGIN or END line, or one whose path leads to another
+file since creedify wrote the block, both commands still update the others, name that file and end with exit code 1.
 
 There are two profiles in `preferences/profiles/`. Every block that creedify installs, or that a script updates for it,
 uses `personal`. `minimal` holds a single rule. `"selectedProfile": "minimal"` in `preferences.local.json` picks it only
