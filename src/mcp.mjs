@@ -78,6 +78,11 @@ export function differingFields(a, b) {
 
 export const sameEntry = (a, b) => differingFields(a, b).length === 0;
 
+// The user's entry from before creedify, where creedify's has become the same. It is written in place of
+// creedify's own spelling: a removal finds nothing to put back then, and would leave that one.
+export const ownAgain = (prior, entry) =>
+	prior?.present && sameEntry(prior.value, entry) ? prior.value : null;
+
 // Runs `work`, naming the file in whatever it finds wrong with the text.
 function inFile(ctx, path, work) {
 	try {
@@ -559,6 +564,7 @@ function writeFile(ctx, io, path, text, empty) {
 export function writeEntry(ctx, io, target, name, entry) {
 	checkName(name);
 	const finish = () => io.store.finish(itemKey(target, name));
+	const own = ownAgain(recordedItem(io.store, target, name)?.prior, entry);
 
 	if (target === "claude") {
 		const current = readClaude(ctx, name);
@@ -580,7 +586,7 @@ export function writeEntry(ctx, io, target, name, entry) {
 		beginItem(io, target, name, entry, current);
 		changeClaude(ctx, io, name, {
 			from: { ...current, ours },
-			to: { present: true, value: entry, ours: true },
+			to: { present: true, value: own ?? entry, ours: true },
 			earlier: recordedItem(io.store, target, name).before,
 			kept: "before",
 		});
@@ -598,7 +604,9 @@ export function writeEntry(ctx, io, target, name, entry) {
 		// A removal puts the user's own entry back with all that is in it.
 		const returning = sameText(prior, current) ? current.value.text : "";
 		const next = inFile(ctx, path, () =>
-			rewriteTables(text, owned, codexTables(name, entry), returning),
+			own
+				? putBackTables(text, owned, own.text)
+				: rewriteTables(text, owned, codexTables(name, entry), returning),
 		);
 		beginItem(io, target, name, entry, current);
 		writeFile(ctx, io, path, next, false);
@@ -607,7 +615,7 @@ export function writeEntry(ctx, io, target, name, entry) {
 
 	if (target === "antigravity") {
 		const { path, doc, current } = parseAgy(ctx, name);
-		const made = setAt(doc, ["mcpServers", name], agyEntry(entry));
+		const made = setAt(doc, ["mcpServers", name], own ?? agyEntry(entry));
 		const makes = containersFor(ctx, path, made);
 		beginItem(io, target, name, entry, current, makes);
 		writeFile(ctx, io, path, printJson(doc), false);

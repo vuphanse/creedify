@@ -2,7 +2,11 @@
 // entry. None goes without a word.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cutBeforeWrite, repeatAfterEachCut } from "./helpers/cut-off.mjs";
+import {
+	afterEachCut,
+	cutBeforeWrite,
+	repeatAfterEachCut,
+} from "./helpers/cut-off.mjs";
 import { CONFIG, keyId, questions, STATE } from "./helpers/install.mjs";
 import { runOk } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
@@ -205,7 +209,133 @@ test("a run that is cut off keeps or brings back the same comments when it is re
 	assert.doesNotMatch(own.read(CONFIG), /#/);
 });
 
+const RECORDED = OWN.replace('"own"', '"fx"').replace('"a"', '"mcp"');
+const ofOwn = { command: "own", args: ["a"] };
+
+// The user's own server once creedify has put another in its place, and what declares the same as
+// theirs again: creedify replaced it at first, or only recorded it until an update.
+const REPLACED = {
+	"creedify replaced": async () => {
+		const s = sandbox();
+		s.write(CONFIG, OWN);
+		await update(s, { [SERVER]: "ours" });
+		return { s, own: OWN, back: () => declare(s, ofOwn) };
+	},
+	"creedify only recorded": async () => {
+		const s = sandbox();
+		s.write(CONFIG, RECORDED);
+		await update(s);
+		declare(s, { args: ["mcp", "--new"] });
+		await update(s);
+		return { s, own: RECORDED, back: () => declare(s, { args: ["mcp"] }) };
+	},
+};
+
+for (const [which, replaced] of Object.entries(REPLACED)) {
+	test(`a server that ${which} is the user's text again once creedify declares the same`, async () => {
+		const { s, own, back } = await replaced();
+		assert.doesNotMatch(s.read(CONFIG), /#/);
+		back();
+		const run = await update(s);
+		assert.deepEqual(questions(run), []);
+		assert.equal(s.read(CONFIG), own);
+		assert.match((await update(s)).out, /^Nothing to change\.$/m);
+		await remove(s);
+		assert.equal(s.read(CONFIG), own);
+	});
+
+	test(`a server that ${which} comes back when the update to it is cut off`, async () => {
+		const { s, own, back } = await replaced();
+		back();
+		assert.ok((await repeatAfterEachCut(s, [...PART, "--yes"])) > 3);
+		assert.equal(s.read(CONFIG), own);
+
+		const removed = await replaced();
+		removed.back();
+		await afterEachCut(
+			removed.s,
+			() => quietly(removed.s),
+			async () => {
+				await remove(removed.s);
+				assert.equal(removed.s.read(CONFIG), own);
+			},
+		);
+	});
+
+	test(`a server that ${which} comes back in place of what the user made of creedify's`, async () => {
+		const edits = {
+			"a comment": [(text) => text.replace('"fx"', '"fx" # new'), "# new\n"],
+			"a value": [(text) => text.replace('"fx"', '"mine"'), ""],
+			"no server": [() => "", ""],
+		};
+		for (const [what, [edit, above]] of Object.entries(edits)) {
+			const { s, own, back } = await replaced();
+			s.write(CONFIG, edit(s.read(CONFIG)));
+			back();
+			await update(s, { [SERVER]: "ours" });
+			assert.equal(s.read(CONFIG), above + own, what);
+
+			// The next one takes it away again, until the removal.
+			declare(s, { command: "third" });
+			await update(s);
+			assert.match(s.read(CONFIG), /"third"/);
+			await remove(s);
+			assert.equal(s.read(CONFIG), above + own, what);
+		}
+	});
+}
+
 const EDITED = /MCP server fx: you put a comment inside one of its values/;
+
+test("a comment inside a value of creedify's is new, also when the user's server had the same", async () => {
+	const own = '[mcp_servers.fx]\ncommand = "fx"\nargs = [ # keep\n"old"]\n';
+	const box = async () => {
+		const s = sandbox();
+		s.write(CONFIG, own);
+		await update(s, { [SERVER]: "ours" });
+		const edited = s.read(CONFIG).replace('["mcp"]', '[ # keep\n"mcp"]');
+		assert.match(edited, /# keep/);
+		return { s, edited, edit: () => s.write(CONFIG, edited) };
+	};
+
+	const updated = await box();
+	updated.edit();
+	declare(updated.s, { args: ["new"] });
+	const kept = await quietly(updated.s);
+	assert.match(skipped(kept), /MCP server fx: kept yours/);
+	assert.equal(updated.s.read(CONFIG), updated.edited);
+
+	const removed = await box();
+	removed.edit();
+	assert.match(skipped(await remove(removed.s)), EDITED);
+	assert.equal(removed.s.read(CONFIG), removed.edited);
+
+	const cut = await box();
+	const before = cut.s.read(CONFIG);
+	declare(cut.s, { args: ["new"] });
+	await cutBeforeWrite(
+		cut.s,
+		() => quietly(cut.s),
+		() => cut.s.read(CONFIG) === before,
+	);
+	cut.edit();
+	assert.match(skipped(await quietly(cut.s)), /MCP server fx: kept yours/);
+	assert.equal(cut.s.read(CONFIG), cut.edited);
+});
+
+test("a comment that the user repeats inside a value of their own server is new", async () => {
+	const own = '[mcp_servers.fx]\ncommand = "fx"\nargs = [ # keep\n"mcp"]\n';
+	const s = sandbox();
+	s.write(CONFIG, own);
+	await update(s);
+	const edited = own.replace('"mcp"]', '"mcp" # keep\n]');
+	s.write(CONFIG, edited);
+	declare(s, { args: ["new"] });
+	assert.match(skipped(await quietly(s)), /MCP server fx: kept yours/);
+	assert.equal(s.read(CONFIG), edited);
+	await remove(s);
+	assert.equal(s.read(CONFIG), edited);
+});
 
 test("a server with a comment inside a value is left by a removal and named", async () => {
 	const s = await installed(INSIDE);
@@ -322,4 +452,73 @@ test("a comment inside a list of the user's comes back with it, and one that wou
 		/A comment that you put inside a value .* goes with it/,
 	);
 	assert.equal(s.read(CONFIG), 'notify = ["b"]\n');
+});
+
+test("a list of the user's is their text again once creedify declares the same", async () => {
+	const own = 'notify = [\n  "mine", # why\n]\n';
+	const start = async (first) => {
+		const s = sandbox();
+		s.write(CONFIG, own);
+		setNotify(s, first);
+		await runOk(s, SETTINGS_PART, { [NOTIFY]: "ours" });
+		setNotify(s, ["b"]);
+		await runOk(s, SETTINGS_PART);
+		assert.equal(s.read(CONFIG), 'notify = ["b"]\n');
+		return s;
+	};
+	// Replaced at first, and only recorded at first.
+	for (const first of [["a"], ["mine"]]) {
+		const s = await start(first);
+		setNotify(s, ["mine"]);
+		const run = await runOk(s, SETTINGS_PART);
+		assert.deepEqual(questions(run), []);
+		assert.equal(s.read(CONFIG), own);
+		const same = await runOk(s, SETTINGS_PART);
+		assert.match(same.out, /^Nothing to change\.$/m);
+		await remove(s);
+		assert.equal(s.read(CONFIG), own);
+
+		const cut = await start(first);
+		setNotify(cut, ["mine"]);
+		assert.ok((await repeatAfterEachCut(cut, [...SETTINGS_PART, "--yes"])) > 3);
+		assert.equal(cut.read(CONFIG), own);
+
+		const gone = await start(first);
+		gone.write(CONFIG, "# mine\n");
+		setNotify(gone, ["mine"]);
+		await runOk(gone, SETTINGS_PART, { [NOTIFY]: "ours" });
+		assert.ok(gone.read(CONFIG).includes(own));
+	}
+});
+
+test("a comment inside a list is new when it is not in the list that creedify put there", async () => {
+	const own = 'notify = [ # keep\n"old"]\n';
+	const edited = 'notify = [ # keep\n"a"]\n';
+	for (const isRemoved of [false, true]) {
+		const s = sandbox();
+		s.write(CONFIG, own);
+		setNotify(s, ["a"]);
+		await runOk(s, SETTINGS_PART, { [NOTIFY]: "ours" });
+		s.write(CONFIG, edited);
+		if (!isRemoved) {
+			setNotify(s, ["b"]);
+			const kept = await runOk(s, [...SETTINGS_PART, "--yes"]);
+			assert.match(skipped(kept), /notify: kept yours/);
+		} else assert.match(skipped(await remove(s)), /notify: you changed it/);
+		assert.equal(s.read(CONFIG), edited);
+	}
+
+	// The same comment once more, in a list that creedify only recorded.
+	const twice = 'notify = [ # keep\n"old" # keep\n]\n';
+	for (const isRemoved of [false, true]) {
+		const s = sandbox();
+		s.write(CONFIG, own);
+		setNotify(s, ["old"]);
+		await runOk(s, SETTINGS_PART);
+		s.write(CONFIG, twice);
+		setNotify(s, ["b"]);
+		if (isRemoved) await remove(s);
+		else await runOk(s, [...SETTINGS_PART, "--yes"]);
+		assert.equal(s.read(CONFIG), twice);
+	}
 });

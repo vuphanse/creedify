@@ -16,7 +16,13 @@ import {
 	setAt,
 	SettingsError,
 } from "./json-settings.mjs";
-import { claudeWouldDrop, readEntry, sameEntry, sameText } from "./mcp.mjs";
+import {
+	claudeWouldDrop,
+	ownAgain,
+	readEntry,
+	sameEntry,
+	sameText,
+} from "./mcp.mjs";
 import { BlockError, readBlock, writeBlock } from "./preferences/block.mjs";
 import {
 	cutDownReason,
@@ -33,6 +39,7 @@ import {
 	commentsOf,
 	getToml,
 	getTomlRaw,
+	newBeside,
 	setToml,
 } from "./toml-settings.mjs";
 
@@ -136,10 +143,10 @@ export const readState = (ctx, change) =>
 	STATES[change.item?.kind ?? "link"](ctx, change);
 
 // The new text of a settings or instruction file after one change, from its text before it.
-export function editText({ item, at, seen }, text) {
+export function editText({ item, at, seen, own }, text) {
 	if (item.kind === "block") return writeBlock(text, at.body);
 	if (item.kind === "key" && isToml(at.file)) {
-		return setToml(text ?? "", at.path, item.value);
+		return setToml(text ?? "", at.path, own ?? item.value);
 	}
 	const doc = parseJson(text);
 	let containers = [];
@@ -174,13 +181,22 @@ export function innerComments({ item, at }, state) {
 		: [];
 }
 
-// Whether the user has put a comment inside the value since it was as in `known`, which makes the value
-// an edited one although it is still equal.
+const parsedToml = ({ tomlRaw }) => getToml(`key = ${tomlRaw}`, ["key"]).value;
+
+// Whether what is there has the value of `known`, a state from before creedify, however it is written.
+const isValueOf = ({ item, seen }, known) =>
+	isCodexEntry(item)
+		? sameEntry(seen.value, known.value)
+		: isDeepStrictEqual(parsedToml(seen.value), parsedToml(known.value));
+
+// Whether the user has put a comment inside the value since creedify put it there or found it, which makes
+// it an edited one although it is still equal. creedify writes none of its own, so only where the value
+// is that of `known` can it have come with some.
 export function isAnnotated(change, known) {
 	const comments = innerComments(change, change.seen);
 	if (!comments.length) return false;
-	const had = innerComments(change, known);
-	return comments.some((comment) => !had.includes(comment));
+	const isKnown = known?.present && isValueOf(change, known);
+	return comments.some(newBeside(isKnown ? innerComments(change, known) : []));
 }
 
 // What a replacement does to comments of the user's: "back" when a removal brings them back with the
@@ -399,6 +415,7 @@ export function proposeItem(
 	if (kind === "block") item.prior = ABSENT;
 	// Nothing below applies to an item that is only recorded.
 	if (action !== "none" && action !== "adopt") {
+		change.own = ownText(change, recorded?.prior);
 		// Catches, before the preview, what could not be written.
 		if (at.file) {
 			inFile(ctx, at.file, () => editText(change, readManaged(ctx, at.file)));
@@ -409,9 +426,18 @@ export function proposeItem(
 	propose(world, out, change, recorded, action);
 }
 
+// The user's value from before creedify as they wrote it, where creedify's has become the same.
+function ownText({ item, at }, prior) {
+	if (item.kind === "mcp") return ownAgain(prior, item.value);
+	const isKey = item.kind === "key" && isToml(at.file) && prior?.present;
+	return isKey && isDeepStrictEqual(parsedToml(prior.value), item.value)
+		? prior.value
+		: null;
+}
+
 // The commands a change to Claude Code's entry runs.
 function describeCommands(change) {
-	const { item, seen } = change;
+	const { item, seen, own } = change;
 	const command = (...args) => ["claude", "mcp", ...args];
 	change.commands = [
 		...(seen.present ? [command("remove", "-s", "user", item.location)] : []),
@@ -420,7 +446,7 @@ function describeCommands(change) {
 			"-s",
 			"user",
 			item.location,
-			JSON.stringify(item.value),
+			JSON.stringify(own ?? item.value),
 		),
 	];
 }

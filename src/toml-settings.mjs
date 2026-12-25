@@ -666,14 +666,20 @@ export function commentsOf(text) {
 export const commentsInside = (text) =>
 	scan(text).entries.flatMap(({ inside }) => inside);
 
-// `comments` without the ones that `text` holds. One that is there twice and in the text once stays once.
-function notIn(text, comments) {
-	const held = commentsOf(text);
-	const isNew = (comment) => {
-		const at = held.indexOf(comment.trim());
-		if (at !== -1) held.splice(at, 1);
+// Tells of one comment after another whether it is new beside those of `known`. One that is there twice
+// and in `known` once is new once.
+export function newBeside(known) {
+	const left = known.map((comment) => comment.trim());
+	return (comment) => {
+		const at = left.indexOf(comment.trim());
+		if (at !== -1) left.splice(at, 1);
 		return at === -1;
 	};
+}
+
+// `comments` without the ones that `text` holds.
+function notIn(text, comments) {
+	const isNew = newBeside(commentsOf(text));
 	return comments.map(({ id, above, inside, after }) => ({
 		id,
 		above: above.filter(isNew),

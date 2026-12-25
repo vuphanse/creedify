@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { test } from "node:test";
+import { repeatAfterEachCut } from "./helpers/cut-off.mjs";
 import { CONFIG } from "./helpers/install.mjs";
+import { MCP_CONFIG } from "./helpers/lived-in.mjs";
 import { editState, runOk } from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
 
@@ -92,6 +94,57 @@ test("an edited entry held only by a cut off change is saved", async () => {
 });
 
 const OWN = `[mcp_servers.fx]\ncommand = "own-fx"\n`;
+
+const FILES = { claude: CLAUDE, antigravity: MCP_CONFIG };
+const SPELLED = { type: "stdio", command: "own", args: [], env: {} };
+
+for (const [target, file] of Object.entries(FILES)) {
+	const argv = ["--parts", "fx-mcp", "--targets", target];
+	const declare = (s, entry) =>
+		s.editPart("fx-mcp", (part) => {
+			for (const each of part.mcp) each.entry = entry;
+		});
+	const update = (s) =>
+		runOk(s, argv, { [`mcp:${target}:fx`]: "ours", confirm: true });
+	const server = (s) => s.json(file).mcpServers.fx;
+
+	// The user's entry, with creedify's in its place. `first` is what creedify declared at the start.
+	async function replaced(first) {
+		const s = sandbox({ targets: ["claude", "codex", "antigravity"] });
+		s.write(file, JSON.stringify({ mcpServers: { fx: SPELLED } }));
+		for (const entry of [first, { command: "other", args: ["x"] }]) {
+			declare(s, entry);
+			await update(s);
+		}
+		assert.equal(server(s).command, "other");
+		declare(s, { command: "own" });
+		return s;
+	}
+
+	// Replaced at first, and only recorded at first.
+	for (const first of [{ command: "fx", args: ["mcp"] }, { command: "own" }]) {
+		test(`an entry of ${target} is as the user wrote it once creedify declares the same as ${first.command} did`, async () => {
+			const s = await replaced(first);
+			s.clearCalls();
+			const run = await update(s);
+			assert.deepEqual(server(s), SPELLED);
+			if (target === "claude") {
+				const shown = run.asked.find(({ type }) => type === "confirm").shown;
+				const given = s.calls("claude").at(-1).args;
+				assert.deepEqual(JSON.parse(given.at(-1)), SPELLED);
+				assert.ok(shown.includes(`run: claude ${given.slice(0, 5).join(" ")}`));
+				assert.deepEqual(run.plan.changes[0].commands.at(-1).slice(1), given);
+			}
+			assert.match((await runOk(s, argv)).out, /^Nothing to change\.$/m);
+			await runOk(s, ["remove", "--yes"]);
+			assert.deepEqual(server(s), SPELLED);
+
+			const cut = await replaced(first);
+			assert.ok((await repeatAfterEachCut(cut, [...argv, "--yes"])) > 3);
+			assert.deepEqual(server(cut), SPELLED);
+		});
+	}
+}
 
 const overOwn = () =>
 	installed("codex", (s) => s.write(CONFIG, OWN), {
