@@ -73,6 +73,13 @@ To see what a removal would do and change nothing:
 from the backups the skill folders you let it replace, and leaves whatever you changed since, saying so. What was already
 there and identical stays. It does not uninstall command line tools; it prints the commands that would.
 
+A file, object or table that creedify made goes with the last thing in it. These stay, because they can be yours:
+
+- one that was gone or empty when a run began that changes something, such as one from which you deleted creedify's value
+  by hand;
+- a file with anything else in it, be it only a byte order mark (blank lines do not count in settings files);
+- the one or two line breaks that creedify put above the rules block, once you have changed the text above it.
+
 Where a part goes and the rules block stays, the block is written again without the part's rules, and brought up to date
 if it was behind. A block you edited is left alone, and the rules to take out of it by hand are named.
 
@@ -239,7 +246,7 @@ another creedify run is making its changes, nothing is applied.
 - A comment inside a list or an inline table in `config.toml` cannot stay without it, so it counts as a change of yours:
   you are asked before an update replaces the value, and `remove` leaves it and says so.
 - The comments in a value or MCP server of your own that you let creedify replace are gone from `config.toml` until
-  `remove` brings them back.
+  `remove` brings them back, or an update whose value is the same as yours was: that one writes yours as you had it.
 - Before a file is changed, or a skill folder replaced or removed, it is copied to `~/.creedify/backups/<timestamp>/`.
 - `~/.claude.json` holds account data, so it is never copied. creedify reads only the MCP entry it is about to write,
   records what was there and changes it with `claude mcp`.
