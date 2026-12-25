@@ -38,6 +38,7 @@ function noteNewFolder({ ctx, store }, folder) {
 export function writeSkill({ ctx, store, backup }, change) {
 	const { from, place, recorded } = change.at;
 	const { value } = change.item;
+	const isHandOver = change.op === "hand";
 	// Asked again of the copy, but here nothing is on record or in the backup yet.
 	checkSource(ctx, from, value);
 	const kept = backupSkill(ctx, backup, from, place, { recorded, value });
@@ -53,11 +54,15 @@ export function writeSkill({ ctx, store, backup }, change) {
 		const next = lacksCopy ? prior : (earlier ?? prior);
 		const found = findItem(store, item);
 		if (found && lacksCopy) found.prior = next;
-		store.begin({ ...item, prior: next, before: change.seen });
+		// Until the copy of its new part is there, the skill stays with the one that goes, whose removal
+		// is what a run that was cut off is repeated for.
+		const { part, source } = isHandOver ? found : item;
+		store.begin({ ...item, part, source, prior: next, before: change.seen });
 	}
 	noteNewFolder({ ctx, store }, dirname(place));
 	installSkill(ctx, backup, from, place, { recorded, value });
-	for (const item of itemsOf(change)) store.finish(item);
+	if (isHandOver) store.handOver(itemsOf(change));
+	else for (const item of itemsOf(change)) store.finish(item);
 }
 
 // A Codex entry is read with its text, whose final newline another change to the file can take. Of the

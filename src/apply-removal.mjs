@@ -175,10 +175,7 @@ function unmake(run, change, records) {
 	if (op === "hand") {
 		if (seen.value !== item.value) return writeSkill(run, change);
 		// The same bytes: only the record changes.
-		for (const each of itemsOf(change)) {
-			run.store.begin({ ...each, before: seen });
-			run.store.finish(each);
-		}
+		run.store.handOver(itemsOf(change));
 		return;
 	}
 	if (op === "forget") {

@@ -350,7 +350,9 @@ function handOver(ctx, out, change, next) {
 		isUncopied(item, item.prior) &&
 		change.seen.present &&
 		holder(ctx, change)(item.value);
-	if (state !== "undo" && !adopted) return false;
+	// The old copy goes before the new one comes, so a run that was cut off can have left none.
+	const isCutOff = item.status === "pending" && !change.seen.present;
+	if (state !== "undo" && !adopted && !isCutOff) return false;
 
 	const { hash, guarded } = readSource(ctx, next.from);
 	const itemOf = ({ kind, target, location }) => ({

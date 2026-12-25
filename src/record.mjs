@@ -285,6 +285,16 @@ function createStore(ctx, bytes) {
 			dropLeft(item);
 			store.save();
 		},
+		// Gives skills whose new copy is in place to its part. In one step, because agents that share a
+		// folder must not have it from two parts.
+		handOver(items) {
+			for (const item of items) {
+				const found = recorded(item);
+				Object.assign(found, item);
+				settleItem(store, found);
+			}
+			store.save();
+		},
 		// Ends the changes of these items that were cut off, because the user said no to them since.
 		refuse(items) {
 			for (const item of items) {
