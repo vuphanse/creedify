@@ -118,15 +118,23 @@ function expect(text, at, wanted) {
 	return at + wanted.length;
 }
 
-// The items between brackets, over as many lines as they take.
+// Reads the items between brackets, over as many lines as they take, and the comments among them.
 function readItems(text, at, close, readItem) {
-	at = skip(FILLER, text, at + 1);
+	const comments = [];
+	const pass = (from) => {
+		const end = skip(FILLER, text, from);
+		comments.push(...(text.slice(from, end).match(/#[^\r\n]*/g) ?? []));
+		return end;
+	};
+	at = pass(at + 1);
 	while (text[at] !== close) {
-		at = skip(FILLER, text, readItem(at));
-		if (text[at] === ",") at = skip(FILLER, text, at + 1);
+		const item = readItem(at);
+		comments.push(...(item.comments ?? []));
+		at = pass(item.end);
+		if (text[at] === ",") at = pass(at + 1);
 		else if (text[at] !== close) throw syntaxError(text, at);
 	}
-	return at + 1;
+	return { end: at + 1, comments };
 }
 
 // `value` is left undefined for what the module cannot write itself.
@@ -135,24 +143,24 @@ function readValue(text, at) {
 	if (string) return string;
 	if (text[at] === "[") {
 		const items = [];
-		const end = readItems(text, at, "]", (from) => {
+		const read = readItems(text, at, "]", (from) => {
 			const item = readValue(text, from);
 			items.push(item.value);
-			return item.end;
+			return item;
 		});
 		const strings = items.every((item) => typeof item === "string");
-		return { end, value: strings ? items : undefined };
+		return { ...read, value: strings ? items : undefined };
 	}
 	if (text[at] === "{") {
 		const pairs = [];
-		const end = readItems(text, at, "}", (from) => {
+		const read = readItems(text, at, "}", (from) => {
 			const key = readKey(text, from);
 			const start = skip(SPACE, text, expect(text, key.end, "="));
 			const item = readValue(text, start);
 			pairs.push([key.keys, item.value]);
-			return item.end;
+			return item;
 		});
-		return { end, inline: true, pairs };
+		return { ...read, inline: true, pairs };
 	}
 	const bare = matchAt(BARE_VALUE, text, at)[0].trimEnd();
 	const end = at + bare.length;
@@ -249,6 +257,7 @@ function readEntry(doc, start, at) {
 		valueEnd: value.end,
 		value: value.value,
 		inline: value.inline,
+		inside: value.comments ?? [],
 		...line,
 	};
 	doc.entries.push(entry);
@@ -584,38 +593,162 @@ export function tablesUnder(text, path) {
 	return { eol: doc.eol, tables };
 }
 
-// New tables as text, from `{ path, pairs }` for each.
-export function tableBlock(tables, eol) {
-	return tables
-		.map(({ path, pairs }) =>
-			[
-				`[${shown(path)}]`,
-				...pairs.map(
-					([key, value]) =>
-						`${formatKey(key)} = ${formatValue(value, [...path, key])}`,
-				),
-			]
-				.map((line) => line + eol)
-				.join(""),
-		)
+// The lines from `start` to `end` that hold nothing but a comment, as they are written.
+const commentLines = (doc, start, end) =>
+	[...doc.comments]
+		.filter((at) => at >= start && at < end)
+		.map((at) => matchAt(/[^\r\n]*/y, doc.text, at)[0]);
+
+// The comment after a header or a value, with the space before it.
+function commentAfter(doc, { comment, end }) {
+	if (comment === null) return "";
+	let start = comment;
+	while (/[ \t]/.test(doc.text[start - 1])) start--;
+	return trimNewline(doc.text.slice(start, end));
+}
+
+// How many of `tables` follow one another from the first on.
+const runOf = (tables) => {
+	const apart = tables.findIndex(
+		({ index }, i) => index !== tables[0].index + i,
+	);
+	return apart === -1 ? tables.length : apart;
+};
+
+// The comments that go when something takes the place of `tables`, for each header and key by its id:
+// those on the lines `above`, those `inside` the value and the one `after` it.
+function commentsIn(doc, tables) {
+	const run = runOf(tables);
+	return tables.flatMap(({ index, start }, i) => {
+		const header = doc.headers[index];
+		let from = i > 0 && i < run ? tables[i - 1].end : start;
+		return [header, ...entriesOf(doc, index)].map((line) => {
+			const above = commentLines(doc, from, line.start);
+			from = line.end;
+			return {
+				id: idOf([...header.path, ...(line.key ?? [])]),
+				above,
+				inside: line.inside ?? [],
+				after: commentAfter(doc, line),
+			};
+		});
+	});
+}
+
+// The same comments, each as a line of its own.
+const asLines = (comments) =>
+	comments.flatMap(({ above, inside, after }) => [
+		...above,
+		...inside,
+		...(after ? [after.trimStart()] : []),
+	]);
+
+// Every comment in a text.
+export function commentsOf(text) {
+	const doc = scan(text);
+	const lines = [...doc.headers, ...doc.entries];
+	return [
+		...commentLines(doc, 0, text.length),
+		...lines.map((line) => commentAfter(doc, line)),
+		...commentsInside(text),
+	]
+		.map((comment) => comment.trim())
+		.filter(Boolean);
+}
+
+// Those between the brackets of a value, which have no place outside of it.
+export const commentsInside = (text) =>
+	scan(text).entries.flatMap(({ inside }) => inside);
+
+// `comments` without the ones that `text` holds. One that is there twice and in the text once stays once.
+function notIn(text, comments) {
+	const held = commentsOf(text);
+	const isNew = (comment) => {
+		const at = held.indexOf(comment.trim());
+		if (at !== -1) held.splice(at, 1);
+		return at === -1;
+	};
+	return comments.map(({ id, above, inside, after }) => ({
+		id,
+		above: above.filter(isNew),
+		inside: inside.filter(isNew),
+		after: after && isNew(after) ? after : "",
+	}));
+}
+
+// New tables as text, from `{ path, pairs }` for each. `comments` stay with their header or key. Those
+// of a line that is gone come before the next one that is not, or at the end.
+export function tableBlock(tables, eol, comments = []) {
+	const ids = new Set(
+		tables.flatMap(({ path, pairs }) => [
+			idOf(path),
+			...pairs.map(([key]) => idOf([...path, key])),
+		]),
+	);
+	const placed = new Map();
+	let loose = [];
+	for (const comment of comments) {
+		if (ids.has(comment.id)) {
+			const above = [...loose, ...comment.above, ...comment.inside];
+			placed.set(comment.id, { above, after: comment.after });
+			loose = [];
+		} else loose.push(...asLines([comment]));
+	}
+	const withComments = (path, line) => {
+		const { above = [], after = "" } = placed.get(idOf(path)) ?? {};
+		return [...above, line + after];
+	};
+	const blocks = tables.map(({ path, pairs }) => [
+		...withComments(path, `[${shown(path)}]`),
+		...pairs.flatMap(([key, value]) => {
+			const at = [...path, key];
+			return withComments(at, `${formatKey(key)} = ${formatValue(value, at)}`);
+		}),
+	]);
+	blocks.at(-1).push(...loose);
+	return blocks
+		.map((lines) => lines.map((line) => line + eol).join(""))
 		.join(eol);
 }
 
-// Ranges to remove for `tables`, each with the blank line above it, neighbours joined.
-function rangesOf(doc, tables) {
+// Ranges to remove for `tables`, each with the blank line above it, neighbours joined. With `keeps`,
+// the comments in them are left as lines of their own, and the blank line above those too.
+function rangesOf(doc, tables, keeps) {
 	const ranges = [];
-	for (const { start, end } of tables) {
-		const from = withBlankAbove(doc, start);
-		if (ranges.at(-1)?.end >= from) ranges.at(-1).end = end;
-		else ranges.push({ start: from, end });
+	for (const table of tables) {
+		const { start, end } = table;
+		const kept = keeps ? asLines(commentsIn(doc, [table])) : [];
+		const from = kept.length ? start : withBlankAbove(doc, start);
+		const last = ranges.at(-1);
+		if (last?.end >= from) {
+			last.end = end;
+			last.kept.push(...kept);
+		} else ranges.push({ start: from, end, kept });
 	}
 	return ranges;
 }
 
+// Puts new tables, as `tableBlock` takes them, in the place of `before`. The comments in those stay,
+// except the ones that `returning` holds, a text that is to come back later.
+export function rewriteTables(text, before, tables, returning) {
+	const doc = scan(text);
+	const comments = notIn(returning, commentsIn(doc, before));
+	return spliceTables(text, before, tableBlock(tables, doc.eol, comments));
+}
+
+// Puts `block`, tables as they once were, in the place of `before`. The comments in those that the
+// block does not have come above it.
+export function putBackTables(text, before, block) {
+	const doc = scan(text);
+	const added = asLines(notIn(block, commentsIn(doc, before)));
+	const above = added.map((line) => line + doc.eol).join("");
+	return spliceTables(text, before, above + block, { verbatim: true });
+}
+
 // Puts `block` where `tables` begin, or at the end when there are none. It takes the place of the
 // first of them and those that follow it directly, with all that lies between; the rest are
-// removed. A null block removes them all. `verbatim` leaves the block's final newline alone;
-// otherwise a file that ended without one still does.
+// removed. A null block removes them all, but not the comments in them. `verbatim` leaves the
+// block's final newline alone; otherwise a file that ended without one still does.
 export function spliceTables(text, tables, block, { verbatim = false } = {}) {
 	const doc = scan(text);
 	const terminated = text.length <= doc.bom || endsWithNewline(text);
@@ -628,21 +761,14 @@ export function spliceTables(text, tables, block, { verbatim = false } = {}) {
 		return checked(verbatim ? out : trim(out));
 	}
 
-	const [first] = tables;
-	let run = 0;
-	while (
-		block !== null &&
-		run < tables.length &&
-		tables[run].index === first.index + run
-	) {
-		run++;
-	}
-	const cuts = rangesOf(doc, tables.slice(run));
+	const run = block === null ? 0 : runOf(tables);
+	const cuts = rangesOf(doc, tables.slice(run), block === null);
 	let at = run ? tables[run - 1].end : cuts[0].start;
-	const head = text.slice(0, run ? first.start : at);
+	const head = text.slice(0, run ? tables[0].start : at);
 	let tail = "";
-	for (const { start, end } of cuts) {
+	for (const { start, end, kept } of cuts) {
 		tail += text.slice(at, start);
+		tail += kept.map((line) => line + doc.eol).join("");
 		at = end;
 	}
 	tail += text.slice(at);

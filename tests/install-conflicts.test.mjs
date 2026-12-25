@@ -304,7 +304,7 @@ test("identical items are adopted without a question", async () => {
 	assert.equal(adopted.code, 0, adopted.out);
 	assert.match(adopted.out, /MCP server fx: already there/);
 	assert.match(adopted.out, /notify: already there/);
-	assert.doesNotMatch(adopted.out, /Comments inside/);
+	assert.doesNotMatch(adopted.out, /Comments in/);
 });
 
 test("--yes answers every question by leaving things alone", async () => {

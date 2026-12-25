@@ -6,7 +6,9 @@ import {
 	deleteToml,
 	getToml,
 	getTomlRaw,
+	putBackTables,
 	replaceTable,
+	rewriteTables,
 	setToml,
 	spliceTables,
 	tableBlock,
@@ -508,6 +510,80 @@ test("the tables under a path are listed with what they hold", () => {
 		{ key: ["A"], value: "1", pairs: undefined, raw: '"1"' },
 	]);
 	assert.deepEqual(tablesUnder("", ["s", "x"]).tables, []);
+});
+
+// A server's tables with a numbered comment in each place that can have one, among the user's own, which
+// can stand between them.
+function randomServer(r, eol) {
+	const lines = [];
+	let count = 0;
+	const comment = () => `# note ${count++}`;
+	const after = () =>
+		r.chance(0.4) ? `${r.pick([" ", "\t", ""])}${comment()}` : "";
+	const above = () => {
+		if (r.chance(0.3)) lines.push("");
+		if (r.chance(0.4)) lines.push(`${r.pick(["", "  "])}${comment()}`);
+	};
+	const put = (line) => {
+		above();
+		lines.push(line + after());
+	};
+	const list = () =>
+		r.chance(0.5) ? '["a"]' : `[ ${comment()}${eol}"a", ${comment()}${eol}]`;
+	if (r.chance(0.5)) put("model = 1");
+	put("[s.x]");
+	for (const key of ["k", "l"]) if (r.chance(0.7)) put(`${key} = ${list()}`);
+	for (const table of ["[mine]", "[s.x.env]", "[s.x.tools.t]", "[s.x.more]"]) {
+		if (!r.chance(0.6)) continue;
+		put(table);
+		if (r.chance(0.7)) put('A = "1"');
+	}
+	above();
+	return lines.join(eol) + r.pick(["", eol]);
+}
+
+test("no comment is lost or doubled when a server is taken out, changed or put back", () => {
+	const r = random(20261225);
+	const notes = (text) => (text.match(/# note \d+/g) ?? []).sort();
+	const isOwned = ({ path }) => path.length === 0 || path[0] !== "tools";
+	const rest = (text) => {
+		const data = structuredClone(parse(text));
+		for (const key of ["k", "l", "n", "env", "more"]) delete data.s?.x?.[key];
+		return [data.model, data.mine, data.s?.x?.tools];
+	};
+	for (let round = 0; round < 2000; round++) {
+		const eol = r.pick(["\n", "\r\n"]);
+		const text = randomServer(r, eol);
+		const what = JSON.stringify(text);
+		const owned = tablesUnder(text, ["s", "x"]).tables.filter(isOwned);
+		const tables = [
+			{ path: ["s", "x"], pairs: r.pick([[["k", 1]], [["n", 1]], []]) },
+			...(r.chance(0.5)
+				? [{ path: ["s", "x", "env"], pairs: [["A", "2"]] }]
+				: []),
+		];
+		const was = `[s.x] # was${eol}k = 0${eol}`;
+		const all = notes(text);
+		const results = [
+			spliceTables(text, owned, null),
+			rewriteTables(text, owned, tables, ""),
+			putBackTables(text, owned, was),
+		];
+		for (const result of results) {
+			assert.deepEqual(notes(result), all, what);
+			assert.deepEqual(rest(result), rest(text), what);
+		}
+		assert.ok(results[2].includes(was), what);
+
+		// What comes back later goes now, and what the text to put back has too does not come twice.
+		const inside = owned.map(({ start, end }) => text.slice(start, end));
+		const [one] = notes(inside.join(eol));
+		if (!one) continue;
+		const held = `[s.x] ${one}${eol}`;
+		const gone = notes(rewriteTables(text, owned, tables, held));
+		assert.deepEqual([...gone, one].sort(), all, what);
+		assert.deepEqual(notes(putBackTables(text, owned, held)), all, what);
+	}
 });
 
 test("a path that is not made of plain tables is refused", () => {

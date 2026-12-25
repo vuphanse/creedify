@@ -16,7 +16,7 @@ import {
 	setAt,
 	SettingsError,
 } from "./json-settings.mjs";
-import { claudeWouldDrop, readEntry, sameEntry } from "./mcp.mjs";
+import { claudeWouldDrop, readEntry, sameEntry, sameText } from "./mcp.mjs";
 import { BlockError, readBlock, writeBlock } from "./preferences/block.mjs";
 import {
 	cutDownReason,
@@ -28,7 +28,13 @@ import {
 } from "./report.mjs";
 import { readSkill } from "./skills.mjs";
 import { TARGETS } from "./targets.mjs";
-import { getToml, getTomlRaw, setToml } from "./toml-settings.mjs";
+import {
+	commentsInside,
+	commentsOf,
+	getToml,
+	getTomlRaw,
+	setToml,
+} from "./toml-settings.mjs";
 
 export class PlanError extends Error {
 	name = "PlanError";
@@ -157,11 +163,50 @@ export function holder(ctx, { item, at, seen }) {
 		seen.link === undefined && isDeepStrictEqual(seen.value, value);
 }
 
+const isCodexEntry = ({ kind, target }) => kind === "mcp" && target === "codex";
+
+// The comments inside a value of config.toml, which cannot stay when another value takes its place.
+export function innerComments({ item, at }, state) {
+	if (!state?.present) return [];
+	if (isCodexEntry(item)) return commentsInside(state.value.text);
+	return item.kind === "key" && isToml(at.file)
+		? commentsInside(`key = ${state.value.tomlRaw}`)
+		: [];
+}
+
+// Whether the user has put a comment inside the value since it was as in `known`, which makes the value
+// an edited one although it is still equal.
+export function isAnnotated(change, known) {
+	const comments = innerComments(change, change.seen);
+	if (!comments.length) return false;
+	const had = innerComments(change, known);
+	return comments.some((comment) => !had.includes(comment));
+}
+
+// What a replacement does to comments of the user's: "back" when a removal brings them back with the
+// value, "gone" when it does not, or null when none is lost.
+function commentsLost(change, recorded) {
+	const { item, at, seen } = change;
+	const isToRead =
+		isCodexEntry(item) || (item.kind === "key" && isToml(at.file));
+	if (!isToRead || !seen.present) return null;
+	const same = isCodexEntry(item) ? sameText : isDeepStrictEqual;
+	if (recorded && !same(seen, recorded.prior)) {
+		// Those of an entry get lines of their own.
+		const isLost = !isCodexEntry(item) && isAnnotated(change, recorded.prior);
+		return isLost ? "gone" : null;
+	}
+	const comments = isCodexEntry(item)
+		? commentsOf(seen.value.text)
+		: innerComments(change, seen);
+	return comments.length ? "back" : null;
+}
+
 // Claude Code writes more into an entry than it was given.
-const wasBefore = ({ kind }, seen, before) =>
-	kind === "mcp" && seen.present && before?.present
-		? sameEntry(seen.value, before.value)
-		: isDeepStrictEqual(seen, before);
+const wasBefore = (change, before) =>
+	change.item.kind === "mcp" && change.seen.present && before?.present
+		? sameEntry(change.seen.value, before.value) && !isAnnotated(change, before)
+		: isDeepStrictEqual(change.seen, before);
 
 // Replacing these takes the old one away before the new one is there.
 const movesFirst = ({ kind, target }) =>
@@ -185,13 +230,14 @@ export function decide(change, recorded, holds) {
 			isDeepStrictEqual(recorded.value, item.value);
 		return upToDate ? "none" : "adopt";
 	}
-	if (seen.present && isOwn(recorded, holds)) return "update";
+	const isEdited = isAnnotated(change, recorded.prior);
+	if (seen.present && !isEdited && isOwn(recorded, holds)) return "update";
 	if (recorded.status === "done") return seen.present ? "differs" : "deleted";
 	// A change that was cut off. The user gave up what it was to replace for this one value, and only
 	// until they said no.
 	const isApproved =
 		!recorded.refused && isDeepStrictEqual(recorded.value, item.value);
-	if (isApproved && wasBefore(item, seen, recorded.before)) {
+	if (isApproved && wasBefore(change, recorded.before)) {
 		return seen.present ? "update" : "install";
 	}
 	if (seen.present) return "differs";
@@ -357,19 +403,15 @@ export function proposeItem(
 		if (at.file) {
 			inFile(ctx, at.file, () => editText(change, readManaged(ctx, at.file)));
 		}
-		if (kind === "mcp") describeMcp(change);
-		if (kind === "key" && isToml(at.file)) {
-			change.comments = /^[[{]/.test(change.seen.value?.tomlRaw ?? "");
-		}
+		if (kind === "mcp" && target === "claude") describeCommands(change);
+		change.comments = commentsLost(change, recorded);
 	}
 	propose(world, out, change, recorded, action);
 }
 
-// The commands a change to Claude Code's entry runs, and whether it costs comments.
-function describeMcp(change) {
+// The commands a change to Claude Code's entry runs.
+function describeCommands(change) {
 	const { item, seen } = change;
-	if (item.target === "codex") change.comments = seen.present;
-	if (item.target !== "claude") return;
 	const command = (...args) => ["claude", "mcp", ...args];
 	change.commands = [
 		...(seen.present ? [command("remove", "-s", "user", item.location)] : []),

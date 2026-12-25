@@ -19,7 +19,12 @@ import {
 	setAt,
 	SettingsError,
 } from "./json-settings.mjs";
-import { spliceTables, tableBlock, tablesUnder } from "./toml-settings.mjs";
+import {
+	putBackTables,
+	rewriteTables,
+	spliceTables,
+	tablesUnder,
+} from "./toml-settings.mjs";
 
 // The only names that every agent takes and that no command can read as an option.
 const NAME = /^\w[\w-]*$/;
@@ -418,7 +423,6 @@ function parseCodex(text, name) {
 					.join(eol);
 	return {
 		current: owned.length ? present({ entry, text: raw }) : ABSENT,
-		eol,
 		tables,
 		owned,
 	};
@@ -439,22 +443,24 @@ function refuseMisfit(name, { current, tables }, next) {
 	}
 }
 
-function codexBlock(name, entry, eol) {
+function codexTables(name, entry) {
 	const table = ["mcp_servers", name];
 	if (entry.type === "http") {
-		return tableBlock([{ path: table, pairs: [["url", entry.url]] }], eol);
+		return [{ path: table, pairs: [["url", entry.url]] }];
 	}
 	const { command, args, env = {} } = entry;
 	const main = [["command", command], ...(args ? [["args", args]] : [])];
 	const pairs = Object.entries(env);
-	return tableBlock(
-		[
-			{ path: table, pairs: main },
-			...(pairs.length ? [{ path: [...table, "env"], pairs }] : []),
-		],
-		eol,
-	);
+	return [
+		{ path: table, pairs: main },
+		...(pairs.length ? [{ path: [...table, "env"], pairs }] : []),
+	];
 }
+
+// Whether two states of a Codex entry are written in the same way. Another change to the file can take
+// the final newline.
+export const sameText = (a, b) =>
+	a.present && b.present && a.value.text.trimEnd() === b.value.text.trimEnd();
 
 // --- Antigravity ---
 
@@ -584,10 +590,14 @@ export function writeEntry(ctx, io, target, name, entry) {
 		const text = readManaged(ctx, path) ?? "";
 		const found = parseCodex(text, name);
 		refuseMisfit(name, found, entry);
+		const { current, owned } = found;
+		const { prior = current } = recordedItem(io.store, target, name) ?? {};
+		// A removal puts the user's own entry back with all that is in it.
+		const returning = sameText(prior, current) ? current.value.text : "";
 		const next = inFile(ctx, path, () =>
-			spliceTables(text, found.owned, codexBlock(name, entry, found.eol)),
+			rewriteTables(text, owned, codexTables(name, entry), returning),
 		);
-		beginItem(io, target, name, entry, found.current);
+		beginItem(io, target, name, entry, current);
 		writeFile(ctx, io, path, next, false);
 		return finish();
 	}
@@ -703,9 +713,9 @@ export function restoreEntry(ctx, io, target, name, prior) {
 			);
 		}
 		const next = inFile(ctx, path, () =>
-			spliceTables(text, found.owned, prior.present ? prior.value.text : null, {
-				verbatim: true,
-			}),
+			prior.present
+				? putBackTables(text, found.owned, prior.value.text)
+				: spliceTables(text, found.owned, null),
 		);
 		io.store.startRemoval(key);
 		if (next !== text) {

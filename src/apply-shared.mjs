@@ -5,7 +5,7 @@ import { setImmediate as turn } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { homeRelative } from "./files.mjs";
 import { sameEntry, tablesBeside } from "./mcp.mjs";
-import { placeOf } from "./plan-item.mjs";
+import { innerComments, placeOf } from "./plan-item.mjs";
 import { itemsOf, PlanError, readState } from "./plan.mjs";
 import { heldBack, isBlock, isHeld } from "./shared-file.mjs";
 import { backupSkill, checkSource, installSkill } from "./skills.mjs";
@@ -60,10 +60,12 @@ export function writeSkill({ ctx, store, backup }, change) {
 	for (const item of itemsOf(change)) store.finish(item);
 }
 
-// A Codex entry is read with its text, whose final newline another change to the file can take.
-const sameState = ({ item }, a, b) =>
-	item?.kind === "mcp" && a.present && b.present
-		? sameEntry(a.value, b.value)
+// A Codex entry is read with its text, whose final newline another change to the file can take. Of the
+// comments in it only those inside a value could be lost.
+const sameState = (change, a, b) =>
+	change.item?.kind === "mcp" && a.present && b.present
+		? sameEntry(a.value, b.value) &&
+			isDeepStrictEqual(innerComments(change, a), innerComments(change, b))
 		: isDeepStrictEqual(a, b);
 
 // Only a removal has them, because only a removal could take the user's tables with it.

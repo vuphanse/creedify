@@ -234,8 +234,12 @@ another creedify run is making its changes, nothing is applied.
   - a skill folder in which you keep a credential file; move the file or the folder away to get creedify's copy;
   - a folder with the name of a skill that comes with a tool installed by this same run; the next run asks about it.
 - Hooks and permission rules are added to your lists. Nothing is reordered, dropped or added twice.
-- Comments and unrelated tables in `config.toml` are kept. Only the comments inside a value or MCP table that creedify
-  replaces are gone, until `remove` brings them back.
+- Comments and unrelated tables in `config.toml` are kept, also a comment that you add to a value or MCP server of
+  creedify's. When its line goes, the comment gets a line of its own.
+- A comment inside a list or an inline table in `config.toml` cannot stay without it, so it counts as a change of yours:
+  you are asked before an update replaces the value, and `remove` leaves it and says so.
+- The comments in a value or MCP server of your own that you let creedify replace are gone from `config.toml` until
+  `remove` brings them back.
 - Before a file is changed, or a skill folder replaced or removed, it is copied to `~/.creedify/backups/<timestamp>/`.
 - `~/.claude.json` holds account data, so it is never copied. creedify reads only the MCP entry it is about to write,
   records what was there and changes it with `claude mcp`.

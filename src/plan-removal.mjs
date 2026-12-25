@@ -12,6 +12,7 @@ import {
 	decide,
 	fileOf,
 	holder,
+	isAnnotated,
 	isAnswerTo,
 	isOwn,
 	placeOf,
@@ -195,7 +196,10 @@ function classify(ctx, change) {
 	const lost =
 		status !== "done" && !seen.present && prior.present && !item.missing;
 	if (lost && !isUncopied(item, prior)) return "undo";
-	const ours = seen.present && isOwn(item, holder(ctx, change));
+	const ours =
+		seen.present &&
+		isOwn(item, holder(ctx, change)) &&
+		!isAnnotated(change, prior);
 	if (ours && isUncopied(item, prior)) return "same";
 	// Tables that stand beside an entry from before creedify can stay when that one comes back.
 	if (ours && change.beside?.length && !prior.present) return "extended";

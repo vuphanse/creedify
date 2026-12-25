@@ -160,7 +160,7 @@ test("preview names skills, files with keys, and commands", async () => {
 		"differs in: args, command, env",
 		"~/.creedify/repo",
 		"A higher effort raises usage.",
-		"Comments inside a value",
+		"Comments in a value or MCP server of yours",
 	]) {
 		assert.ok(r.out.includes(text), `${text}\n---\n${r.out}`);
 	}

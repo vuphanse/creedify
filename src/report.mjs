@@ -228,6 +228,11 @@ const section = (title, lines) => (lines.length ? [title, ...lines] : []);
 export const changesRecord = ({ unfinished, outdated, moves, takes }) =>
 	Boolean(unfinished || outdated?.length || moves?.length || takes?.length);
 
+const COMMENTS_LOST = {
+	back: "Comments in a value or MCP server of yours that is replaced in ~/.codex/config.toml are not kept while creedify's is there; remove brings them back.",
+	gone: "A comment that you put inside a value that is replaced in ~/.codex/config.toml goes with it; the copy of the file that this run puts into ~/.creedify/backups/ has it.",
+};
+
 export function previewText(plan) {
 	// Parts that are removed may have nothing left but their record.
 	if (
@@ -251,14 +256,12 @@ export function previewText(plan) {
 		);
 		return section(`${label} (${id})`, groupLines(changes));
 	});
-	const comments = plan.changes.some((change) => change.comments);
+	const lost = new Set(plan.changes.map((change) => change.comments));
 	const notes = [
 		...plan.notes,
-		...(comments
-			? [
-					"Comments inside a value that is replaced in ~/.codex/config.toml are not kept while creedify's value is there; remove brings them back.",
-				]
-			: []),
+		...Object.entries(COMMENTS_LOST).flatMap(([what, note]) =>
+			lost.has(what) ? [note] : [],
+		),
 	];
 	const of = plan.outdated?.length ? `, for ${plan.outdated.join(", ")}` : "";
 	return [
@@ -486,7 +489,10 @@ export function leftReason(change, state) {
 				item.target === "claude"
 					? `run ${`\`claude mcp remove -s user ${item.location}\``}`
 					: `delete it from ${where} by hand`;
-			return `it differs in: ${fields} from what creedify set, ${stays(by)}${earlier(change)}`;
+			const what = fields
+				? `it differs in: ${fields} from what creedify set`
+				: "you put a comment inside one of its values";
+			return `${what}, ${stays(by)}${earlier(change)}`;
 		}
 		default:
 			return "you edited the block, so it is left as it is; delete it by hand, from its BEGIN line to its END line";
