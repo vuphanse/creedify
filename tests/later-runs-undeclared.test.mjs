@@ -7,7 +7,6 @@ import {
 	corpusSkill,
 	installed,
 	items,
-	ownSkill,
 	SETTINGS,
 	skillId,
 	STATE,
@@ -228,77 +227,105 @@ const SHARED = {
 	[skillId(WIP, "codex")]: "replace",
 };
 
-// The ways in which ai-whisper leaves an agent on which general-skills stays. `linked`: Codex has its
-// skills in Claude Code's folder.
-const HAND_OVERS = {
-	"by remove": { run: [REMOVE] },
-	"by remove, where the user had such a skill": { run: [REMOVE], own: true },
-	"by remove, from a folder that two agents share": {
-		run: [REMOVE],
-		linked: true,
-	},
-	"by unticking the agent with --parts": {
-		run: [["--parts", "ai-whisper"], { targets: ["codex"] }],
-	},
-	"by unticking the part": { run: [[], { parts: ["general-skills"] }] },
+const UNTICK_CLAUDE = [["--parts", "ai-whisper"], { targets: ["codex"] }];
+
+// What Claude Code had under the name of the skill before creedify.
+const HAD = {
+	nothing: () => undefined,
+	"a skill of the user's": () => "mine\n",
+	"ai-whisper's copy": async () => (await bothHome()).s.read(WIP_FILE),
+	"the corpus copy": (s) => corpusSkill(s, WIP),
 };
 
-for (const [how, { run, own, linked }] of Object.entries(HAND_OVERS)) {
-	test(`a skill that is handed over ${how} gets there when the run is repeated after any cut`, async () => {
-		const s = sandbox({ parts: "real" });
-		if (own) ownSkill(s, WIP);
-		if (linked) {
-			s.write(".claude/skills/mine.txt", "mine\n");
-			symlinkSync(s.path(".claude/skills"), s.path(".codex/skills"));
+// The ways in which ai-whisper leaves an agent on which general-skills stays. `linked`: Codex has its
+// skills in Claude Code's folder. `again`: it left before and came back.
+const HAND_OVERS = [
+	["by remove", { run: [REMOVE], had: Object.keys(HAD) }],
+	["by a second remove", { run: [REMOVE], again: true }],
+	[
+		"by remove, from a folder that two agents share",
+		{ run: [REMOVE], linked: true },
+	],
+	["by unticking the agent with --parts", { run: UNTICK_CLAUDE }],
+	["by unticking it with --parts again", { run: UNTICK_CLAUDE, again: true }],
+	["by unticking the part", { run: [[], { parts: ["general-skills"] }] }],
+].flatMap(([how, { had = ["nothing", "ai-whisper's copy"], ...way }]) =>
+	had.map((what) => ({ how, what, ...way })),
+);
+
+async function handOverHome(what, linked) {
+	const s = sandbox({ parts: "real" });
+	const had = await HAD[what](s);
+	if (had !== undefined) s.write(WIP_FILE, had);
+	if (linked) {
+		s.write(".claude/skills/mine.txt", "mine\n");
+		symlinkSync(s.path(".claude/skills"), s.path(".codex/skills"));
+	}
+	await runOk(s, BOTH, SHARED);
+	assert.ok(bundled(s));
+	return { s, had };
+}
+
+for (const { how, what, run, linked, again } of HAND_OVERS) {
+	test(`a skill that is handed over ${how} gets there, also after any cut, where there was ${what}`, async () => {
+		const { s, had } = await handOverHome(what, linked);
+		if (again) {
+			await runOk(s, ...run);
+			await runOk(s, BOTH, SHARED);
+			assert.ok(bundled(s));
 		}
-		await runOk(s, BOTH, SHARED);
 		const before = wipItems(s);
 		assert.ok(before.every(({ part }) => part === "ai-whisper"));
-		assert.ok(bundled(s));
 
-		const states = await afterEachCut(
-			s,
-			() => runOk(s, ...run),
-			async () => {
-				await runOk(s, ...run);
-				assert.equal(s.read(WIP_FILE), corpusSkill(s, WIP));
-				const after = wipItems(s);
-				assert.equal(after.length, before.length);
-				for (const [i, { part, source, status, prior }] of after.entries()) {
-					// Codex keeps ai-whisper where only Claude Code was unticked.
-					const stays = run[1]?.targets?.includes(after[i].target);
-					assert.deepEqual(
-						{ part, source, status, prior },
-						{
-							part: stays ? "ai-whisper" : "general-skills",
-							source: stays ? "bundle" : "corpus",
-							status: "done",
-							prior: before[i].prior,
-						},
-					);
-				}
-				await runOk(s, ["remove", "--yes"]);
-				assert.equal(s.exists(WIP_FILE), Boolean(own));
-				if (own) assert.equal(s.read(WIP_FILE), "mine\n");
-			},
-		);
+		const handOver = async () => {
+			await runOk(s, ...run);
+			assert.equal(s.read(WIP_FILE), corpusSkill(s, WIP));
+			const after = wipItems(s);
+			assert.equal(after.length, before.length);
+			for (const [i, { part, source, status, prior }] of after.entries()) {
+				// Codex keeps ai-whisper where only Claude Code was unticked.
+				const stays = run[1]?.targets?.includes(after[i].target);
+				assert.deepEqual(
+					{ part, source, status, present: prior.present },
+					{
+						part: stays ? "ai-whisper" : "general-skills",
+						source: stays ? "bundle" : "corpus",
+						status: "done",
+						present: before[i].prior.present,
+					},
+				);
+			}
+		};
+		const states = await afterEachCut(s, handOver, async () => {
+			await handOver();
+			await runOk(s, ["remove", "--yes"]);
+			assert.equal(s.exists(WIP_FILE), had !== undefined);
+			if (had !== undefined) assert.equal(s.read(WIP_FILE), had);
+		});
 		assert.ok(states > 10, `only ${states} states`);
 	});
 }
 
 test("a skill that the user edits after its hand-over was cut off stays the user's", async () => {
-	const { s } = await bothHome();
-	await cutBeforeWrite(
-		s,
-		() => runOk(s, REMOVE),
-		() => s.exists(WIP_FILE) && bundled(s),
-	);
-	assert.equal(wipItems(s)[0].status, "pending");
-	s.write(WIP_FILE, "edited\n");
-	const run = await runOk(s, REMOVE);
-	assert.match(run.out, new RegExp(`${WIP}: you edited it`));
-	assert.equal(s.read(WIP_FILE), "edited\n");
-	assert.deepEqual(wipItems(s), []);
+	for (const what of Object.keys(HAD)) {
+		for (const linked of [false, true]) {
+			const { s } = await handOverHome(what, linked);
+			const statusOf = (agent) =>
+				wipItems(s).find(({ target }) => target === agent).status;
+			await cutBeforeWrite(
+				s,
+				() => runOk(s, REMOVE),
+				() =>
+					statusOf("claude") === "pending" && s.exists(WIP_FILE) && bundled(s),
+			);
+			s.write(WIP_FILE, "edited\n");
+			const run = await runOk(s, REMOVE);
+			assert.match(run.out, new RegExp(`${WIP}: you edited it`));
+			assert.equal(s.read(WIP_FILE), "edited\n");
+			const left = wipItems(s).map(({ target }) => target);
+			assert.deepEqual(left, linked ? [] : ["codex"]);
+		}
+	}
 });
 
 test("a hand-over that failed is finished by the same command", async () => {

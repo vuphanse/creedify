@@ -344,12 +344,10 @@ function handOver(ctx, out, change, next) {
 	change.seen = readState(ctx, change);
 	const state = classify(ctx, change);
 	const { item } = change;
-	// A folder that was only ever recorded is still creedify's to hand on.
+	// A folder that is as the user had it can be creedify's to hand on all the same: one that was only
+	// ever recorded, or a copy with the same bytes.
 	const adopted =
-		state === "same" &&
-		isUncopied(item, item.prior) &&
-		change.seen.present &&
-		holder(ctx, change)(item.value);
+		state === "same" && change.seen.present && isOwn(item, holder(ctx, change));
 	// The old copy goes before the new one comes, so a run that was cut off can have left none.
 	const isCutOff = item.status === "pending" && !change.seen.present;
 	if (state !== "undo" && !adopted && !isCutOff) return false;
