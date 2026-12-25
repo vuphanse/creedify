@@ -13,12 +13,19 @@ import {
 	installOn,
 	itemsOf,
 	linkCodex,
+	linkLater,
 	LINKS,
+	otherOf,
 	removePart,
 	skillFile,
 	UNEVEN,
 } from "./helpers/linked-skills.mjs";
-import { editState, runOk, sharedHome } from "./helpers/remove.mjs";
+import {
+	editState,
+	OURS_EVERYWHERE,
+	runOk,
+	sharedHome,
+} from "./helpers/remove.mjs";
 import { sandbox } from "./helpers/sandbox.mjs";
 
 const WIP = "writing-implementation-plans";
@@ -327,6 +334,137 @@ test("a skill on no record is asked about before a part of either agent replaces
 		assert.equal(s.read(WIP_FILE), "mine\n");
 	}
 });
+
+test("a part can be unticked after two folders became one, without a question about its skill", async () => {
+	for (const [general, whisper] of [
+		[both, ["codex"]],
+		[both, ["claude"]],
+		[["claude"], ["codex"]],
+		[["codex"], ["claude"]],
+	]) {
+		const s = sandbox({ parts: "real" });
+		await install(s, GENERAL, general);
+		await install(s, WHISPER, whisper);
+		linkLater(s, whisper[0]);
+		assert.match(s.read(WIP_FILE), /bundled with ai-whisper/);
+
+		// Its other skills can have gone with the folder that became a link, which is asked about.
+		const untick = new Proxy(
+			{ parts: [GENERAL], targets: both },
+			{ get: (answers, id) => answers[id] ?? OURS_EVERYWHERE[id] },
+		);
+		const run = await runOk(s, [], untick);
+		const about = run.asked.filter(({ id }) => id?.endsWith(WIP));
+		assert.deepEqual(about, []);
+		assert.doesNotMatch(run.out, /you edited|Failed/);
+		assertDue(s, { general: both });
+		assert.ok(s.exists(skillFile("claude", "mobile-design")));
+		const again = await runOk(s, [], untick);
+		assert.deepEqual(again.plan.changes, []);
+		await runOk(s, ["remove", "--yes"]);
+		assert.deepEqual(s.skillFolders(), []);
+	}
+});
+
+// Two small parts with one skill, of which the late one has a copy of its own. The user had another skill
+// of that name in the folder of each of these agents.
+const LATE_COPY = "of the late part\n";
+const mineOf = (agent) => `mine, for ${agent}\n`;
+const SPECS_FILE = skillFile("claude", SPECS);
+
+async function linkedLater({ early, late, kept, had }) {
+	const s = sandbox();
+	addSkillPart(s, { id: "early", name: SPECS });
+	addSkillPart(s, { id: "late", name: SPECS, text: LATE_COPY });
+	for (const agent of had) s.write(skillFile(agent, SPECS), mineOf(agent));
+	await installOn(s, "early", early, SPECS);
+	await installOn(s, "late", late, SPECS);
+	linkLater(s, kept);
+	return s;
+}
+
+const specsAt = (s) => (s.exists(SPECS_FILE) ? s.read(SPECS_FILE) : undefined);
+
+test("a skill edited after two folders became one is replaced only after a yes", async () => {
+	const untick = { parts: ["early"], targets: both };
+	const id = `skill:claude:${FOLDERS.claude}/${SPECS}`;
+	for (const early of [["claude"], both]) {
+		for (const answers of [["skip", "replace"], ["replace"]]) {
+			const how = { early, late: ["codex"], kept: "codex", had: ["codex"] };
+			const s = await linkedLater(how);
+			s.write(SPECS_FILE, "edited\n");
+			for (const answer of answers) {
+				const run = await runOk(s, [], { ...untick, [id]: answer });
+				assert.ok(run.asked.some((question) => question.id === id));
+				const due = answer === "skip" ? "edited\n" : corpusSkill(s, SPECS);
+				assert.equal(specsAt(s), due);
+			}
+			await runOk(s, ["remove", "--yes"]);
+			assert.equal(specsAt(s), mineOf("codex"), JSON.stringify(how));
+		}
+	}
+});
+
+test("both agents are on record for a part that comes to both after two folders became one", async () => {
+	for (const [early, late] of UNEVEN) {
+		for (const kept of both) {
+			const how = { early, late, kept, had: [] };
+			const s = await linkedLater(how);
+			const update = { parts: ["early", "late"], targets: both };
+			await runOk(s, [], update);
+			assert.equal(specsAt(s), LATE_COPY);
+			assert.deepEqual(
+				itemsOf(s, SPECS).map(({ target, part }) => [target, part]),
+				both.map((agent) => [agent, "late"]),
+				JSON.stringify(how),
+			);
+			const again = await runOk(s, [], update);
+			assert.deepEqual(again.plan.changes, []);
+		}
+	}
+});
+
+// What is done between the link and the full removal, by the agents of the two parts.
+const LATER_WAYS = {
+	nothing: () => undefined,
+	"the late part again": ({ late }) => [
+		["--parts", "late", "--targets", late.join()],
+		{},
+	],
+	"both parts on both": () => [[], { parts: ["early", "late"], targets: both }],
+	"remove the late part": () => [["remove", "late", "--yes"]],
+	"remove the early part": () => [["remove", "early", "--yes"]],
+	"the late part unticked": () => [[], { parts: ["early"], targets: both }],
+	"one agent unticked": ({ kept }) => [
+		[],
+		{ parts: ["early", "late"], targets: [otherOf(kept)] },
+	],
+	"the other agent unticked": ({ kept }) => [
+		[],
+		{ parts: ["early", "late"], targets: [kept] },
+	],
+};
+
+for (const kept of both) {
+	test(`the user's skill in the folder of ${kept} comes back after the other folder became a link to it`, async (t) => {
+		for (const [way, run] of Object.entries(LATER_WAYS)) {
+			await t.test(way, async () => {
+				const gone = [otherOf(kept)];
+				const inBoth = UNEVEN.map((on) => [...on, both]);
+				const inGone = UNEVEN.slice(0, 2).map((on) => [...on, gone]);
+				for (const [early, late, had] of [...inBoth, ...inGone]) {
+					const how = { early, late, kept, had };
+					const s = await linkedLater(how);
+					const args = run(how);
+					if (args) await runOk(s, ...args);
+					await runOk(s, ["remove", "--yes"]);
+					const due = had.includes(kept) ? mineOf(kept) : undefined;
+					assert.equal(specsAt(s), due, JSON.stringify(how));
+				}
+			});
+		}
+	});
+}
 
 test("a record with an item for an agent without the part is read as it is", async () => {
 	for (const had of [undefined, "mine\n"]) {

@@ -13,6 +13,8 @@ import {
 	emptyOut,
 	findItem,
 	holder,
+	itemOfFolder,
+	lastOf,
 	PlanError,
 	propose,
 	readState,
@@ -158,10 +160,8 @@ export function proposeSkill(world, out, key, supply) {
 		return;
 	}
 	// A change that was cut off comes first: its item alone says what the folder can hold because of it.
-	const primary =
-		recorded.find((item) => item.status === "pending") ??
-		recorded.find((item) => places.some((p) => p.target === item.target)) ??
-		recorded[0];
+	const cutOff = recorded.filter((item) => item.status === "pending");
+	const primary = itemOfFolder(ctx, cutOff.length ? cutOff : recorded);
 	if (!statSync(from, { throwIfNoEntry: false })?.isDirectory()) {
 		throw new PlanError(`there is no skill ${name} to copy`);
 	}
@@ -198,7 +198,10 @@ export function proposeSkill(world, out, key, supply) {
 	};
 	change.seen = readState(ctx, change);
 	let action = decide(change, primary, holder(ctx, change));
-	const isRecorded = items.every((item) => findItem(store, item));
+	const isRecorded = items.every((item) => {
+		const own = findItem(store, item);
+		return own?.part === item.part && own.value === item.value;
+	});
 	if (action === "none" && (!isRecorded || leaving.length)) action = "adopt";
 
 	for (const item of items) {
@@ -209,8 +212,7 @@ export function proposeSkill(world, out, key, supply) {
 		if (!own && primary) {
 			item.origin = primary.origin;
 			item.prior = primary.prior;
-			const isPending = primary.status === "pending";
-			const last = isPending ? primary.last : primary.value;
+			const last = lastOf(primary);
 			if (last !== undefined) item.last = last;
 		}
 	}

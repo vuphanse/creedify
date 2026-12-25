@@ -10,6 +10,7 @@ import {
 	installOn,
 	itemsOf,
 	linkCodex,
+	linkLater,
 	removePart,
 	skillFile,
 } from "./helpers/linked-skills.mjs";
@@ -213,6 +214,74 @@ test("a part that was cut off while it took the skill over gives it back when it
 		}
 	}
 });
+
+test("a part whose install was cut off can be unticked, without a question", async () => {
+	for (const had of Object.keys(HAD)) {
+		for (const [early, late] of [
+			[CLAUDE, CODEX],
+			[both, CODEX],
+			[CODEX, both],
+		]) {
+			const { s, before } = boxWith(had);
+			await install(s, "early", early);
+			await afterEachCut(
+				s,
+				() => install(s, "late", late),
+				async () => {
+					await runOk(s, [], { parts: ["early"], targets: both });
+					assertDue(s, { early: both });
+					await removeAll(s);
+					assert.deepEqual(ofTheUser(s), before);
+				},
+			);
+		}
+	}
+});
+
+// The folders become one only after the installs. What the user had in the one that stays comes back.
+for (const { how, act, has } of [
+	{
+		how: "the late part goes",
+		act: (s) => removePart(s, "late"),
+		has: { early: CLAUDE },
+	},
+	{
+		how: "the late part is unticked",
+		act: (s) => runOk(s, [], { parts: ["early"], targets: both }),
+		has: { early: both },
+	},
+	{
+		how: "the late part is installed again",
+		act: (s) => runOk(s, ["--parts", "late", "--targets", "codex"], {}),
+		has: { late: CODEX },
+	},
+]) {
+	for (const kept of both) {
+		test(`after a later link, where ${how} and the folder of ${kept} stays`, async () => {
+			for (const isRepeated of [true, false]) {
+				const s = sandbox();
+				addSkillPart(s, { id: "early", name: SPECS });
+				addSkillPart(s, { id: "late", name: SPECS, text: OWN });
+				for (const agent of both) s.write(skillFile(agent, SPECS), agent);
+				await install(s, "early", CLAUDE);
+				await install(s, "late", CODEX);
+				linkLater(s, kept);
+				await afterEachCut(
+					s,
+					() => act(s),
+					async () => {
+						if (isRepeated) {
+							await act(s);
+							assertDue(s, has);
+						}
+						await removeAll(s);
+						assert.equal(s.read(FILE), kept);
+					},
+				);
+			}
+		});
+	}
+}
 
 test("the part that was to give the skill up can go while that is cut off", async () => {
 	for (const had of Object.keys(HAD)) {

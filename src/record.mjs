@@ -20,7 +20,15 @@ import {
 	replaceFile,
 	utf8Text,
 } from "./files.mjs";
-import { fileOf, isAnswerAt, isAnswerTo, sameItem } from "./plan-item.mjs";
+import {
+	fileOf,
+	heirOf,
+	isAnswerAt,
+	isAnswerTo,
+	itemOfFolder,
+	lastOf,
+	sameItem,
+} from "./plan-item.mjs";
 import {
 	blocksNow,
 	isBlock,
@@ -270,9 +278,8 @@ function createStore(ctx, bytes) {
 				data.items.push(next);
 			} else {
 				const earlier = { ...data.items[at] };
-				const { prior, origin, status, value } = earlier;
-				// What creedify has there: a change that was cut off may not have put its value in place.
-				const last = status === "pending" ? earlier.last : value;
+				const { prior, origin } = earlier;
+				const last = lastOf(earlier);
 				endChange(earlier);
 				data.items[at] = { ...earlier, ...next, prior, origin, last };
 			}
@@ -289,13 +296,19 @@ function createStore(ctx, bytes) {
 		// off the record. In one step, because agents that share a folder must not have it from two parts, and
 		// what was there before creedify must always be on record.
 		handOver(items, leaving) {
-			const known = [...items, ...leaving].find((item) => indexOf(item) !== -1);
-			const { prior, origin } = recorded(known ?? items[0]);
+			const known = [...items, ...leaving].flatMap(
+				(item) => data.items[indexOf(item)] ?? [],
+			);
+			const speaker = itemOfFolder(ctx, known) ?? recorded(items[0]);
+			const { prior, origin } = speaker;
+			const isLeaving = leaving.some((item) => sameItem(item, speaker));
 			for (const item of items) {
 				const { kind, target, location, part, source, value, guarded } = item;
 				const next = { kind, target, location, part, source, value, guarded };
 				if (indexOf(item) === -1) data.items.push({ ...next, prior, origin });
-				settleItem(store, Object.assign(recorded(item), next));
+				const found = Object.assign(recorded(item), next);
+				if (isLeaving) Object.assign(found, { prior, origin });
+				settleItem(store, found);
 			}
 			data.items = data.items.filter(
 				(item) => !leaving.some((gone) => item && sameItem(gone, item)),
@@ -316,10 +329,13 @@ function createStore(ctx, bytes) {
 			found.status = "removing";
 			store.save();
 		},
-		// Takes the answers about an item along.
-		drop(item) {
+		// Takes the answers about an item along. The `heirs` stay for the skill folder that the item spoke for.
+		drop(item, heirs = []) {
 			dropLeft(item);
 			data.kept = answersBeside([item]);
+			for (const heir of heirs.map(recorded)) {
+				Object.assign(heir, heirOf(recorded(item), heir));
+			}
 			const at = indexOf(item);
 			if (at !== -1) data.items.splice(at, 1);
 			store.save();

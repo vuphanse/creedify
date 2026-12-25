@@ -18,6 +18,8 @@ import {
 } from "./plan-block.mjs";
 import {
 	emptyOut,
+	heirOf,
+	itemOfFolder,
 	proposeItem,
 	readState,
 	reasonOf,
@@ -359,20 +361,28 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 	};
 }
 
-// The places of recorded skills that every agent's record gives up, which the removal handles.
-function givenUp(ctx, store, goes) {
+// The skills on record, by the place that they stand for.
+function skillsOnRecord(ctx, store) {
 	const places = new Map();
 	for (const item of store.data.items) {
 		if (item?.kind !== "skill") continue;
 		try {
 			const place = realPlace(ctx, join(ctx.home, item.location));
-			places.set(place, (places.get(place) ?? true) && goes(item));
+			places.set(place, [...(places.get(place) ?? []), item]);
 		} catch {
 			// The removal says what is wrong with a record that names no such place.
 		}
 	}
-	return new Set([...places].filter(([, all]) => all).map(([place]) => place));
+	return places;
 }
+
+// The places of recorded skills that every agent's record gives up, which the removal handles.
+const givenUp = (skills, goes) =>
+	new Set(
+		[...skills]
+			.filter(([, items]) => items.every(goes))
+			.map(([place]) => place),
+	);
 
 // The items of these parts, on these agents, that their definitions no longer ask for.
 function undeclared(ctx, store, parts, targets, bundles) {
@@ -405,9 +415,17 @@ function finishedUnrecorded(store, left, id, record) {
 }
 
 // The record as it is once the items that go are gone.
-function recordAfter(store, { goes, drop, moved }) {
-	const owned = (item) =>
-		moved.has(item) ? { ...item, part: moved.get(item).part } : item;
+function recordAfter(ctx, store, { goes, drop, moved, skills }) {
+	const heirs = new Map();
+	for (const items of skills.values()) {
+		const speaker = itemOfFolder(ctx, items);
+		if (!goes(speaker)) continue;
+		for (const item of items) heirs.set(item, heirOf(speaker, item));
+	}
+	const owned = (item) => {
+		const next = heirs.get(item) ?? item;
+		return moved.has(item) ? { ...next, part: moved.get(item).part } : next;
+	};
 	const data = {
 		...store.data,
 		parts: recordsWithout(store.data.parts, drop),
@@ -508,14 +526,15 @@ export function makePlan({
 	const unticks = (item) => !moved.has(item) && gone.goes(item);
 	const goes = (item) =>
 		unticks(item) || (!moved.has(item) && dropped.has(item));
+	const skills = skillsOnRecord(ctx, store);
 	const world = {
 		ctx,
-		store: recordAfter(store, { goes, drop: gone.drop, moved }),
+		store: recordAfter(ctx, store, { goes, drop: gone.drop, moved, skills }),
 		before: store,
 		parts,
 		corpus,
 		bundles,
-		handled: givenUp(ctx, store, goes),
+		handled: givenUp(skills, goes),
 		// Filled with the remembered answers that the machine has made needless.
 		stale: new Set(),
 		// Where the block's own rules are read from, while a file to import is not yet in place.
@@ -593,6 +612,14 @@ export function makePlan({
 			: null;
 
 	const handed = (removal?.changes ?? []).filter(({ op }) => op === "hand");
+	// The install half has planned the skill there as well where some items for the folder stay.
+	const settled = new Set(handed.map(({ at }) => realPlace(ctx, at.place)));
+	const isDue = ({ item, at }) =>
+		item?.kind !== "skill" || !settled.has(realPlace(ctx, at.place));
+	for (const out of planned.values()) {
+		out.changes = out.changes.filter(isDue);
+		out.questions = out.questions.filter(({ change }) => isDue(change));
+	}
 	const supplied = new Set([
 		...[...sources.values()].map(({ name }) => name),
 		...handed.map(({ at }) => basename(at.place)),

@@ -205,7 +205,7 @@ function unmake(run, change, records) {
 		const stays = item.kind === "block" && seen?.present !== false;
 		for (const each of itemsOf(change)) {
 			if (stays) run.store.leave(each);
-			else run.store.drop(each);
+			else run.store.drop(each, change.heirs);
 		}
 		return { saved, kept };
 	}

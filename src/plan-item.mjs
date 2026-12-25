@@ -1,9 +1,9 @@
 // How one item of a plan is read, compared with the record and put into the plan. Writes nothing.
 import { createHash } from "node:crypto";
 import { lstatSync, readlinkSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { guardPath, readManaged } from "./files.mjs";
+import { guardPath, readManaged, recordName } from "./files.mjs";
 import {
 	addEntry,
 	addHook,
@@ -233,6 +233,19 @@ const movesFirst = ({ kind, target }) =>
 export const isOwn = ({ value, last }, holds) =>
 	holds(value) || (last !== undefined && holds(last));
 
+// What creedify has there until the item is changed next: a change that was cut off may not have put its
+// value in place, and an item can have been left with the copy of another part.
+export const lastOf = ({ status, value, last }) =>
+	status === "pending" ? last : (last ?? value);
+
+// An item that stays for a skill folder, once `speaker`, which said what is there, goes: it says from then on
+// what was there before creedify, and which copy of creedify's is.
+export function heirOf(speaker, item) {
+	const { prior, origin } = speaker;
+	const last = lastOf(speaker);
+	return { ...item, prior, origin, ...(last !== item.value && { last }) };
+}
+
 export function decide(change, recorded, holds) {
 	const { item, seen } = change;
 	if (!recorded) {
@@ -290,6 +303,21 @@ export const placeOf = (ctx, { location }) =>
 // its agent led there by a link.
 export const fileOf = (ctx, { file, location }) =>
 	resolve(guardPath(ctx, ctx.home), String(file ?? location));
+
+// Of the items for one skill folder, the one that says what is there and what was before creedify. A skills
+// folder that became a link after an install is gone with what it held, so it is that of one that still is a
+// folder.
+export function itemOfFolder(ctx, items) {
+	const isFolder = ({ location }) => {
+		const folder = dirname(location);
+		return recordName(ctx, join(ctx.home, folder)) === folder;
+	};
+	return (
+		items.find(isFolder) ??
+		items.find(({ prior }) => prior?.present) ??
+		items[0]
+	);
+}
 
 // Whether an answer is about the block of the file at `place`, whichever agent it was for.
 export const isAnswerAt = (ctx, answer, place) =>

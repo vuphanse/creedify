@@ -15,6 +15,7 @@ import {
 	isAnnotated,
 	isAnswerTo,
 	isOwn,
+	itemOfFolder,
 	placeOf,
 	PlanError,
 	readState,
@@ -417,10 +418,23 @@ function planSkills(ctx, out, store, changes, { drop, goes, heir }) {
 	const isLater = (id, other) =>
 		knownParts.indexOf(id) > knownParts.indexOf(other);
 	for (const group of skillsByPlace(ctx, out, changes)) {
-		const going = group.filter(({ item }) => goes(item));
+		const speaker = itemOfFolder(
+			ctx,
+			group.map(({ item }) => item),
+		);
+		const isSpeaker = ({ item }) => item === speaker;
+		const going = group
+			.filter(({ item }) => goes(item))
+			.sort((a, b) => isSpeaker(b) - isSpeaker(a));
 		if (!going.length) continue;
 		const others = group.filter(({ item }) => !goes(item)).map((c) => c.item);
-		const leave = () => out.changes.push(...going.map(quietly));
+		const leave = () =>
+			out.changes.push(
+				...going.map((change) => ({
+					...quietly(change),
+					heirs: isSpeaker(change) ? others : [],
+				})),
+			);
 		const [first] = going;
 		if (others.some(({ part }) => part === first.item.part)) {
 			leave();

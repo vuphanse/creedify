@@ -34,6 +34,14 @@ export const LINKS = {
 export const linkCodex = Object.values(LINKS)[0];
 
 export const both = ["claude", "codex"];
+export const otherOf = (agent) => both.find((id) => id !== agent);
+
+// Makes the two folders one after what was installed in each, so that only the one of `kept` stays.
+export function linkLater(s, kept) {
+	const gone = s.path(FOLDERS[otherOf(kept)]);
+	rmSync(gone, { recursive: true, force: true });
+	symlinkSync(s.path(FOLDERS[kept]), gone);
+}
 
 // The agents of an earlier part in the list and of a later one, wherever these are not the same.
 export const UNEVEN = [
