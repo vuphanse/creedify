@@ -1,6 +1,6 @@
 // How one item of a plan is read, compared with the record and put into the plan. Writes nothing.
 import { createHash } from "node:crypto";
-import { lstatSync, readlinkSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { guardPath, readManaged } from "./files.mjs";
@@ -213,11 +213,37 @@ export function placeOf(ctx, { location }) {
 	}
 }
 
+// The file that was put on record with a block or an answer, by whatever link its path leads somewhere
+// now, or null when that one is not there any more, or none was.
+export function notedPlace(ctx, { file }) {
+	const place = file === undefined ? null : placeOf(ctx, { location: file });
+	const isThere = place !== null && existsSync(place);
+	return isThere && statSync(place).isFile() ? place : null;
+}
+
+// The file whose block an answer is about: the one that it was given for while that is there, and else
+// the one that its agent reads, as after a move, or for an answer that names no file.
+const answeredPlace = (ctx, answer) =>
+	notedPlace(ctx, answer) ?? placeOf(ctx, answer);
+
+// Whether an answer is about the block of the file at `place`, whichever agent it was for.
+export const isAnswerAt = (ctx, answer, place) =>
+	answer.kind === "block" &&
+	place !== null &&
+	answeredPlace(ctx, answer) === place;
+
+// Whether an answer is about this item. One about a block says nothing of another file that its agent
+// reads by now.
+export const isAnswerTo = (ctx, answer, item) =>
+	sameItem(answer, item) &&
+	(item.kind !== "block" || answeredPlace(ctx, answer) === placeOf(ctx, item));
+
 // The answer "keep yours" about this item, while creedify still declares the value declined.
-export const keptAnswer = (store, item) =>
+export const keptAnswer = (ctx, store, item) =>
 	store.data.kept.find(
 		(kept) =>
-			sameItem(kept, item) && isDeepStrictEqual(kept.declined, item.value),
+			isAnswerTo(ctx, kept, item) &&
+			isDeepStrictEqual(kept.declined, item.value),
 	);
 
 function question(change, about) {
@@ -253,12 +279,12 @@ export const skip = (out, change, why) =>
 
 // Puts one item into the plan: as a change, a question, something left alone, or nothing.
 export function propose(world, out, change, recorded, action) {
-	const { store } = world;
-	const { item, seen, answer = keptAnswer(store, item) } = change;
+	const { ctx, store } = world;
+	const { item, seen, answer = keptAnswer(ctx, store, item) } = change;
 	if (action === "none" || action === "adopt") {
 		// The machine holds creedify's value, so an earlier "no" to it says nothing any more.
-		for (const kept of store.data.kept.filter((k) => sameItem(k, item))) {
-			world.stale?.add(kept);
+		for (const kept of store.data.kept) {
+			if (isAnswerTo(ctx, kept, item)) world.stale?.add(kept);
 		}
 		if (action === "adopt") out.changes.push({ ...change, op: "adopt" });
 		return;

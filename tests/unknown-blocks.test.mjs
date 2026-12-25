@@ -373,6 +373,20 @@ const PUT_BACK = {
 		`mine\n\n${blockOf(s.read(FILES.codex))}`,
 };
 
+// What takes the part of the block from Claude Code, which has another one too.
+const CLAUDE_LEAVES = {
+	"its part is removed": LOSES["its part is removed"],
+	"its agent is unticked": (s) =>
+		runOk(s, [], { targets: ["codex"], confirm: true }),
+	"its part is unticked for the agent": (s) =>
+		runOk(s, ["--targets", "claude"], { parts: ["fx-skills"], confirm: true }),
+	async "its part names the agent no more"(s) {
+		s.editPart("fx-rules", (part) => (part.targets = ["codex"]));
+		await yes(s, "claude,codex");
+		s.editPart("fx-rules", (part) => (part.targets = ALL));
+	},
+};
+
 for (const [what, textOf] of Object.entries(PUT_BACK)) {
 	// Claude Code's block was refused, and then the user put this text there.
 	async function refusedBox() {
@@ -415,6 +429,21 @@ for (const [what, textOf] of Object.entries(PUT_BACK)) {
 		assert.deepEqual(questions(await confirmed(s, "claude")), []);
 		assert.match(s.read(FILES.claude), /The newest rule\./);
 	});
+
+	for (const [how, leave] of Object.entries(CLAUDE_LEAVES)) {
+		test(`the answer 'keep yours' about ${what} outlives that ${how}`, async () => {
+			const { s, text } = await refusedBox();
+			await runOk(s, ["--parts", "fx-skills", "--targets", "claude", "--yes"]);
+			await leave(s);
+			assert.match((await yes(s, "claude")).out, /the rules block: kept/);
+			assert.equal(s.read(FILES.claude), text);
+			// Without a block there is nothing to keep, and the answer goes.
+			s.write(FILES.claude, "mine\n");
+			await yes(s, "claude");
+			assert.ok(blocks(s).includes("claude"));
+			assert.deepEqual(s.json(STATE).kept, []);
+		});
+	}
 
 	test(`the answer about ${what} holds for another agent that reads the file`, async () => {
 		const { s, text } = await refusedBox();
@@ -467,6 +496,85 @@ for (const [where, { file, before, after = () => {} }] of Object.entries(
 		assert.equal(s.read(FILES.codex), older("old rules"));
 	});
 }
+
+// How a block that Claude Code refused through a link becomes creedify's in a run for Codex alone.
+const AGREED = {
+	"replaces it": (s) =>
+		runOk(s, flags("codex"), { [idOf("codex")]: "ours", confirm: true }),
+	async "finds its own there"(s) {
+		await yes(s, "antigravity");
+		s.write(FILES.codex, `mine\n\n${blockOf(s.read(FILES.antigravity))}`);
+		await yes(s, "codex");
+	},
+};
+
+for (const [how, agree] of Object.entries(AGREED)) {
+	test(`an answer given through a link ends when a run for another agent ${how}`, async () => {
+		const s = await refusedLink({ file: FILES.codex });
+		giveRule(s, "fx-rules", "A new rule.");
+		await agree(s);
+		assert.deepEqual(s.json(STATE).kept, []);
+
+		// So nobody has refused a copy of creedify's block that comes there once it has been taken out.
+		await runOk(s, ["--parts", "fx-skills", "--targets", "codex", "--yes"]);
+		await runOk(s, ["remove", "fx-rules", "--yes"]);
+		await yes(s, "antigravity");
+		s.write(FILES.codex, `mine\n\n${blockOf(s.read(FILES.antigravity))}`);
+		giveRule(s, "fx-rules", "A newer rule.");
+		assert.doesNotMatch((await yes(s, "codex")).out, /kept/);
+		assert.match(s.read(FILES.codex), /A newer rule\./);
+	});
+}
+
+// What creedify does with a file of Claude Code's own, once that is not linked to the dotfile any more.
+const ELSEWHERE = {
+	"writes a block": (s) => yes(s, "claude"),
+	async "writes a block and takes it out"(s) {
+		await yes(s, "claude");
+		await runOk(s, ["remove", "fx-rules", "--yes"]);
+	},
+	async "finds its own block"(s) {
+		await yes(s, "antigravity");
+		s.write(FILES.claude, `own\n\n${blockOf(s.read(FILES.antigravity))}`);
+		await yes(s, "claude");
+	},
+	async "leaves an edit"(s) {
+		await yes(s, "claude");
+		edit(s, FILES.claude);
+		giveRule(s, "fx-rules", "A new rule.");
+		await yes(s, "claude");
+	},
+};
+
+for (const [what, act] of Object.entries(ELSEWHERE)) {
+	test(`an answer about a file outlives that creedify ${what} in another one`, async () => {
+		const s = await refusedLink({ file: DOTFILE });
+		s.write(DOTFILE, older("old rules"));
+		unlink(s, "claude");
+		s.write(FILES.claude, "own\n");
+		await runOk(s, ["--parts", "fx-skills", "--targets", "claude", "--yes"]);
+		await act(s);
+		link(s, "codex", DOTFILE);
+		assert.match((await yes(s, "codex")).out, /the rules block: kept yours/);
+		assert.equal(s.read(DOTFILE), older("old rules"));
+	});
+}
+
+test("an answer about a file does not hold back the block that its agent has in another one", async () => {
+	const s = await refusedLink({ file: DOTFILE });
+	unlink(s, "claude");
+	s.write(FILES.claude, "own\n");
+	const first = await yes(s, "claude");
+	assert.match(first.out, /the rules block/);
+	const declined = s.read(FILES.claude);
+	giveRule(s, "fx-rules", "A new rule.");
+	await yes(s, "claude");
+	assert.match(s.read(FILES.claude), /A new rule\./);
+	// The value that was declined for the dotfile is due again.
+	s.editPart("fx-rules", (part) => delete part.rules);
+	assert.doesNotMatch((await yes(s, "claude")).out, /kept/);
+	assert.equal(s.read(FILES.claude), declined);
+});
 
 test("an answer without its file, as an earlier version kept it, holds while its link is there", async () => {
 	const s = await refusedLink(LINKED["in the other agent's file"]);

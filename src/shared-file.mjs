@@ -2,7 +2,13 @@
 import { lstatSync } from "node:fs";
 import { join, relative } from "node:path";
 import { guardPath, homeRelative } from "./files.mjs";
-import { placeOf, readState, sameItem } from "./plan-item.mjs";
+import {
+	isAnswerAt,
+	isAnswerTo,
+	placeOf,
+	readState,
+	sameItem,
+} from "./plan-item.mjs";
 import { TARGETS } from "./targets.mjs";
 
 export const isBlock = (item) => item?.kind === "block";
@@ -80,19 +86,15 @@ export const isOwnText = ({ data }, value) =>
 		.filter(isBlock)
 		.some((item) => item.value === value);
 
-// The file that a block stood in, or an answer was about, when that was put on record, by whatever
-// link its path leads somewhere now.
-const notedPlace = (ctx, { file, location }) =>
-	placeOf(ctx, { location: file ?? location });
-
 // Whether an answer "keep yours" is on record about the block of the file at `place`, whatever the
-// block held then and whichever agent it was for. The file can have been moved since, with a link to
-// it, or the link be gone by which the agent read it.
+// block held then and whichever agent it was for. Also one for an agent that reads this file now and had
+// another then, because this can be a copy of that.
 export const isRefused = (ctx, { data }, place) =>
 	data.kept
 		.filter(isBlock)
-		.some((answer) =>
-			[placeOf(ctx, answer), notedPlace(ctx, answer)].includes(place),
+		.some(
+			(answer) =>
+				placeOf(ctx, answer) === place || isAnswerAt(ctx, answer, place),
 		);
 
 // Puts on record which file a block stands in, or an answer is about, when the agent's own path leads
@@ -131,8 +133,10 @@ function handOver(ctx, data, item, { place, value }) {
 	noteFile(ctx, next);
 
 	const { location } = next;
+	// One that names no file is about this one too, as far as anyone knows.
 	const answers = data.kept
 		.filter((answer) => sameItem(answer, item))
+		.filter((answer) => !answer.file || isAnswerAt(ctx, answer, place))
 		.map((answer) => answerFor(ctx, answer, next));
 	const { created = false } = data.files[item.location] ?? {};
 	data.files[location] = {
@@ -141,7 +145,7 @@ function handOver(ctx, data, item, { place, value }) {
 		created,
 	};
 	data.kept = [
-		...data.kept.filter((answer) => !sameItem(answer, next)),
+		...data.kept.filter((answer) => !isAnswerTo(ctx, answer, next)),
 		...answers,
 	];
 	data.left = [...data.left.filter((other) => !sameItem(other, next)), next];
@@ -171,7 +175,7 @@ export function followLinks(ctx, data) {
 	const forgotten = data.left.filter((item) => !stays(item));
 	data.left = data.left.filter(stays);
 	data.kept = data.kept.filter(
-		(answer) => !forgotten.some((item) => sameItem(answer, item)),
+		(answer) => !forgotten.some((item) => isAnswerTo(ctx, answer, item)),
 	);
 }
 
@@ -183,7 +187,8 @@ export function shareAnswers(ctx, data) {
 	const files = Map.groupBy(blocks, (item) => placeOf(ctx, item));
 	files.delete(null);
 	for (const [place, items] of files) {
-		const isAbout = (answer) => items.some((item) => sameItem(answer, item));
+		const isAbout = (answer) =>
+			items.some((item) => isAnswerTo(ctx, answer, item));
 		const last = data.kept.findLast(isAbout);
 		if (!last) continue;
 		const value = heldIn(ctx, place);

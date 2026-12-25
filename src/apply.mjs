@@ -22,7 +22,7 @@ import {
 import { writeEntry, keepEdited } from "./mcp.mjs";
 import { withEarlierRules } from "./part-rules.mjs";
 import { orderOn } from "./plan-block.mjs";
-import { placeOf, sameItem } from "./plan-item.mjs";
+import { isAnswerTo, placeOf, sameItem } from "./plan-item.mjs";
 import {
 	applyOrder,
 	blockText,
@@ -187,9 +187,9 @@ function recordRun(ctx, store, plan) {
 	store.save();
 }
 
-// An item has one answer, the last.
+// An item has one answer, the last, and a block one for each file that its agent has read.
 function remember(ctx, { data }, answer, item = answer) {
-	const others = data.kept.filter((kept) => !sameItem(kept, item));
+	const others = data.kept.filter((kept) => !isAnswerTo(ctx, kept, item));
 	data.kept = [...others, answerFor(ctx, answer, item)];
 }
 

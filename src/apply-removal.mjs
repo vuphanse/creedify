@@ -30,7 +30,6 @@ import {
 import { keepEdited, keepEntry, restoreEntry } from "./mcp.mjs";
 import { hasRules } from "./part-rules.mjs";
 import { orderOn, recordsWithout } from "./plan-block.mjs";
-import { sameItem } from "./plan-item.mjs";
 import { blockText, itemsOf, reasonOf, sha } from "./plan.mjs";
 import { updateChosen, withBlockAgents } from "./record.mjs";
 import { removeBlock, writeBlock } from "./preferences/block.mjs";
@@ -43,6 +42,7 @@ import {
 	stateStays,
 	whatOf,
 } from "./report.mjs";
+import { isBlock } from "./shared-file.mjs";
 import { removeSkill } from "./skills.mjs";
 import { TARGETS } from "./targets.mjs";
 import { deleteToml, pruneToml, setToml } from "./toml-settings.mjs";
@@ -260,11 +260,10 @@ function dropParts(store, { drop }, broken, installing) {
 			gone.push(after[id]);
 			delete store.data.parts[id];
 		}
-		// So that installing it again asks again, but for a block that was left: the edit that the
-		// answer is about is still there.
+		// So that installing it again asks again, but not about a block. One that was refused is still in
+		// its file, or its answer would have gone with it.
 		const isStillOf = (answer) =>
-			(stays && !drop[id]?.includes(answer.target)) ||
-			store.data.left.some((item) => sameItem(item, answer));
+			isBlock(answer) || (stays && !drop[id]?.includes(answer.target));
 		store.data.kept = store.data.kept.filter(
 			(answer) => answer.part !== id || isStillOf(answer),
 		);

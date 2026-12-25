@@ -19,7 +19,7 @@ import {
 	replaceFile,
 	utf8Text,
 } from "./files.mjs";
-import { placeOf, sameItem } from "./plan-item.mjs";
+import { isAnswerAt, isAnswerTo, placeOf, sameItem } from "./plan-item.mjs";
 import {
 	agreeOnShared,
 	blocksNow,
@@ -203,6 +203,16 @@ function createStore(ctx, bytes) {
 		);
 	const leftBeside = (item) =>
 		isBlock(item) ? leftAt(ctx, { data }, placeOf(ctx, item)) : [];
+	// The answers that stay once creedify has written the blocks of these items or taken them out: those
+	// about other files, for whichever agent.
+	const answersBeside = (items) => {
+		const places = items.filter(isBlock).map((item) => placeOf(ctx, item));
+		return data.kept.filter(
+			(answer) =>
+				!items.some((item) => isAnswerTo(ctx, answer, item)) &&
+				!places.some((place) => isAnswerAt(ctx, answer, place)),
+		);
+	};
 	const recorded = (item) => {
 		const found =
 			data.items[indexOf(item)] ??
@@ -261,7 +271,7 @@ function createStore(ctx, bytes) {
 			const at = indexOf(item);
 			if (at !== -1) data.items.splice(at, 1);
 			data.left = data.left.filter(stays);
-			data.kept = data.kept.filter(stays);
+			data.kept = answersBeside([item]);
 			store.save();
 		},
 		// Takes a block off the record that stays in its file.
@@ -273,10 +283,7 @@ function createStore(ctx, bytes) {
 		},
 		// An answer about a value is no longer of use once ours is in its place.
 		forgetAnswers(items) {
-			const about = items.flatMap((item) => [item, ...leftBeside(item)]);
-			const kept = data.kept.filter(
-				(answer) => !about.some((item) => sameItem(answer, item)),
-			);
+			const kept = answersBeside(items);
 			if (kept.length === data.kept.length) return;
 			data.kept = kept;
 			store.save();

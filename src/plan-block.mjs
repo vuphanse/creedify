@@ -11,11 +11,11 @@ import {
 import { rulesFor, shareRules, withEarlierRules } from "./part-rules.mjs";
 import {
 	findItem,
+	isAnswerAt,
 	keptAnswer,
 	PlanError,
 	proposeItem,
 	readState,
-	sameItem,
 	sha,
 } from "./plan-item.mjs";
 import { readBlock } from "./preferences/block.mjs";
@@ -149,13 +149,13 @@ function proposeShared(world, out, { part, place, agents, body, known }) {
 		lead = agents.find((target) => !isCurrent(target)) ?? lead;
 		// No edit is there any more for any of them to have kept.
 		for (const kept of store.data.kept) {
-			if (known.some((item) => sameItem(kept, item))) world.stale.add(kept);
+			if (isAnswerAt(ctx, kept, place)) world.stale.add(kept);
 		}
 	} else if (seen.present) {
 		// What creedify wrote for one agent is not the user's edit for another.
 		recorded = known.find((item) => item.value === seen.value) ?? known[0];
 		const answerOf = (target) =>
-			keptAnswer(store, { ...itemOf(target), value });
+			keptAnswer(ctx, store, { ...itemOf(target), value });
 		const knownTargets = known.map(({ target }) => target);
 		// Where an agent has this very block on record and no answer, nobody has refused to have it replaced:
 		// an answer of another agent is about a file that this one had before.

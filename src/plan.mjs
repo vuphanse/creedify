@@ -52,10 +52,14 @@ function proposeSettings(world, out, part, targets) {
 // item that is on record, or was left, goes with that.
 function staleAnswers(ctx, store, parts) {
 	const items = [...store.data.items, ...store.data.left].filter(Boolean);
+	// A block that was refused is still in its file, whichever parts its agent has.
+	const isLasting = ({ kind, target }) =>
+		kind === "block" && targetOf(target) !== undefined;
 	return store.data.kept.filter(
 		(entry) =>
 			// An answer about taking over a file is about no item.
 			entry.kind !== "import" &&
+			!isLasting(entry) &&
 			parts.some((part) => part.id === entry.part) &&
 			!parts.some((part) => declares(ctx, part, entry)) &&
 			!items.some((item) => sameItem(item, entry)),
