@@ -168,10 +168,11 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
 - A part from an extra folder stays installed when you run without the folder. Name the folder again to update or finish
   it; `remove <id>` works without it.
 - A skill that two parts supply stays when one of them goes, and the other part's copy takes its place. `remove` has only
-  the last fetched skills at hand. Where the copy would have to come from elsewhere, it deletes the skill and names what
-  brings it back.
-- If one agent's skills folder is a link to another's, both use one copy of a skill: that of the latest part in the list
-  that either of them has. It stays until the last part that supplies it is gone from both.
+  the last fetched skills at hand. Where the copy would have to come from elsewhere, it puts back the skill you had
+  there before creedify. If you had none, it deletes the skill and names what brings it back.
+- If one agent's skills folder is a link to another's, both use one copy of a skill. Where two parts supply it, a run of
+  the later part in the list puts its copy there, and a run of the earlier part leaves that copy alone. The skill stays
+  until the last part that supplies it is gone from both.
 - A part's rules appear only where the working-setup block is installed; the run names the agents that lack it.
   creedify keeps the rules on record and writes them once the block is there, those of a part with nothing else too.
 - With `--targets`, a part's rules change only for the agents you name. Another agent keeps the ones it has, in their
