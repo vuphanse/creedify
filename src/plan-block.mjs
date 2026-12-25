@@ -25,6 +25,7 @@ import {
 	renderBody,
 } from "./preferences/layers.mjs";
 import {
+	isAsLeft,
 	isFromBefore,
 	isOwnText,
 	isRefused,
@@ -152,15 +153,14 @@ function proposeShared(world, out, { part, place, agents, body, known }) {
 		}
 	} else if (seen.present) {
 		// What creedify wrote for one agent is not the user's edit for another.
-		const isWhole = (item) => item.value === seen.value;
-		recorded = known.find(isWhole) ?? known[0];
+		recorded = known.find((item) => item.value === seen.value) ?? known[0];
 		const answerOf = (target) =>
 			keptAnswer(store, { ...itemOf(target), value });
 		const knownTargets = known.map(({ target }) => target);
 		// Where an agent has this very block on record and no answer, nobody has refused to have it replaced:
 		// an answer of another agent is about a file that this one had before.
 		const isOpen = known.some(
-			(item) => isWhole(item) && !answerOf(item.target),
+			(item) => isAsLeft(item, seen.value) && !answerOf(item.target),
 		);
 		answer = isOpen
 			? null

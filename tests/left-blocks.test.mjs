@@ -529,6 +529,60 @@ for (const [what, between] of Object.entries(BETWEEN)) {
 	});
 }
 
+test("an answer about another file does not hold back an update that was cut off", async () => {
+	for (const targets of ["codex", "claude", "claude,codex"]) {
+		const { s } = await blockBox({ targets: ALL });
+		edit(s);
+		giveRule(s, "A new rule.");
+		const answers = { ...THEIRS, confirm: true };
+		await runOk(s, flags("claude"), answers);
+		rmSync(s.path(FILE));
+		symlinkSync(s.path(FILES.codex), s.path(FILE));
+		const states = await afterEachCut(
+			s,
+			() => runOk(s, flags(targets), answers),
+			async () => {
+				await runOk(s, [...flags("antigravity"), "--yes"]);
+				const run = await runOk(s, flags(targets), answers);
+				assert.deepEqual(questions(run), []);
+				assert.match(s.read(FILES.codex), /A new rule\./, targets);
+			},
+		);
+		assert.ok(states > 3, `only ${states} states`);
+	}
+});
+
+test("an edit stays that was refused for these rules when a run with others was to replace it and was cut off", async () => {
+	for (const targets of ["codex", "claude", "claude,codex"]) {
+		const { s } = await blockBox({
+			...{ targets: ALL, on: ["claude", "codex"], text: "orig\n" },
+			links: { codex: "claude" },
+		});
+		edit(s);
+		const edited = s.read(FILE);
+		giveRule(s, "A new rule.");
+		await runOk(s, flags(targets), { ...THEIRS, confirm: true });
+		giveRule(s, "Another rule.");
+		const ours = Object.fromEntries(ALL.map((agent) => [idOf(agent), "ours"]));
+		let pending = 0;
+		await afterEachCut(
+			s,
+			() => runOk(s, flags(targets), { ...ours, confirm: true }),
+			async () => {
+				if (s.read(FILE) !== edited) return;
+				if (items(s, "block").some(({ status }) => status === "pending")) {
+					pending++;
+				}
+				giveRule(s, "A new rule.");
+				await runOk(s, flags("claude,codex"), { ...THEIRS, confirm: true });
+				assert.equal(s.read(FILE), edited, targets);
+				giveRule(s, "Another rule.");
+			},
+		);
+		assert.ok(pending);
+	}
+});
+
 test("an answer holds after its edit was undone while every agent known at the file has it", async () => {
 	const known = {
 		"agents that have the block": () => {},

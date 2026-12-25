@@ -68,6 +68,11 @@ export function unknownFiles(ctx, store) {
 		.map(({ place }) => relative(home, place));
 }
 
+// Whether a block with this hash is as creedify left the one of `item`. A run that was cut off before
+// it wrote has the new value on record already, and what it was free to replace is still there.
+export const isAsLeft = ({ value, status, before }, held) =>
+	held === value || (status !== "done" && before?.value === held);
+
 // Whether the block with this hash is one that creedify wrote, in whatever file. That says nothing of
 // the line breaks above it, which can be the user's.
 export const isOwnText = ({ data }, value) =>
@@ -182,7 +187,7 @@ export function shareAnswers(ctx, data) {
 		const last = data.kept.findLast(isAbout);
 		if (!last) continue;
 		const value = heldIn(ctx, place);
-		if (items.some((item) => item.value === value)) continue;
+		if (items.some((item) => isAsLeft(item, value))) continue;
 		data.kept = [
 			...data.kept.filter((answer) => !isAbout(answer)),
 			...items.map((item) => answerFor(ctx, last, item)),
