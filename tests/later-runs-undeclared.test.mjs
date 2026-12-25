@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { chmodSync, lstatSync, rmSync, symlinkSync } from "node:fs";
 import { test } from "node:test";
-import { afterEachCut, cutBeforeWrite } from "./helpers/cut-off.mjs";
+import { afterEachCut, cutBeforeWrite, ofTheUser } from "./helpers/cut-off.mjs";
 import {
 	corpusSkill,
 	installed,
@@ -304,6 +304,60 @@ for (const { how, what, run, linked, again } of HAND_OVERS) {
 		});
 		assert.ok(states > 10, `only ${states} states`);
 	});
+}
+
+// The parts as installed in turn, each with its agents, on a folder that both agents share. Only one of the
+// two has general-skills. More selections are in linked-skills.test.mjs.
+const UNEVEN = [
+	[
+		["general-skills", "claude"],
+		["ai-whisper", "claude,codex"],
+	],
+	[
+		["ai-whisper", "claude,codex"],
+		["general-skills", "codex"],
+	],
+	[
+		["ai-whisper", "codex"],
+		["general-skills", "claude"],
+	],
+];
+
+for (const steps of UNEVEN) {
+	const shown = steps.map(([id, on]) => `${id} on ${on}`).join(", then ");
+	const [, agent] = steps.find(([id]) => id === "general-skills");
+	for (const what of Object.keys(HAD)) {
+		test(`remove hands a shared skill over to ${agent} alone, also after any cut, with ${shown}, where there was ${what}`, async () => {
+			const s = sandbox({ parts: "real" });
+			const had = await HAD[what](s);
+			s.write(".claude/skills/mine.txt", "mine\n");
+			if (had !== undefined) s.write(WIP_FILE, had);
+			symlinkSync(s.path(".claude/skills"), s.path(".codex/skills"));
+			const before = ofTheUser(s);
+			for (const [id, on] of steps) {
+				await runOk(s, ["--parts", id, "--targets", on], SHARED);
+			}
+			assert.ok(bundled(s));
+
+			const handOver = async () => {
+				await runOk(s, REMOVE);
+				assert.equal(s.read(WIP_FILE), corpusSkill(s, WIP));
+				const [item, ...more] = wipItems(s);
+				assert.deepEqual(more, []);
+				const { target, part, source, status, prior } = item;
+				assert.deepEqual(
+					[target, part, source, status, prior.present],
+					[agent, "general-skills", "corpus", "done", had !== undefined],
+				);
+			};
+			const states = await afterEachCut(s, handOver, async () => {
+				await handOver();
+				await runOk(s, ["remove", "--yes"]);
+				assert.deepEqual(ofTheUser(s), before);
+			});
+			assert.ok(states > 10, `only ${states} states`);
+		});
+	}
 }
 
 test("a skill that the user edits after its hand-over was cut off stays the user's", async () => {

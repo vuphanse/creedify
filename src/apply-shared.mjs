@@ -34,10 +34,17 @@ function noteNewFolder({ ctx, store }, folder) {
 	store.save();
 }
 
+// Marks a change as made. Items that leave a shared skills folder to others go in the same step.
+export function finishItems(store, change) {
+	const { leaving = [] } = change;
+	if (leaving.length) store.handOver(itemsOf(change), leaving);
+	else for (const item of itemsOf(change)) store.finish(item);
+}
+
 // Copies a skill to its place and records each item of it.
 export function writeSkill({ ctx, store, backup }, change) {
 	const { from, place, recorded } = change.at;
-	const { value } = change.item;
+	const { value, guarded } = change.item;
 	const isHandOver = change.op === "hand";
 	// Asked again of the copy, but here nothing is on record or in the backup yet.
 	checkSource(ctx, from, value);
@@ -47,22 +54,25 @@ export function writeSkill({ ctx, store, backup }, change) {
 	if (change.seen.link !== undefined) prior = change.seen;
 	else if (backupPath) prior = { present: true, backup: backupPath };
 
-	for (const item of itemsOf(change)) {
-		const earlier = findItem(store, item)?.prior ?? item.prior;
+	// Until the new copy is there, each item on record stays with the part that it has, whose removal can be
+	// what a run that was cut off is repeated for.
+	const staying = (isHandOver ? change.holding : change.leaving).map((item) => {
+		const { kind, target, location, part, source } = findItem(store, item);
+		return { kind, target, location, part, source, value, guarded };
+	});
+	for (const item of [...(isHandOver ? [] : itemsOf(change)), ...staying]) {
+		const found = findItem(store, item);
+		const earlier = found?.prior ?? item.prior;
 		// A folder that was already there was never copied, and is about to be replaced.
 		const lacksCopy = earlier?.present && !earlier.backup && !earlier.link;
 		const next = lacksCopy ? prior : (earlier ?? prior);
-		const found = findItem(store, item);
 		if (found && lacksCopy) found.prior = next;
-		// Until the copy of its new part is there, the skill stays with the one that goes, whose removal
-		// is what a run that was cut off is repeated for.
-		const { part, source } = isHandOver ? found : item;
-		store.begin({ ...item, part, source, prior: next, before: change.seen });
+		store.begin({ ...item, prior: next, before: change.seen });
 	}
 	noteNewFolder({ ctx, store }, dirname(place));
 	installSkill(ctx, backup, from, place, { recorded, value });
-	if (isHandOver) store.handOver(itemsOf(change));
-	else for (const item of itemsOf(change)) store.finish(item);
+	if (isHandOver) store.handOver(itemsOf(change), change.leaving);
+	else finishItems(store, change);
 }
 
 // A Codex entry is read with its text, whose final newline another change to the file can take. Of the

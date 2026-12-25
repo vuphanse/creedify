@@ -27,9 +27,11 @@ import {
 import { planRemoval, recordedHeir, unticked } from "./plan-removal.mjs";
 import { installedAgents, withBlockAgents } from "./record.mjs";
 import {
+	agentsAt,
 	proposeSkill,
 	rank,
 	realPlace,
+	receivers,
 	skillNames,
 	skillSources,
 } from "./plan-skills.mjs";
@@ -195,13 +197,17 @@ function reorderedParts({ data }, records, orders) {
 	return found;
 }
 
-const hasSkill = (store, name, target) =>
-	store.data.items.some(
+// Whether a part has put this skill where the agent reads it, be it for another agent with the same folder.
+function hasSkill({ ctx, store }, name, target) {
+	const place = join(ctx.expand(targetOf(target).skillsDir), name);
+	const sharing = agentsAt(ctx, place).map((agent) => agent.target);
+	return store.data.items.some(
 		(item) =>
 			item.kind === "skill" &&
-			item.target === target &&
+			sharing.includes(item.target) &&
 			basename(item.location) === name,
 	);
+}
 
 // Recorded parts that this run did not choose, cut down to the skills they can supply in place
 // of a later part that dropped out. A skill counts as that part's when it declares it, its CLI
@@ -228,7 +234,7 @@ function standIns(world, chosen, dropped, targets) {
 				(id) =>
 					targets.includes(id) &&
 					record.targets.includes(id) &&
-					!hasSkill(store, skill.name, id),
+					!hasSkill(world, skill.name, id),
 			);
 			return missing.length ? [{ ...skill, targets: missing }] : [];
 		});
@@ -242,7 +248,7 @@ function unsupplied(world, part, supplied, targets) {
 	const names = [...skillNames(world, part)].filter(
 		(name) =>
 			!supplied.has(name) &&
-			targets.some((target) => !hasSkill(world.store, name, target)),
+			targets.some((target) => !hasSkill(world, name, target)),
 	);
 	return names.length ? `; skills not installed: ${names.join(", ")}` : "";
 }
@@ -485,9 +491,9 @@ export function makePlan({
 			gone.drop,
 			corpus.dir,
 			change,
-			(id) =>
+			(id, target) =>
 				!chosen.some((part) => part.id === id) ||
-				!selection.targets.includes(change.item.target) ||
+				!selection.targets.includes(target) ||
 				isOut(id),
 		);
 	const speaks = (id) => speaking.some((part) => part.id === id);
@@ -552,19 +558,36 @@ export function makePlan({
 	const removed = (item) =>
 		goes(item) && (gone.goes(item) || !failed.has(item.part));
 	const supplier = (change) => {
-		const found = sources.get(realPlace(ctx, change.at.place));
-		const id = found?.part.id;
-		if (!found || id === change.item.part || failed.has(id)) return null;
-		return { part: id, source: found.source, from: found.from };
+		const key = realPlace(ctx, change.at.place);
+		const found = sources.get(key);
+		if (!found || failed.has(found.part.id)) return null;
+		const { part, source, from } = found;
+		return {
+			part: part.id,
+			source,
+			from,
+			places: receivers(world, key, found),
+		};
 	};
 	const isOut = (id) => failed.has(id) || skippedParts.has(id);
+	// The later part of the two, where the one on record is on an agent that the other is not on.
+	const heir = (change) => {
+		const now = supplier(change);
+		const noted = heirByRecord(change, isOut);
+		if (!now || !noted?.places) return now ?? noted;
+		const isElsewhere = noted.places.some(
+			({ target }) => !now.places.some((place) => place.target === target),
+		);
+		const isLater = rank(world, noted.part) > rank(world, now.part);
+		return isElsewhere && isLater ? noted : now;
+	};
 	const removal =
 		Object.keys(gone.drop).length || store.data.items.some(removed)
 			? planRemoval(ctx, store, {
 					goes: removed,
 					drop: gone.drop,
 					renders,
-					heir: (change) => supplier(change) ?? heirByRecord(change, isOut),
+					heir,
 					command: "./install.sh",
 				})
 			: null;

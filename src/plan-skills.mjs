@@ -1,6 +1,7 @@
 // Which skills go where, and which part supplies each. Writes nothing.
 import { statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { declares } from "./declared.mjs";
 import {
 	guardPath,
 	homeRelative,
@@ -16,6 +17,7 @@ import {
 	propose,
 	readState,
 	reasonOf,
+	sameItem,
 	skip,
 } from "./plan-item.mjs";
 import { laterReason, whatOf } from "./report.mjs";
@@ -25,6 +27,23 @@ import { TARGETS } from "./targets.mjs";
 // Two agents' folders can be one, by a link.
 export const realPlace = (ctx, place) =>
 	join(guardPath(ctx, dirname(place)), basename(place));
+
+// The agents that have the skill folder at `path` in their own skills folder, each with its path to it.
+export function agentsAt(ctx, path) {
+	const placeOf = (place) => {
+		try {
+			return realPlace(ctx, place);
+		} catch {
+			// What creedify may not follow is shared with nobody.
+			return place;
+		}
+	};
+	const key = placeOf(path);
+	return TARGETS.map(({ id, skillsDir }) => ({
+		target: id,
+		place: join(ctx.expand(skillsDir), basename(path)),
+	})).filter(({ place }) => placeOf(place) === key);
+}
 
 // What a part supplies: what its CLI wrote, one folder per target, then what it declares.
 function skillsOf(world, part) {
@@ -111,19 +130,38 @@ export const rank = (world, id) => {
 	return at === -1 ? Infinity : at;
 };
 
-export function proposeSkill(
-	world,
-	out,
-	key,
-	{ part, name, source, from, places },
-) {
+// The agents that have a skill at `key` from the part that supplies it: those of the run, and of those that it
+// leaves out the ones that the part is on. One that only shares the folder is none of them.
+export function receivers(world, key, { part, source, places }) {
+	const { ctx, store, bundles } = world;
+	const staged = bundles.get(part.id)?.skills;
+	// By the record of the part and not by its items, of which an earlier version gave some to such an agent.
+	const agents = store.data.parts[part.id]?.targets ?? [];
+	const others = agentsAt(ctx, key).filter(({ target, place }) => {
+		if (places.some((known) => known.target === target)) return false;
+		const location = homeRelative(ctx, place);
+		const item = { kind: "skill", target, location, source };
+		return (
+			findItem(store, item)?.part === part.id ||
+			(agents.includes(target) && declares(ctx, part, item, staged))
+		);
+	});
+	return [...places, ...others];
+}
+
+export function proposeSkill(world, out, key, supply) {
+	const { part, name, source, from, places } = supply;
 	const { ctx, store } = world;
 	if (world.handled?.has(key)) return;
 	const recorded = recordedSkills(world, key);
+	if (recorded.some((item) => rank(world, item.part) > rank(world, part.id))) {
+		return;
+	}
+	// A change that was cut off comes first: its item alone says what the folder can hold because of it.
 	const primary =
+		recorded.find((item) => item.status === "pending") ??
 		recorded.find((item) => places.some((p) => p.target === item.target)) ??
 		recorded[0];
-	if (primary && rank(world, primary.part) > rank(world, part.id)) return;
 	if (!statSync(from, { throwIfNoEntry: false })?.isDirectory()) {
 		throw new PlanError(`there is no skill ${name} to copy`);
 	}
@@ -137,14 +175,12 @@ export function proposeSkill(
 		value: hash,
 		guarded,
 	});
-	const items = places.map(({ target, place }) =>
+	const items = receivers(world, key, supply).map(({ target, place }) =>
 		itemFor(target, homeRelative(ctx, place)),
 	);
-	for (const { target, location } of recorded) {
-		if (!items.some((item) => item.target === target)) {
-			items.push(itemFor(target, location));
-		}
-	}
+	const leaving = recorded.filter(
+		(old) => !items.some((item) => sameItem(item, old)),
+	);
 
 	const [{ place }] = places;
 	const change = {
@@ -152,6 +188,7 @@ export function proposeSkill(
 		target: items[0].target,
 		item: items[0],
 		also: items.slice(1),
+		leaving,
 		where: ctx.tilde(place),
 		at: {
 			place,
@@ -161,16 +198,20 @@ export function proposeSkill(
 	};
 	change.seen = readState(ctx, change);
 	let action = decide(change, primary, holder(ctx, change));
-	const unrecorded = items.filter((item) => !findItem(store, item));
-	if (action === "none" && unrecorded.length) action = "adopt";
+	const isRecorded = items.every((item) => findItem(store, item));
+	if (action === "none" && (!isRecorded || leaving.length)) action = "adopt";
 
 	for (const item of items) {
 		const own = findItem(store, item);
 		item.origin = action === "adopt" ? "already-there" : "added";
-		// The other agent's record of this folder says what was there before creedify.
+		// The other agent's record of this folder says what was there before creedify, and what creedify has
+		// there until this change is made.
 		if (!own && primary) {
 			item.origin = primary.origin;
 			item.prior = primary.prior;
+			const isPending = primary.status === "pending";
+			const last = isPending ? primary.last : primary.value;
+			if (last !== undefined) item.last = last;
 		}
 	}
 

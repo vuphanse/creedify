@@ -142,7 +142,13 @@ function removalLine(change) {
 	if (!item) return "delete the link";
 	if (op === "render") return "update the rules block";
 	if (op === "hand") {
-		return change.seen.value === item.value
+		const isSame = change.seen.value === item.value;
+		if (change.isMove) {
+			return isSame
+				? "it stays for this agent; nothing is copied"
+				: "update the skill, which stays for this agent";
+		}
+		return isSame
 			? `${item.part} now supplies it; nothing is copied`
 			: `update to the copy of ${item.part}, which now supplies it`;
 	}
@@ -286,7 +292,10 @@ function removedText(change) {
 	if (op === "forget") return `left as it is: ${whatOf(change)}: ${note}`;
 	if (op === "hand") {
 		const verb = change.seen.value === item.value ? "kept" : "updated";
-		return `${verb} the skill ${where}, which now belongs to ${item.part}`;
+		const why = change.isMove
+			? "which stays for this agent"
+			: `which now belongs to ${item.part}`;
+		return `${verb} the skill ${where}, ${why}`;
 	}
 	if (item.kind !== "skill") {
 		const verb = item.prior.present ? "put back" : "removed";
@@ -412,6 +421,9 @@ export const keptEdited = (files) =>
 	`the entry that was there is saved in ${files.join(" and ")}`;
 
 export const broughtBack = "the next ./install.sh brings the corpus copy";
+
+export const mayBeBroughtBack =
+	"if another installed part has it too, the next ./install.sh brings that part's copy (for an extra part, name its folder with --extra-parts again)";
 
 export const backupGone = (path) =>
 	`the backup of what you had (${path}) is gone, so nothing is put back`;

@@ -10,16 +10,22 @@ import { runOk } from "./remove.mjs";
 // A write that was cut off leaves what it was building under this name, which nothing reads.
 const HALF_BUILT = /(^|\/)\.creedify-[0-9a-f]{12}(\.tmp)?($|\/)/;
 
+// What the agents and the user have, without creedify's own folder and what is half built.
+export function ofTheUser(s) {
+	const { skillFolders, ...files } = s.contents();
+	const kept = ([rel]) =>
+		!rel.startsWith(".creedify/") && !HALF_BUILT.test(rel);
+	return {
+		files: Object.fromEntries(Object.entries(files).filter(kept)),
+		folders: skillFolders.filter(kept),
+	};
+}
+
 // What the run left, without the times and the places of backups.
 function outcome(s) {
-	const { skillFolders, ...files } = s.contents();
-	const kept = (rel) => !rel.startsWith(".creedify/") && !HALF_BUILT.test(rel);
 	const state = s.json(STATE);
 	return {
-		files: Object.fromEntries(
-			Object.entries(files).filter(([rel]) => kept(rel)),
-		),
-		folders: skillFolders.filter(([rel]) => kept(rel)),
+		...ofTheUser(s),
 		parts: Object.entries(state.parts)
 			.map(([id, part]) => [id, [...part.targets].sort()])
 			.sort(),

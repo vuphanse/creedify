@@ -5,6 +5,7 @@ import { applyRemoval } from "./apply-removal.mjs";
 import {
 	checkUnchanged,
 	findItem,
+	finishItems,
 	letSignalsIn,
 	writeSkill,
 } from "./apply-shared.mjs";
@@ -48,8 +49,8 @@ function adopt({ store, backup }, change) {
 		const prior =
 			item.prior ?? (item.kind === "skill" ? { present: true } : change.seen);
 		store.begin({ ...item, prior, before: change.seen });
-		store.finish(item);
 	}
+	finishItems(store, change);
 	return { kept };
 }
 

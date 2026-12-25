@@ -285,14 +285,21 @@ function createStore(ctx, bytes) {
 			dropLeft(item);
 			store.save();
 		},
-		// Gives skills whose new copy is in place to its part. In one step, because agents that share a
-		// folder must not have it from two parts.
-		handOver(items) {
+		// Gives a skill whose new copy is in place to the items of its part, and takes those that are `leaving`
+		// off the record. In one step, because agents that share a folder must not have it from two parts, and
+		// what was there before creedify must always be on record.
+		handOver(items, leaving) {
+			const known = [...items, ...leaving].find((item) => indexOf(item) !== -1);
+			const { prior, origin } = recorded(known ?? items[0]);
 			for (const item of items) {
-				const found = recorded(item);
-				Object.assign(found, item);
-				settleItem(store, found);
+				const { kind, target, location, part, source, value, guarded } = item;
+				const next = { kind, target, location, part, source, value, guarded };
+				if (indexOf(item) === -1) data.items.push({ ...next, prior, origin });
+				settleItem(store, Object.assign(recorded(item), next));
 			}
+			data.items = data.items.filter(
+				(item) => !leaving.some((gone) => item && sameItem(gone, item)),
+			);
 			store.save();
 		},
 		// Ends the changes of these items that were cut off, because the user said no to them since.

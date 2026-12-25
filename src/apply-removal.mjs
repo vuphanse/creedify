@@ -181,7 +181,7 @@ function unmake(run, change, records) {
 	if (op === "hand") {
 		if (seen.value !== item.value) return writeSkill(run, change);
 		// The same bytes: only the record changes.
-		run.store.handOver(itemsOf(change));
+		run.store.handOver(itemsOf(change), change.leaving);
 		return;
 	}
 	if (op === "forget") {
