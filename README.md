@@ -75,7 +75,7 @@ there and identical stays. It does not uninstall command line tools; it prints t
 
 A file, object or table that creedify made goes with the last thing in it. These stay, because they can be yours:
 
-- an empty one that you emptied yourself, also by deleting creedify's value from it, or that you made again;
+- one that you emptied yourself, also by deleting creedify's value from it, or that you made again empty;
 - a file with anything else in it, be it only a byte order mark (blank lines do not count in settings files);
 - the one or two line breaks that creedify put above the rules block, once you have changed the text above it.
 
