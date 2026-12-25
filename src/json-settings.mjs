@@ -89,6 +89,10 @@ export function printJson({ data, bom, eol, indent, newline }) {
 	return `${bom}${text}${newline}`;
 }
 
+// Whether a file has nothing in it. creedify writes no byte order mark, so one is the user's.
+export const isEmptyJson = ({ data, bom }) =>
+	!bom && Object.keys(data).length === 0;
+
 const read = (holder, key) =>
 	Object.hasOwn(holder, key) ? holder[key] : undefined;
 

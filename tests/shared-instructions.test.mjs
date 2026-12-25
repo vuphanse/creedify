@@ -102,6 +102,27 @@ test("a block added again after the user deleted it gives its separator to both"
 	assertAsBefore(s, "claude", "changed\n");
 });
 
+test("a text put above the block of both agents keeps its line breaks, whoever goes first", async () => {
+	for (const first of Object.values(REMOVALS)) {
+		for (const start of ["claude", "codex"]) {
+			for (const isUndone of [false, true]) {
+				const s = shared("claude", "orig");
+				await installFor(s, start);
+				const text = s.read(FILES.claude);
+				s.write(FILES.claude, text.replace(BEGIN, `more\n\n${BEGIN}`));
+				await installFor(s, other(start));
+				const known = items(s, "block").map(({ above }) => above);
+				assert.ok(known[0]);
+				assert.equal(known[0], known[1]);
+				await first(s);
+				if (isUndone) s.write(FILES.claude, text);
+				await remove(s);
+				assertAsBefore(s, "claude", isUndone ? "orig" : "orig\n\nmore\n\n");
+			}
+		}
+	}
+});
+
 // Each agent has a file of its own at first, and `owner`'s becomes that of both. What was known of
 // the other one, which is gone, says nothing of it.
 async function linkedLater(owner, order, text, gone, between = () => {}) {

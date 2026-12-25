@@ -156,7 +156,7 @@ function proposeShared(world, out, { part, place, agents, body, known }) {
 
 	// Any of the agents can be the last one left, so each keeps what is known of the file.
 	const isAdded = (item) => item.separator !== undefined;
-	const { separator } = known.find(isAdded) ?? {};
+	const { separator, above } = known.find(isAdded) ?? {};
 	// What the agents without a record of the block get when it stays as it is.
 	const takes = agents
 		.filter((other) => recorded && !findItem(store, itemOf(other)))
@@ -197,7 +197,7 @@ function proposeShared(world, out, { part, place, agents, body, known }) {
 		return;
 	}
 	if (seen.present && separator !== undefined) {
-		change.item.separator = separator;
+		Object.assign(change.item, { separator, above });
 	}
 	change.also = agents
 		.filter((other) => other !== target)

@@ -19,6 +19,7 @@ import {
 	addEntry,
 	addHook,
 	deleteAt,
+	isEmptyJson,
 	parseJson,
 	printJson,
 	pruneEmpty,
@@ -45,7 +46,12 @@ import {
 import { isBlock } from "./shared-file.mjs";
 import { removeSkill } from "./skills.mjs";
 import { TARGETS } from "./targets.mjs";
-import { deleteToml, pruneToml, setToml } from "./toml-settings.mjs";
+import {
+	deleteToml,
+	isEmptyToml,
+	pruneToml,
+	setToml,
+} from "./toml-settings.mjs";
 
 const FILE_KINDS = ["key", "list", "hook", "block"];
 
@@ -54,7 +60,7 @@ const isToml = (file) => file.endsWith(".toml");
 // The text of a settings or instruction file without one item of ours, or with what was there.
 function undoText({ item, at, seen }, text) {
 	const { prior } = item;
-	if (item.kind === "block") return removeBlock(text, item.separator);
+	if (item.kind === "block") return removeBlock(text, item);
 	if (item.kind === "key" && isToml(at.file)) {
 		return prior.present
 			? setToml(text, at.path, prior.value).text
@@ -80,11 +86,11 @@ function undoText({ item, at, seen }, text) {
 function tidyText(file, kind, text, containers) {
 	if (kind === "block") {
 		// The block took the line breaks that creedify added with it, so one that is left is the user's.
-		return { text, empty: !text.replace(/^\uFEFF/, "") };
+		return { text, empty: text === "" };
 	}
 	if (isToml(file)) {
 		const next = pruneToml(text, containers);
-		return { text: next, empty: !next.replace(/^\uFEFF/, "").trim() };
+		return { text: next, empty: isEmptyToml(next) };
 	}
 	const doc = parseJson(text);
 	const size = () => JSON.stringify(doc.data).length;
@@ -93,7 +99,7 @@ function tidyText(file, kind, text, containers) {
 	return {
 		// Printing an unchanged document again could still lay it out anew.
 		text: size() === before ? text : printJson(doc),
-		empty: Object.keys(doc.data).length === 0,
+		empty: isEmptyJson(doc),
 	};
 }
 

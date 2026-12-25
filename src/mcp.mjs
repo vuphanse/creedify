@@ -15,12 +15,14 @@ import {
 import {
 	deleteAt,
 	getAt,
+	isEmptyJson,
 	parseJson,
 	printJson,
 	setAt,
 	SettingsError,
 } from "./json-settings.mjs";
 import {
+	isEmptyToml,
 	putBackTables,
 	rewriteTables,
 	spliceTables,
@@ -720,7 +722,7 @@ export function restoreEntry(ctx, io, target, name, prior) {
 		);
 		io.store.startRemoval(key);
 		if (next !== text) {
-			writeFile(ctx, io, path, next, !next.replace(/^\uFEFF/, "").trim());
+			writeFile(ctx, io, path, next, isEmptyToml(next));
 		}
 	} else if (target === "antigravity") {
 		const { path, doc, current } = parseAgy(ctx, name);
@@ -736,8 +738,7 @@ export function restoreEntry(ctx, io, target, name, prior) {
 			);
 		}
 		if (prior.present || current.present) {
-			const empty = Object.keys(doc.data).length === 0;
-			writeFile(ctx, io, path, printJson(doc), empty);
+			writeFile(ctx, io, path, printJson(doc), isEmptyJson(doc));
 		}
 		forgetContainersIn(ctx, io.store, path);
 	} else {

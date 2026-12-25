@@ -27,7 +27,7 @@ import {
 	localPreferencesPath,
 	renderBody,
 } from "../src/preferences/layers.mjs";
-import { fileOf } from "../src/plan-item.mjs";
+import { fileOf, sha } from "../src/plan-item.mjs";
 import { LockError, openRecord } from "../src/record.mjs";
 import { isBlock } from "../src/shared-file.mjs";
 
@@ -69,7 +69,11 @@ function clearLegacyBlock(ctx, recorded = []) {
 	return editFile(ctx, legacyFile, (text) => {
 		const found = readBlock(text);
 		if (!found) return text;
-		const rest = removeBlock(text, found.before.endsWith("\n\n") ? "\n" : "");
+		// No record says what the older renderer added, which was a blank line above the block.
+		const rest = removeBlock(text, {
+			separator: found.before.endsWith("\n\n") ? "\n" : "",
+			above: sha(found.before),
+		});
 		return rest.trim() ? rest : null;
 	});
 }

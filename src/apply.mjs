@@ -81,9 +81,10 @@ const WRITES = {
 			const makes = containersFor(ctx, at.file, edit.containers);
 			const next = { ...item, before: seen, makes };
 			next.prior ??= seen;
-			// A block that is replaced keeps the separator it was added with.
+			// A block that is replaced keeps what is known of its place since it was added.
 			if (item.kind === "block" && !seen.present) {
 				next.separator = edit.separator;
+				next.above = edit.above;
 			}
 			store.begin(next);
 		}

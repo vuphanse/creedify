@@ -517,6 +517,9 @@ export function pruneToml(text, tables) {
 	return checked(next);
 }
 
+// The same as `isEmptyJson`: `trim` would take a byte order mark for a blank.
+export const isEmptyToml = (text) => /^[ \t\r\n]*$/.test(text);
+
 // Whether the table has a header of its own, which is what `setToml` makes for one.
 export const hasTable = (text, path) => headerOf(scan(text), path) !== -1;
 

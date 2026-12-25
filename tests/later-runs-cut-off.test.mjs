@@ -329,6 +329,20 @@ for (const [name, kind] of Object.entries({
 	});
 }
 
+test("a text edited after the install of the block was cut off is as it was after its removal", async () => {
+	const kind = OTHERS["the rules block"];
+	for (const text of ["mine\nmore", "mine", "mine\n\n", "", undefined]) {
+		const { s, install } = boxOf(kind, kind.before);
+		await cutBeforeWrite(s, install, () => s.read(CODEX) === kind.before);
+		if (text === undefined) rmSync(s.path(CODEX));
+		else s.write(CODEX, text);
+		await install();
+		assert.match(s.read(CODEX), /A rule\./);
+		await runOk(s, ["remove", "--yes"]);
+		assert.equal(readOr(s, CODEX), text);
+	}
+});
+
 test("a removal that was cut off names its rule in a block that was edited since", async () => {
 	const s = sandbox({ targets: ["claude"] });
 	s.editPart("fx-skills", (part) => {

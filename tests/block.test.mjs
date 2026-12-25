@@ -16,51 +16,72 @@ test("writeBlock keeps every outside byte", () => {
 		const w = writeBlock(text, "body");
 		const b = readBlock(w.text);
 		assert.equal(b.before, text + w.separator);
-		assert.equal(removeBlock(w.text, w.separator), text);
+		assert.equal(removeBlock(w.text, w), text);
 		assert.equal(w.text.split(BEGIN).length, 2);
 	}
 	for (const top of ["", "top", "top\n", "top\r\n\r\n"]) {
 		for (const tail of ["", "\n", "\n  tail", "\r\ntail\n", "\n\n", "tail"]) {
 			const w = writeBlock(`${top}${BEGIN}\nold\n${END}${tail}`, "new");
 			assert.equal(w.text, `${top}${BEGIN}\nnew\n${END}${tail}`);
-			assert.equal(removeBlock(w.text, w.separator), top + tail);
+			assert.equal(removeBlock(w.text, w), top + tail);
 		}
 	}
 });
 
 test("removeBlock takes out one line break of an added block and no other whitespace", () => {
-	const { text, separator } = writeBlock(null, "body");
+	const added = writeBlock(null, "body");
 	for (const [above, below] of [
 		["", ""],
 		["\n", ""],
 		["  \n", ""],
 		["\t", ""],
+		["\uFEFF", ""],
 		["", "\n"],
+		["", "\r\n"],
 		["", " "],
 	]) {
-		const edited = `${above}${text}${below}`;
-		assert.equal(removeBlock(edited, separator), above + below);
+		const edited = `${above}${added.text}${below}`;
+		assert.equal(removeBlock(edited, added), above + below);
 	}
+	// Not the one that was added.
+	const replaced = added.text.replace(/\n$/, "\r\n");
+	assert.equal(removeBlock(replaced, added), "\r\n");
 });
 
 test("removeBlock leaves every byte of a text that was put above an added block", () => {
 	for (const text of ["", "a", "a\n", "a\r\n", "a\n\n"]) {
 		const w = writeBlock(text, "body");
-		for (const added of ["x\r\n", "x\n", "x", "x\r\n\r\n"]) {
+		const ends = ["", "\n", "\r\n", "\n\n", "\r\n\r\n"];
+		for (const added of [
+			...ends.map((end) => `x${end}`),
+			"\n",
+			"\n\n",
+			"a\n\n",
+		]) {
 			const edited = w.text.replace(BEGIN, added + BEGIN);
 			assert.equal(
-				removeBlock(edited, w.separator),
+				removeBlock(edited, w),
 				text + w.separator + added,
 				JSON.stringify([text, added]),
 			);
 		}
+		// Elsewhere above the block, where its own line breaks are still next to it.
+		const top = `x\n${w.text}`;
+		assert.equal(removeBlock(top, w), `x\n${text}${w.separator}`);
 	}
 });
 
 test("removeBlock takes no other line break where the one it added is gone", () => {
 	for (const text of ["a\n", "a\r\n"]) {
-		const { separator } = writeBlock(text, "body");
-		assert.equal(removeBlock(`${text}${BLOCK}\n`, separator), text);
+		const added = writeBlock(text, "body");
+		assert.equal(removeBlock(`${text}${BLOCK}\n`, added), text);
+	}
+});
+
+test("removeBlock takes no line break above a block when it is not known what stood there", () => {
+	for (const text of ["", "a", "a\n", "a\n\n"]) {
+		const { text: added, separator } = writeBlock(text, "body");
+		assert.equal(removeBlock(added, { separator }), text + separator);
 	}
 });
 
@@ -98,10 +119,8 @@ test("writeBlock leaves one blank line above an appended block", () => {
 });
 
 test("writeBlock starts a missing file with the block alone", () => {
-	assert.deepEqual(writeBlock(null, "body"), {
-		text: `${BLOCK}\n`,
-		separator: "",
-	});
+	const { text, separator } = writeBlock(null, "body");
+	assert.deepEqual([text, separator], [`${BLOCK}\n`, ""]);
 });
 
 test("readBlock returns the body, or null without markers", () => {
@@ -115,11 +134,11 @@ test("readBlock returns the body, or null without markers", () => {
 
 test("removeBlock keeps text added after the block on its own lines", () => {
 	const w = writeBlock("a", "body");
-	assert.equal(removeBlock(`${w.text}b\n`, w.separator), "a\nb\n");
+	assert.equal(removeBlock(`${w.text}b\n`, w), "a\nb\n");
 });
 
 test("removeBlock leaves text without a block as it is", () => {
-	assert.equal(removeBlock("a\n\n", "\n"), "a\n\n");
+	assert.equal(removeBlock("a\n\n", writeBlock("a\n", "body")), "a\n\n");
 });
 
 test("writeBlock refuses a body that holds a marker", () => {

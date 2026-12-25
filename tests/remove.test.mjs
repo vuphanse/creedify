@@ -24,6 +24,7 @@ import {
 	conflictingValues,
 	editHook,
 	editJson,
+	editState,
 	findHookBy,
 	fixtureHome,
 	fullHome,
@@ -384,15 +385,71 @@ test("every byte around a block from before creedify stays", async () => {
 	}
 });
 
-test("a line that the user puts right above the block keeps its line break", async () => {
+test("what the user puts above the block keeps its line breaks", async () => {
 	const agents = ".codex/AGENTS.md";
-	for (const line of ["x\r\n", "More notes\n"]) {
+	const lines = ["x\r\n", "More\n", "A paragraph\n\n", "# notes\n\n", "\n"];
+	for (const line of lines) {
+		for (const between of [() => {}, newRule]) {
+			const s = sandbox();
+			s.write(agents, "# notes\n");
+			await runOk(s, RULES_FOR_CODEX);
+			s.write(agents, s.read(agents).replace(BEGIN, line + BEGIN));
+			between(s);
+			await runOk(s, RULES_FOR_CODEX);
+			await remove(s);
+			assert.equal(s.read(agents), `# notes\n\n${line}`);
+		}
+	}
+});
+
+test("the line breaks that creedify added go while the text above the block is as it was", async () => {
+	const agents = ".codex/AGENTS.md";
+	for (const text of ["# notes", "# notes\n", "# notes\r\n", "# notes\n\n"]) {
 		const s = sandbox();
-		s.write(agents, "# notes\n");
+		s.write(agents, text);
 		await runOk(s, RULES_FOR_CODEX);
-		s.write(agents, s.read(agents).replace(BEGIN, line + BEGIN));
+		s.write(agents, `${s.read(agents)}below\n`);
+		newRule(s);
+		await runOk(s, RULES_FOR_CODEX);
 		await remove(s);
-		assert.equal(s.read(agents), `# notes\n\n${line}`);
+		const above = text.endsWith("\n") ? text : `${text}\n`;
+		assert.equal(s.read(agents), `${above}below\n`);
+	}
+});
+
+test("a record that does not say what stood above the block costs no line break of the user's", async () => {
+	const agents = ".codex/AGENTS.md";
+	const s = sandbox();
+	s.write(agents, "# notes\n");
+	await runOk(s, RULES_FOR_CODEX);
+	const block = (record) => record.items.find(({ kind }) => kind === "block");
+	assert.ok(block(state(s)).above);
+	editState(s, (record) => delete block(record).above);
+	newRule(s);
+	await runOk(s, RULES_FOR_CODEX);
+	await remove(s);
+	assert.equal(s.read(agents), "# notes\n\n");
+});
+
+test("a byte order mark that the user adds keeps a file that creedify made", async () => {
+	const targets = ["claude", "codex", "antigravity"];
+	for (const [part, target, file, left] of [
+		["fx-rules", "codex", ".codex/AGENTS.md", ""],
+		["fx-settings", "codex", CONFIG, ""],
+		["fx-mcp", "codex", CONFIG, ""],
+		["fx-settings", "claude", SETTINGS, "{}\n"],
+		["fx-mcp", "antigravity", MCP_CONFIG, "{}\n"],
+	]) {
+		const s = sandbox({ targets });
+		const install = ["--parts", part, "--targets", target, "--yes"];
+		await runOk(s, install);
+		s.write(file, `\uFEFF${s.read(file)}`);
+		await remove(s);
+		assert.equal(s.read(file), `\uFEFF${left}`, `${part} ${file}`);
+		// It is the user's from then on.
+		await runOk(s, install);
+		await remove(s);
+		assert.equal(s.read(file), `\uFEFF${left}`, `${part} ${file} again`);
 	}
 });
 
