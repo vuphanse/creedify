@@ -1,6 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
-	cpSync,
 	lstatSync,
 	mkdirSync,
 	readdirSync,
@@ -14,6 +13,7 @@ import {
 import { basename, dirname, join, resolve, sep } from "node:path";
 import {
 	attempt,
+	copyFolder,
 	FileError,
 	homeRelative,
 	mayBeCredential,
@@ -268,8 +268,7 @@ function restorer(ctx, to, prior) {
 	if (!attempt(ctx, "read", kept, () => statOf(kept))?.isDirectory()) {
 		throw new FileError(`the backup ${ctx.tilde(kept)} is gone`);
 	}
-	return (made) =>
-		cpSync(kept, made, { recursive: true, verbatimSymlinks: true });
+	return (made) => copyFolder(kept, made);
 }
 
 export function removeSkill(ctx, to, prior) {

@@ -457,6 +457,18 @@ test("removeSkill puts a backed-up folder back and keeps the backup", () => {
 	assert.deepEqual(siblings(), ["demo"]);
 });
 
+test("a folder that is put back is as private as it was", () => {
+	const { ctx, to, source, backup } = box();
+	build(to, { "SKILL.md": "mine\n", "notes/a.md": "mine\n" });
+	chmodSync(join(to, "notes"), 0o750);
+	chmodSync(to, 0o700);
+	const kept = backupSkill(ctx, backup, source(), to);
+	installSkill(ctx, backup, source(), to);
+	removeSkill(ctx, to, { present: true, backup: homeRelative(ctx, kept) });
+	const modeOf = (path) => (statSync(path).mode & 0o777).toString(8);
+	assert.deepEqual([to, join(to, "notes")].map(modeOf), ["700", "750"]);
+});
+
 test("removeSkill deletes only the skill's own folder", () => {
 	const { ctx, to, source, backup, siblings } = box();
 	installSkill(ctx, backup, source(), to);

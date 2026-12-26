@@ -300,6 +300,15 @@ export function refuseCredentials(ctx, path, ships, parts = [basename(path)]) {
 	}
 }
 
+// Copies a folder of the user's with its modes, and its links as links.
+export const copyFolder = (from, to) =>
+	cpSync(from, to, {
+		recursive: true,
+		verbatimSymlinks: true,
+		// Without a filter, Node 22 gives every folder of the copy the default mode.
+		filter: () => true,
+	});
+
 export function createBackup(ctx) {
 	let dir = null;
 	// By the name asked for, and by the file it leads to, so that a second name gets the original too.
@@ -396,8 +405,7 @@ export function createBackup(ctx) {
 						refuseCredentials(ctx, given, ships);
 						return given;
 					},
-					(from, to) =>
-						cpSync(from, to, { recursive: true, verbatimSymlinks: true }),
+					copyFolder,
 				),
 			);
 		},
