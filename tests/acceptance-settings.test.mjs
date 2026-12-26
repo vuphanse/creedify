@@ -157,7 +157,7 @@ test("working-setup notes appear in the preview", async () => {
 	const preview = previewText(r.plan);
 	assert.match(preview, /raises usage/);
 	assert.match(preview, /depends on your plan/);
-	assert.match(preview, /author's own setup/);
+	assert.match(preview, /Vu's own setup/);
 	assertNotesClaimNoChange(preview);
 });
 

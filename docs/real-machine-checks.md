@@ -39,7 +39,7 @@ agents and a person. Run them from the clone, in an ordinary terminal, outside a
 
 ## Second machine
 
-Use a machine that has Claude Code, Codex and Antigravity, and at least one skill of your own that creedify does not
+Use a machine that has Claude Code, Codex and Antigravity, and at least one skill of your own that **creedify** does not
 ship.
 
 ### Before the run
@@ -57,17 +57,17 @@ ship.
    ls -l ~/creedify-check
    ```
 
-   Expected: a `.list` and a `.sums` file for each agent that has a skills folder. No `.sums` file of a folder that holds
-   skills is empty; step 5 would have nothing to compare.
+   Expected: a `.list` and a `.sums` file for each agent that has a skills folder. No `.sums` file of a folder that
+   holds skills is empty; step 5 would have nothing to compare.
 
-2. Give Claude Code an MCP entry that differs from creedify's, for step 9. See what is there:
+2. Give Claude Code an MCP entry that differs from **creedify**'s, for step 9. See what is there:
 
    ```sh
    claude mcp get ai-cortex
    ```
 
    If it shows an entry with the command `ai-cortex`, the argument `mcp` and no environment, that is the same as
-   creedify's. Remove it:
+   **creedify**'s. Remove it:
 
    ```sh
    claude mcp remove -s user ai-cortex
@@ -80,11 +80,11 @@ ship.
    claude mcp get ai-cortex
    ```
 
-   Expected: the last command shows an entry that differs from creedify's. Keep its output.
+   Expected: the last command shows an entry that differs from **creedify**'s. Keep its output.
 
 ### The run
 
-3. Run the installer, tick everything, say yes to the command line tools, and answer "Use creedify's" for the
+3. Run the installer, tick everything, say yes to the command line tools, and answer "Use **creedify**'s" for the
    `ai-cortex` MCP server.
 
    ```sh
@@ -167,8 +167,8 @@ ship.
 
 ### A version manager
 
-10. On a machine where `whisper` is started by a version manager's shim (asdf, mise, nodenv, Volta or the like), run
-    the installer with `ai-whisper` ticked.
+10. On a machine where `whisper` is started by a version manager's shim (asdf, mise, nodenv, Volta or the like), run the
+    installer with `ai-whisper` ticked.
 
     ```sh
     command -v whisper

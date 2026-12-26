@@ -1,7 +1,7 @@
 {
 	"id": "working-setup",
-	"label": "The author's working setup",
-	"description": "The author's own setup of rules and model settings, recommended because the skills were written to work with it",
+	"label": "Working setup",
+	"description": "Vu's own rules and model settings, recommended because the skills were written to work with them",
 	"recommended": true,
 	"rendersRules": true,
 	"skills": [{ "from": "part", "name": "personal-preferences" }],
@@ -94,7 +94,7 @@
 		}
 	],
 	"notes": [
-		{ "text": "These rules and settings are the author's own setup." },
+		{ "text": "These rules and settings are Vu's own setup." },
 		{
 			"target": "claude",
 			"text": "An effort of xhigh raises usage."
