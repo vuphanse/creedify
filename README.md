@@ -167,12 +167,18 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
   not name this time.
 - A part from an extra folder stays installed when you run without the folder. Name the folder again to update or finish
   it; `remove <id>` works without it.
-- A skill that two parts supply stays when one of them goes, and the other part's copy takes its place. `remove` has only
-  the last fetched skills at hand. Where the copy would have to come from elsewhere, it puts back the skill you had
-  there before creedify. If you had none, it deletes the skill and names what brings it back.
+- A skill that several parts supply stays when one of them goes, and the copy of the last one in the list that is left
+  takes its place. `remove` has only the last fetched skills at hand. Where that copy would have to come from elsewhere,
+  it puts back the skill you had there before creedify. If you had none, it deletes the skill. It names what brings the
+  copy back, and until then no earlier part puts its own there.
 - If one agent's skills folder is a link to another's, both use one copy of a skill. Where two parts supply it, a run of
   the later part in the list puts its copy there, and a run of the earlier part leaves that copy alone. The skill stays
   until the last part that supplies it is gone from both.
+- If an agent's path leads to another skills folder later, each skill you had goes back only into the folder that it came
+  from. creedify knows that folder by its path or, after you moved it, by the folder itself. If it can be the folder of
+  either of two agents that had different skills, `remove` deletes creedify's copy, puts nothing back and names both
+  backups. A folder that no agent reads any more stays as it is and is named. In a folder where creedify never installed,
+  a skill of the same name is yours, so you are asked before it is replaced.
 - A part's rules appear only where the working-setup block is installed; the run names the agents that lack it.
   creedify keeps the rules on record and writes them once the block is there, those of a part with nothing else too.
 - With `--targets`, a part's rules change only for the agents you name. Another agent keeps the ones it has, in their
