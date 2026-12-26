@@ -74,6 +74,15 @@ export function ownSkillsOf(part, staged, before, left) {
 	return skills.length ? skills : undefined;
 }
 
+// The record of a part as a run begins that takes it off the agents `leaving`, given the one from before the
+// run. Its skills there stay named until it is gone, or a repeat of the run would hand none of them on.
+export function keepSkills(record, before, leaving) {
+	const kept = (field) => withLeft(record[field] ?? [], before[field], leaving);
+	const next = { ...record, corpusSkills: kept("corpusSkills") };
+	const ownSkills = kept("ownSkills");
+	return ownSkills.length ? { ...next, ownSkills } : next;
+}
+
 // What a later run compares, in an order that says nothing: of an agent that the part is not on, nothing
 // reads them.
 export const skillsInUse = (skills, targets) =>

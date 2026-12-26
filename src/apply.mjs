@@ -22,7 +22,7 @@ import {
 } from "./files.mjs";
 import { writeEntry, keepEdited } from "./mcp.mjs";
 import { withEarlierRules } from "./part-rules.mjs";
-import { ownSkillsOf } from "./part-skills.mjs";
+import { keepSkills, ownSkillsOf } from "./part-skills.mjs";
 import { orderOn } from "./plan-block.mjs";
 import { fileOf, isAnswerTo, sameItem } from "./plan-item.mjs";
 import {
@@ -150,8 +150,9 @@ function recordRun(ctx, store, plan) {
 		// every part that is recorded on its agent.
 		const earlier = store.data.parts[id] ?? {};
 		const { targets = [], rules = [], earlierRules } = earlier;
+		const leaving = targets.filter((agent) => !record.targets.includes(agent));
 		store.data.parts[id] = withEarlierRules(
-			{ ...record, targets, rules },
+			{ ...keepSkills(record, earlier, leaving), targets, rules },
 			earlierRules,
 		);
 	}

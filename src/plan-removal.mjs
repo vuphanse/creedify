@@ -23,6 +23,7 @@ import {
 	reasonOf,
 	sameItem,
 	sha,
+	skip,
 } from "./plan-item.mjs";
 import { agentsAt, realPlace, recordedSkills } from "./plan-skills.mjs";
 import { installedAgents, recordedIds, withBlockAgents } from "./record.mjs";
@@ -30,6 +31,7 @@ import {
 	alreadyBack,
 	backupGone,
 	broughtBack,
+	declinedReason,
 	editedBlockReason,
 	leftReason,
 	mayBeBroughtBack,
@@ -486,6 +488,15 @@ function planSkills(ctx, out, store, changes, { drop, goes, heir }) {
 	}
 }
 
+// Whether what is there holds the same bytes as a source. What cannot be read as a skill does not.
+function isCopyOf(ctx, place, from) {
+	try {
+		return readSkill(ctx, place, { from }).hash === readSource(ctx, from).hash;
+	} catch {
+		return false;
+	}
+}
+
 // A skill can be missing while a part is due to supply it that could not when the one before it went. Once
 // that part goes too, the copy comes of the one that is due then.
 function planSuccessors(ctx, out, store, { drop, goes, successor }) {
@@ -506,10 +517,28 @@ function planSuccessors(ctx, out, store, { drop, goes, successor }) {
 			(item) =>
 				!goes(item) && item.part === next.part && item.status === "pending",
 		);
-		const isThere = lstatSync(place, { throwIfNoEntry: false }) !== undefined;
-		if (!isCutOff || (isThere && !holding.length)) return;
+		if (!isCutOff) return;
 		planned.add(key);
-		out.changes.push(handTo(ctx, next, change, holding));
+		const recorded = holding.length ? itemOfFolder(ctx, holding) : undefined;
+		const isThere = lstatSync(place, { throwIfNoEntry: false }) !== undefined;
+		if (isThere && !recorded) {
+			if (isCopyOf(ctx, place, next.from)) return;
+			const left = {
+				part: next.part,
+				item: { kind: "skill" },
+				where: ctx.tilde(next.places[0].place),
+			};
+			skip(out, left, declinedReason({ change: left }));
+			return;
+		}
+		change.at.recorded = recorded && { guarded: recorded.guarded };
+		const handed = handTo(ctx, next, change, holding);
+		// The user can have put something there since the cut, which only a question may replace.
+		if (decide(handed, recorded, holder(ctx, handed)) === "differs") {
+			skip(out, handed, declinedReason({ recorded: true, change: handed }));
+			return;
+		}
+		out.changes.push(handed);
 	};
 	for (const id of Object.keys(drop)) {
 		for (const target of installedAgents(data, id)) {

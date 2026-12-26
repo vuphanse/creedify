@@ -1,9 +1,11 @@
 // A skill that three parts have is due from the last of them in the list that is installed. While that one
 // cannot give its copy, no earlier part takes its place, and the report says what brings the skill back.
 import assert from "node:assert/strict";
+import { mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { dirname } from "node:path";
 import { test } from "node:test";
 import { afterEachCut, ofTheUser } from "./helpers/cut-off.mjs";
-import { corpusSkill, STATE } from "./helpers/install.mjs";
+import { corpusSkill, STATE, under } from "./helpers/install.mjs";
 import {
 	addSkillPart,
 	both,
@@ -44,7 +46,7 @@ const answering = (answers) =>
 	new Proxy(answers, { get: (own, id) => own[id] ?? OURS_EVERYWHERE[id] });
 
 // general-skills, ai-whisper on Claude Code, and over them an extra part there.
-const threeParts = ({ isLinked, general, had, text }) => {
+const threeParts = ({ isLinked, general, whisper = CLAUDE, had, text }) => {
 	let folder;
 	const home = sharedHome(
 		() => sandbox({ parts: "real" }),
@@ -54,7 +56,7 @@ const threeParts = ({ isLinked, general, had, text }) => {
 			const before = ofTheUser(s);
 			folder = addSkillPart(s, { id: EXTRA, name: WIP, text, isExtra: true });
 			await installOn(s, GENERAL, general, WIP);
-			await installOn(s, WHISPER, CLAUDE, WIP);
+			await installOn(s, WHISPER, whisper, WIP);
 			await runOk(
 				s,
 				[...folder, "--parts", EXTRA, "--targets", "claude"],
@@ -179,6 +181,106 @@ test("the corpus copy comes back once ai-whisper goes too, also after a cut", as
 			},
 		);
 		assert.ok(states > 5, `only ${states} states`);
+	}
+});
+
+const FOLDER = dirname(FILE);
+const inFolder = (s) => under(s.snapshot(), FOLDER);
+const makeAnew = (s, make) => {
+	rmSync(s.path(FOLDER), { recursive: true, force: true });
+	make(s.path(FOLDER));
+};
+const EDITS = {
+	"SKILL.md written": (s) => s.write(FILE, "USER EDIT\n"),
+	"a file added": (s) => s.write(`${FOLDER}/notes.md`, "USER EDIT\n"),
+	"a link": (s) => makeAnew(s, (path) => symlinkSync("../own", path)),
+	"an empty folder": (s) => makeAnew(s, (path) => mkdirSync(path)),
+};
+const isPending = (s) => owners(s).some((owner) => owner.endsWith("pending"));
+const isNamed = (out, why) =>
+	assert.match(
+		out.slice(out.lastIndexOf("Skipped:")),
+		new RegExp(`${GENERAL}: \\S*/${WIP}: ${why}, so it was skipped`),
+	);
+const EDITED = "you edited it since creedify installed it";
+const THEIRS = "it differs from creedify's copy";
+
+const RUNS = {
+	"remove ai-whisper": (s) => s.run(["remove", WHISPER, "--yes"]),
+	"ai-whisper unticked": (s) =>
+		s.run(["--targets", "claude"], answering({ parts: ["phingoo"] })),
+};
+const [LINKED, LINKED_ALONE, SEPARATE] = Object.keys(LAYOUTS);
+for (const [how, run, edits] of [
+	[LINKED, "remove ai-whisper", Object.keys(EDITS)],
+	[LINKED_ALONE, "remove ai-whisper", ["SKILL.md written"]],
+	[SEPARATE, "remove ai-whisper", ["SKILL.md written"]],
+	[LINKED, "ai-whisper unticked", ["SKILL.md written"]],
+]) {
+	test(`an edit between a cut and its repeat stays and is named: ${run}, ${how}`, async () => {
+		const layout = LAYOUTS[how];
+		const box = threeParts({ ...layout, text: "own\n" });
+		const [agent] = layout.general;
+		const id = `skill:${agent}:${dirname(skillFile(agent, WIP))}`;
+		for (const edit of edits) {
+			const { s } = await box();
+			await removePart(s, EXTRA);
+			const cuts = [];
+			await afterEachCut(
+				s,
+				() => RUNS[run](s),
+				async () => {
+					// The copy is on record, and either still to come or there and not marked as done.
+					if (!isPending(s)) return;
+					cuts.push(s.exists(FILE));
+					EDITS[edit](s);
+					const mine = inFolder(s);
+					const again = await RUNS[run](s);
+					assert.equal(again.code, 0, again.out);
+					assert.deepEqual(inFolder(s), mine, edit);
+					isNamed(again.out, EDITED);
+
+					const next = ["--parts", GENERAL, "--targets", agent];
+					const { asked } = await runOk(s, next, { [id]: "skip" });
+					assert.ok(asked.some((entry) => entry.id === id));
+					isNamed((await runOk(s, [...next, "--yes"])).out, EDITED);
+					await runOk(s, ["remove", "--yes"]);
+					assert.deepEqual(inFolder(s), mine, edit);
+				},
+			);
+			assert.deepEqual(cuts, [false, true], edit);
+		}
+	});
+}
+
+test("a part unticked for one agent hands the skill over there, also after a cut", async () => {
+	const layout = { ...LAYOUTS[SEPARATE], whisper: both, text: "own\n" };
+	const box = threeParts(layout);
+	const untick = (s) => s.run(["--parts", WHISPER], { targets: CODEX });
+	const handed = [`claude ${GENERAL} done`, `codex ${WHISPER} done`];
+	for (const edit of [undefined, "SKILL.md written"]) {
+		const { s } = await box();
+		await removePart(s, EXTRA);
+		const states = await afterEachCut(
+			s,
+			() => untick(s),
+			async () => {
+				const isHanded = owners(s).includes(handed[0]);
+				const isRecorded = isPending(s);
+				if (edit && !isHanded) EDITS[edit](s);
+				const mine = inFolder(s);
+				const { code, out } = await untick(s);
+				assert.equal(code, 0, out);
+				if (edit && !isHanded) {
+					assert.deepEqual(inFolder(s), mine);
+					isNamed(out, isRecorded ? EDITED : THEIRS);
+				} else {
+					assert.equal(at(s, "claude"), corpusSkill(s, WIP));
+					assert.deepEqual(owners(s), handed);
+				}
+			},
+		);
+		assert.ok(states > 10, `only ${states} states`);
 	}
 });
 
