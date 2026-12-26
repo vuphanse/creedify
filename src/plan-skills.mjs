@@ -1,5 +1,5 @@
 // Which skills go where, and which part supplies each. Writes nothing.
-import { statSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { declares } from "./declared.mjs";
 import {
@@ -199,8 +199,12 @@ export function proposeSkill(world, out, key, supply) {
 		!recorded.some((item) => item.part === part.id) &&
 		laterOwner(world, supply);
 	if (later) {
-		const left = { part: part.id, where: ctx.tilde(places[0].place) };
-		skip(out, left, leftToLater(later, store.data.parts[later.part]));
+		const { place } = places[0];
+		const isThere = lstatSync(place, { throwIfNoEntry: false }) !== undefined;
+		const isTheirs = isThere && !recorded.length;
+		const left = { part: part.id, where: ctx.tilde(place) };
+		const record = store.data.parts[later.part];
+		skip(out, left, leftToLater(later, record, isTheirs));
 		return;
 	}
 	// A change that was cut off comes first: its item alone says what the folder can hold because of it.

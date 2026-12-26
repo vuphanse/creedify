@@ -58,6 +58,12 @@ function moveTo(s, from, to) {
 	renameSync(s.path(from), s.path(to));
 }
 
+function swap(s) {
+	moveTo(s, FOLDERS.claude, "swapped");
+	moveTo(s, FOLDERS.codex, FOLDERS.claude);
+	moveTo(s, "swapped", FOLDERS.codex);
+}
+
 // The same files in a new folder, so that nothing but the path can tell it.
 function copyTo(s, from, to) {
 	cpSync(s.path(from), s.path(to), { recursive: true });
@@ -97,9 +103,64 @@ test("each agent's skill goes back into its own folder after the two were swappe
 		for (const agent of both) moveTo(s, FOLDERS[agent], `shared/${agent}`);
 		for (const agent of both) lead(s, agent, `shared/${otherOf(agent)}`);
 		if (way.length) await runOk(s, way);
-		await removeAll(s);
+		const { out } = await removeAll(s);
 		for (const agent of both) {
 			assert.equal(inFolder(s, `shared/${agent}`), mineOf(agent));
+		}
+		assert.doesNotMatch(out, /not put back/);
+	}
+});
+
+test("each agent's skill goes back into its own folder after the two changed places by name", async () => {
+	const between = {
+		nothing: () => {},
+		"a run with nothing new": (s) => runOk(s, ["--yes"]),
+		"a run with a newer copy"(s) {
+			s.corpus.commit(SPECS, { "SKILL.md": "newer\n" });
+			return runOk(s, ["--yes"]);
+		},
+		// It saves the record and does not write this skill.
+		"a run with another part": (s) =>
+			runOk(s, ["--parts", "fx-rules", "--targets", "claude", "--yes"]),
+	};
+	for (const [way, run] of Object.entries(between)) {
+		const s = await installedOn(both);
+		swap(s);
+		await run(s);
+		const { out } = await removeAll(s);
+		for (const agent of both) {
+			assert.equal(inFolder(s, FOLDERS[agent]), mineOf(otherOf(agent)), way);
+		}
+		assert.doesNotMatch(out, /not put back/, way);
+	}
+});
+
+test("a folder at another agent's path is still the one it was, and what takes its place is the user's", async () => {
+	const moves = {
+		swapped: swap,
+		"moved, with a new one in its place"(s, one) {
+			rmSync(s.path(FOLDERS[otherOf(one)]), { recursive: true });
+			moveTo(s, FOLDERS[one], FOLDERS[otherOf(one)]);
+			s.write(skillFile(one, SPECS), mineOf(otherOf(one)));
+		},
+	};
+	for (const [way, move] of Object.entries(moves)) {
+		for (const one of both) {
+			for (const agents of [[one], both]) {
+				const other = otherOf(one);
+				const s = await installedOn([one]);
+				const backup = backupOf(s, one);
+				s.write(skillFile(other, SPECS), mineOf(other));
+				move(s, one);
+				await installOn(s, PART, agents, SPECS);
+				assert.equal(inFolder(s, FOLDERS[one]), corpusSkill(s, SPECS));
+				const { out } = await removeAll(s);
+				const what = `${way}, for ${agents}`;
+				assert.equal(inFolder(s, FOLDERS[one]), mineOf(other), what);
+				const isBack = inFolder(s, FOLDERS[other]) === mineOf(one);
+				assert.equal(isBack, agents.includes(other), what);
+				assert.ok(isBack || out.includes(backup), out);
+			}
 		}
 	}
 });
@@ -146,6 +207,45 @@ test("nothing is put back into a folder that can be either agent's, and both bac
 		await removeAll(same);
 		assert.equal(inFolder(same, folder), "the same\n", way);
 	}
+});
+
+test("a copy of a folder gets nothing back where the agents had different skills", async () => {
+	const copyOf = (s, agent, to) =>
+		cpSync(s.path(FOLDERS[agent]), s.path(to), { recursive: true });
+	for (const kept of both) {
+		const gone = otherOf(kept);
+		const isAside = kept === "codex";
+		for (const textOf of [mineOf, () => "the same\n"]) {
+			const s = await installedOn(both, textOf);
+			const backup = backupOf(s, gone);
+			if (isAside) {
+				// Its copy is not the one that the copied folder has.
+				addSkillPart(s, { id: "late", name: SPECS, text: "late's own\n" });
+				await installOn(s, "late", [gone], SPECS);
+			}
+			copyOf(s, kept, "copied");
+			if (isAside) moveTo(s, FOLDERS[gone], "aside");
+			lead(s, gone, "copied");
+			const { out } = await removeAll(s);
+			assert.equal(inFolder(s, FOLDERS[kept]), textOf(kept));
+			const isSame = textOf !== mineOf;
+			assert.equal(inFolder(s, "copied"), isSame ? "the same\n" : undefined);
+			assert.ok(isSame || out.includes(backup), out);
+		}
+	}
+
+	// Nothing tells that each of these is a copy of the agent's own.
+	const s = await installedOn(both);
+	const backups = both.map((agent) => backupOf(s, agent));
+	for (const agent of both) {
+		copyOf(s, agent, `copies/${agent}`);
+		lead(s, agent, `copies/${agent}`);
+	}
+	const { out } = await removeAll(s);
+	for (const agent of both) {
+		assert.equal(inFolder(s, `copies/${agent}`), undefined);
+	}
+	for (const backup of backups) assert.ok(out.includes(backup), out);
 });
 
 test("one skill on record comes back in a folder that was copied to another place", async () => {
@@ -196,6 +296,37 @@ test("a folder that no agent reads any more is left as it is and named", async (
 	assert.match(out, /no agent reads that folder any more/);
 	assert.ok(out.includes(backup), out);
 	assert.ok(!s.exists(STATE));
+});
+
+test("a copy that stays where only an agent without the part reads it is named", async () => {
+	const moves = {
+		[FOLDERS.codex](s) {
+			moveTo(s, FOLDERS.claude, FOLDERS.codex);
+		},
+		[SHARED](s) {
+			moveTo(s, FOLDERS.claude, SHARED);
+			lead(s, "codex", SHARED);
+			mkdirSync(s.path("second"));
+			lead(s, "claude", "second");
+		},
+	};
+	for (const [folder, move] of Object.entries(moves)) {
+		for (const isOurs of [true, false]) {
+			const s = await installedOn(CLAUDE);
+			const backup = backupOf(s, "claude");
+			rmSync(s.path(FOLDERS.codex), { recursive: true, force: true });
+			mkdirSync(s.path(".codex"), { recursive: true });
+			move(s);
+			if (!isOurs) s.write(`${folder}/${SPECS}/SKILL.md`, "theirs\n");
+			const { out } = await removeAll(s);
+			const due = isOurs ? corpusSkill(s, SPECS) : "theirs\n";
+			assert.equal(inFolder(s, folder), due);
+			const isNamed = out.includes(`the copy in ~/${folder}/${SPECS} stays`);
+			assert.equal(isNamed, isOurs, out);
+			assert.ok(out.includes(backup), out);
+			assert.ok(!s.exists(STATE));
+		}
+	}
 });
 
 test("what was kept aside counts again once the agent reads its folder again", async () => {
@@ -283,6 +414,46 @@ test("a record in which these fields are damaged changes nothing outside the ski
 	);
 	for (const agent of both) {
 		assert.equal(inFolder(s, FOLDERS[agent]), mineOf(agent));
+	}
+});
+
+test("damaged entries in the lists of a record end no run in an error", async () => {
+	const lists = [
+		5,
+		[null, 5, "x"],
+		[{}, { name: SPECS }, { targets: both }],
+		[{ name: SPECS, targets: null }],
+		[{ name: SPECS, targets: "claude" }],
+	];
+	const noPrior = [{ prior: undefined }, { prior: null }, { prior: 5 }];
+	const damages = [
+		...lists.map((list) => ({ data }) => {
+			for (const part of Object.values(data.parts)) {
+				Object.assign(part, { ownSkills: list, corpusSkills: list });
+			}
+		}),
+		// Of a folder that is gone, and of the one that the agent reads.
+		...noPrior.map((damage) => ({ data, item, folder }) => {
+			const gone = { path: "gone", id: "1:1" };
+			data.elsewhere = [folder, gone].map((at) => ({
+				...item,
+				...damage,
+				folder: at,
+			}));
+			item.folder = gone;
+		}),
+	];
+	const runs = [["--yes"], ["remove", PART, "--yes"], ["remove", "--yes"]];
+	for (const damage of damages) {
+		for (const argv of runs) {
+			const s = await installedOn(both);
+			editState(s, (data) => {
+				const item = data.items.find(({ target }) => target === "claude");
+				damage({ data, item, folder: item.folder });
+			});
+			const { code, out } = await s.run(argv);
+			assert.equal(code, 0, `${damage} ${argv}\n${out}`);
+		}
 	}
 });
 

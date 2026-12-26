@@ -3,10 +3,14 @@
 // later part has the item for a skill, nothing else tells that it is this part's too.
 import { TARGETS } from "./targets.mjs";
 
-const listed = (skills) => (Array.isArray(skills) ? skills : []);
+// Those that can be read, because a record can be damaged.
+const listed = (skills) =>
+	(Array.isArray(skills) ? skills : []).filter(
+		(skill) => typeof skill?.name === "string" && Array.isArray(skill.targets),
+	);
 const lists = (skills, name, target) =>
 	listed(skills).some(
-		(skill) => skill?.name === name && skill.targets?.includes(target),
+		(skill) => skill.name === name && skill.targets.includes(target),
 	);
 
 export const hasFromCorpus = (record, name, target) =>
@@ -18,7 +22,7 @@ export const hasOnRecord = (record, name, target) =>
 export const namesOnRecord = (record, target) => [
 	...new Set(
 		[...listed(record?.corpusSkills), ...listed(record?.ownSkills)]
-			.filter((skill) => skill?.targets?.includes(target))
+			.filter((skill) => skill.targets.includes(target))
 			.map(({ name }) => name),
 	),
 ];

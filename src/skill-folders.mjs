@@ -8,9 +8,11 @@ import { isOwn, lastOf, sameItem } from "./plan-item.mjs";
 import { readSkill } from "./skills.mjs";
 import { TARGETS } from "./targets.mjs";
 
-// A record that is damaged can name any path. What is wrong with one is for the plan to say.
+// A record that is damaged can name any path, and not say what was there before. What is wrong with an item is
+// for the plan to say.
 const isSkill = (item) =>
 	item?.kind === "skill" &&
+	typeof item.prior?.present === "boolean" &&
 	typeof item.location === "string" &&
 	normalize(item.location) === item.location &&
 	TARGETS.some(
@@ -80,19 +82,40 @@ const foldersRead = (ctx) =>
 		return folderNow(ctx, { location }) ?? [];
 	});
 
-// The path of the skill in the folder that an item kept aside stands for, if that is still there and no agent
-// reads it, or null.
-export function unreadCopy(ctx, item) {
+// Whether an agent reads this folder by now at another path than that of `now`. What is at its old path is
+// another one then, whatever that path says.
+const isReadElsewhere = (ctx, folder, now) =>
+	foldersRead(ctx).some(
+		(other) => !isAtPath(other, now) && hasId(folder, other),
+	);
+
+// The copy that stays in the folder that an item kept aside stands for: its path, and whether an agent reads it,
+// which is one that has no item for the skill. Null where there is none, or where it cannot be told.
+export function copyLeft(ctx, { data }, item) {
+	const read = foldersRead(ctx);
+	const now = read.find((other) => hasId(item.folder, other));
+	if (now) {
+		const place = resolve(ctx.home, now.path, nameOf(item));
+		const hasItem = data.items.some(
+			(other) =>
+				isSkill(other) &&
+				nameOf(other) === nameOf(item) &&
+				isAtPath(folderNow(ctx, other), now),
+		);
+		const isOurs = !hasItem && ownerOf(ctx, place, [item]);
+		return isOurs ? { place, isRead: true } : null;
+	}
 	if (!isInPlace(ctx, item)) return null;
-	const isRead = foldersRead(ctx).some((now) => isAtPath(item.folder, now));
-	const copy = resolve(ctx.home, item.folder.path, nameOf(item));
-	return !isRead && lstatSync(copy, { throwIfNoEntry: false }) ? copy : null;
+	if (read.some((other) => isAtPath(item.folder, other))) return null;
+	const place = resolve(ctx.home, item.folder.path, nameOf(item));
+	const isThere = lstatSync(place, { throwIfNoEntry: false }) !== undefined;
+	return isThere ? { place, isRead: false } : null;
 }
 
 // What was there before creedify, to compare: a skill by its hash, and one that cannot be read by itself.
 function earlierOf(ctx, item) {
 	const { prior, guarded } = item;
-	if (!prior?.present) return "none";
+	if (!prior.present) return "none";
 	if (prior.link !== undefined) return `link ${prior.link}`;
 	// Found with the bytes of creedify's copy and never replaced since.
 	if (!prior.backup) return lastOf(item) ?? item.value;
@@ -113,7 +136,7 @@ const saySame = (ctx, [first, ...others]) =>
 
 // Of items that say the same, what one says from which the user's skill can be put back.
 function historyOf(items) {
-	const hasCopy = ({ prior }) => prior?.backup ?? prior?.link;
+	const hasCopy = ({ prior }) => prior.backup ?? prior.link;
 	const { prior, origin } = items.find(hasCopy) ?? items[0];
 	return { prior, origin };
 }
@@ -143,18 +166,20 @@ function ownerOf(ctx, place, items) {
 function tellOf(ctx, { place, now, here, all }) {
 	const folders = new Map(all.map((item) => [item, folderOf(ctx, item)]));
 	const byId = all.filter((item) => hasId(folders.get(item), now));
-	const byPath = all.filter((item) => isAtPath(folders.get(item), now));
+	const byPath = all.filter((item) => {
+		const folder = folders.get(item);
+		return isAtPath(folder, now) && !isReadElsewhere(ctx, folder, now);
+	});
 	const exact = byId.filter((item) => byPath.includes(item));
 	const known = exact.length ? exact : [...byId, ...byPath];
 	if (!known.length) {
-		const read = foldersRead(ctx);
 		const isElsewhere = (item) =>
-			isInPlace(ctx, item) || read.some((other) => hasId(item.folder, other));
+			isInPlace(ctx, item) || isReadElsewhere(ctx, item.folder, now);
 		if (here.every(isElsewhere)) return { history: null };
 		const isNoted = here.every(({ folder }) => folder !== undefined);
-		if (isNoted && !ownerOf(ctx, place, here)) return { history: null };
+		if (isNoted && !ownerOf(ctx, place, all)) return { history: null };
 	}
-	const tellers = known.length ? known : here;
+	const tellers = known.length ? known : all;
 	if (saySame(ctx, tellers)) return { known, history: historyOf(tellers) };
 	// No skill of the user's may go into a folder that it did not come from.
 	const history = { prior: { present: false }, origin: "added" };
@@ -206,7 +231,8 @@ function tellAll(ctx, data) {
 					isUnclear ||
 					(known?.length &&
 						!known.includes(item) &&
-						!isAtPath(item.folder, now));
+						(!isAtPath(item.folder, now) ||
+							isReadElsewhere(ctx, item.folder, now)));
 				const moved = history ? here.filter(isOther) : here;
 				// Where not every item was written to this very folder, what is there may be the copy of any.
 				const isSettled = here.every((item) =>
@@ -254,7 +280,9 @@ export function settleFolders(ctx, { data }) {
 			(other) =>
 				isSkill(other) &&
 				nameOf(other) === nameOf(item) &&
-				isDeepStrictEqual(other.folder, item.folder),
+				(isDeepStrictEqual(other.folder, item.folder) ||
+					// The same folder at another path by now, unless it gets nothing back.
+					(hasId(other.folder, item.folder) && saySame(ctx, [other, item]))),
 		);
 	keepStrayed(
 		data,

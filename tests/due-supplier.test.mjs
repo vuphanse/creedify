@@ -88,20 +88,20 @@ for (const [how, layout] of Object.entries(LAYOUTS)) {
 				assert.equal(at(s, "claude"), had);
 				assert.deepEqual(owners(s), []);
 			};
+			const comes = had ? "asks before it replaces your skill with" : "brings";
+			const hint = `the next \\./install\\.sh ${comes} the copy of ${WHISPER}`;
 			const { out } = await removePart(s, EXTRA);
 			isLeft();
-			assert.match(
-				out,
-				new RegExp(
-					`skill \\S*${WIP}; the next \\./install\\.sh brings the copy of ${WHISPER}`,
-				),
-			);
+			assert.match(out, new RegExp(`skill \\S*${WIP}; ${hint}`));
 
 			// Nor in a run without ai-whisper, or in one in which its command fails.
 			const argv = ["--targets", layout.general.join(), "--yes", "--parts"];
 			const alone = await runOk(s, [...argv, GENERAL]);
 			isLeft();
-			assert.match(alone.out, new RegExp(`${WIP}: it is left to ${WHISPER}`));
+			assert.match(
+				alone.out,
+				new RegExp(`${WIP}: it is left to ${WHISPER}, .*${hint}`),
+			);
 			s.whisper.failAfterWrite = true;
 			const { code } = await s.run(["--yes"]);
 			assert.equal(code, 1);
@@ -130,7 +130,9 @@ test("a skill left to an extra part is named with what that needs", async () => 
 		assert.equal(at(s, "claude", SPECS), "mine\n");
 		assert.match(
 			out,
-			new RegExp(`${SPECS}: it is left to ${EXTRA}, .*--extra-parts again`),
+			new RegExp(
+				`${SPECS}: it is left to ${EXTRA}, .* asks before .*--extra-parts again`,
+			),
 		);
 	}
 });

@@ -430,18 +430,20 @@ export const keptEdited = (files) =>
 const NAME_FOLDER =
 	"(for an extra part, name its folder with --extra-parts again)";
 
-// What brings the copy of the part that is due to supply a skill, by its record.
-export function broughtBack({ part, source }, record) {
+// What brings the copy of the part that is due to supply a skill, by its record. `isTheirs` says that a skill
+// of the user's is in its place.
+export function broughtBack({ part, source }, record, isTheirs) {
 	const copy = source === "corpus" ? "the corpus copy" : `the copy of ${part}`;
-	const line = `the next ./install.sh brings ${copy}`;
+	const comes = isTheirs ? "asks before it replaces your skill with" : "brings";
+	const line = `the next ./install.sh ${comes} ${copy}`;
 	return record?.extra ? `${line} ${NAME_FOLDER}` : line;
 }
 
 export const mayBeBroughtBack = `if another installed part has it too, the next ./install.sh brings that part's copy ${NAME_FOLDER}`;
 
 // Of a skill that a part leaves alone, because a later one has it too.
-export const leftToLater = (next, record) =>
-	`it is left to ${next.part}, which has this skill too and comes later in the list; ${broughtBack(next, record)}`;
+export const leftToLater = (next, record, isTheirs) =>
+	`it is left to ${next.part}, which has this skill too and comes later in the list; ${broughtBack(next, record, isTheirs)}`;
 
 export const backupGone = (path) =>
 	`the backup of what you had (${path}) is gone, so nothing is put back`;
@@ -492,9 +494,14 @@ function earlier({ item, at, where, uncopied }) {
 export function strayReason(item, copy) {
 	const had = earlier({ item });
 	if (!copy && !had) return null;
-	const why = copy
-		? `the copy in ${copy} stays, because no agent reads that folder any more; delete it by hand if you do not want it`
-		: "this agent reads another skills folder than when creedify installed it, so what you had there is not put back";
+	let why =
+		"this agent reads another skills folder than when creedify installed it, so what you had there is not put back";
+	if (copy) {
+		const because = copy.isRead
+			? "creedify did not install it for the agent that reads that folder now"
+			: "no agent reads that folder any more";
+		why = `the copy in ${copy.where} stays, because ${because}; delete it by hand if you do not want it`;
+	}
 	return `${why}${had}`;
 }
 

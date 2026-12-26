@@ -48,7 +48,7 @@ import {
 	isHeld,
 	unknownFiles,
 } from "./shared-file.mjs";
-import { strayed, unreadCopy } from "./skill-folders.mjs";
+import { copyLeft, strayed } from "./skill-folders.mjs";
 import { readSkill, readSource } from "./skills.mjs";
 import { TARGETS } from "./targets.mjs";
 
@@ -473,10 +473,12 @@ function planSkills(ctx, out, store, changes, { drop, goes, heir }) {
 			planItem(ctx, out, change);
 			const planned = out.changes.at(-1);
 			if (planned?.op !== "remove") return;
-			const isDeleted = !next && !planned.restore.present;
+			const { present } = planned.restore;
+			const isDeleted = !next && !present;
 			const hints = [
 				planned.note,
-				next?.missing && broughtBack(next, store.data.parts[next.part]),
+				next?.missing &&
+					broughtBack(next, store.data.parts[next.part], present),
 				isDeleted && mayComeBack(ctx, store, drop, change) && mayBeBroughtBack,
 			];
 			planned.note = hints.filter(Boolean).join("; ");
@@ -527,8 +529,9 @@ function planSuccessors(ctx, out, store, { drop, goes, successor }) {
 function planStrayed(ctx, out, store, goes) {
 	const going = strayed(store.data).filter(goes);
 	for (const item of going) {
-		const copy = unreadCopy(ctx, item);
-		const why = strayReason(item, copy && ctx.tilde(copy));
+		const left = copyLeft(ctx, store, item);
+		const copy = left && { ...left, where: ctx.tilde(left.place) };
+		const why = strayReason(item, copy);
 		const what = ctx.tilde(join(ctx.home, item.location));
 		if (why) out.skipped.push({ part: item.part, what, why });
 	}
