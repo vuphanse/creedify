@@ -58,7 +58,9 @@ test("a sandbox is a home with the chosen agents and no real command in reach", 
 				name,
 			);
 		}
-		const found = ctx.run(["sh", "-c", `command -v ${CLIS.join(" ")} codex`]);
+		// One at a time: the sh of Debian and Ubuntu looks at the first name only.
+		const look = `for cmd in ${CLIS.join(" ")} codex; do command -v "$cmd"; done`;
+		const found = ctx.run(["sh", "-c", look]);
 		assert.deepEqual(
 			found.stdout.split("\n").filter(Boolean),
 			present.map((name) => join(box.bin, name)),
