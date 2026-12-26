@@ -169,16 +169,20 @@ To update, run `git pull` in the clone and then `./install.sh`. When there is no
   it; `remove <id>` works without it.
 - A skill that several parts supply stays when one of them goes, and the copy of the last one in the list that is left
   takes its place. `remove` has only the last fetched skills at hand. Where that copy would have to come from elsewhere,
-  it puts back the skill you had there before creedify. If you had none, it deletes the skill. It names what brings the
-  copy back, and until then no earlier part puts its own there.
+  it puts back the skill you had there before creedify, and the next run asks before it replaces that one. If you had
+  none, it deletes the skill and names what brings the copy back. Until then no earlier part puts its own there.
 - If one agent's skills folder is a link to another's, both use one copy of a skill. Where two parts supply it, a run of
   the later part in the list puts its copy there, and a run of the earlier part leaves that copy alone. The skill stays
   until the last part that supplies it is gone from both.
-- If an agent's path leads to another skills folder later, each skill you had goes back only into the folder that it came
-  from. creedify knows that folder by its path or, after you moved it, by the folder itself. If it can be the folder of
-  either of two agents that had different skills, `remove` deletes creedify's copy, puts nothing back and names both
-  backups. A folder that no agent reads any more stays as it is and is named. In a folder where creedify never installed,
-  a skill of the same name is yours, so you are asked before it is replaced.
+- If an agent's path leads to another skills folder later, a skill you had goes back into the folder that it came from.
+  creedify knows that folder by its path or, after you moved it, by the folder itself. Where it cannot tell whose folder
+  it is, as with a copy of one, it compares what you had in every folder on record. If that differs, `remove` deletes
+  creedify's copy, puts nothing back and names the backup, also where each agent reads a copy of its own folder. If the
+  skill is on record for one folder only, or you had the same in all, it is put back, so a copy of the folder can get it.
+- A folder that no agent reads any more, or only one without the part, stays as it is and is named where it can still be
+  found. In a folder where creedify never installed, a skill of the same name is yours, so you are asked before it is
+  replaced. Only an exact copy of what creedify installed counts as creedify's there, once the folder it was installed in
+  is gone from its place: `remove` treats it like one in a copied folder.
 - A part's rules appear only where the working-setup block is installed; the run names the agents that lack it.
   creedify keeps the rules on record and writes them once the block is there, those of a part with nothing else too.
 - With `--targets`, a part's rules change only for the agents you name. Another agent keeps the ones it has, in their
