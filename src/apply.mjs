@@ -22,6 +22,7 @@ import {
 } from "./files.mjs";
 import { writeEntry, keepEdited } from "./mcp.mjs";
 import { withEarlierRules } from "./part-rules.mjs";
+import { ownSkillsOf } from "./part-skills.mjs";
 import { orderOn } from "./plan-block.mjs";
 import { fileOf, isAnswerTo, sameItem } from "./plan-item.mjs";
 import {
@@ -214,15 +215,19 @@ function installer(run, plan, done) {
 }
 
 // The skills of a part that could list them only now, in place of what the preview had for them.
-function listSkills({ ctx, store, plan }, id, changes) {
-	const part = plan.sources.parts.find((other) => other.id === id);
-	const staged = stageBundle(ctx, part, plan.sources.targets);
+function listSkills({ ctx, store, plan }, { id, record }, changes) {
+	const { parts, targets } = plan.sources;
+	const part = parts.find((other) => other.id === id);
+	const staged = stageBundle(ctx, part, targets);
 	const listed = planBundle(ctx, store, plan.sources, id, staged);
 	const covered = (change) =>
 		change.item?.kind === "skill" &&
 		listed.supplied.includes(realPlace(ctx, change.at.place));
+	const left = record.targets.filter((target) => !targets.includes(target));
+	const ownSkills = ownSkillsOf(part, staged, record.ownSkills, left);
 	return {
 		...listed,
+		record: { ...record, ownSkills },
 		changes: [...listed.changes, ...changes.filter((c) => !covered(c))],
 	};
 }
@@ -322,15 +327,16 @@ export async function applyPlan(ctx, store, plan) {
 			}
 			continue;
 		}
+		let { record } = part;
 		let changes = of(id, others).filter((change) => stillDue(change, id));
 		let supplied = [];
 		try {
 			const reason = await install(part);
 			if (reason) throw new InstallError(reason);
 			if (later) {
-				const listed = listSkills(run, id, changes);
+				const listed = listSkills(run, part, changes);
 				skipped.push(...listed.skipped);
-				({ changes, supplied } = listed);
+				({ changes, supplied, record } = listed);
 			}
 		} catch (error) {
 			failed.push({ part: id, reason: reasonOf(error) });
@@ -339,7 +345,7 @@ export async function applyPlan(ctx, store, plan) {
 		}
 		for (const place of supplied) taken.set(place, id);
 		await apply(id, changes);
-		if (!withBlock.includes(part)) finish(part);
+		if (!withBlock.includes(part)) finish({ id, record });
 	}
 
 	// The block comes after every part, because it holds the rules of those that are done.

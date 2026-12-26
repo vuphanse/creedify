@@ -1,6 +1,7 @@
 // Undoes the items that a plan removes. Each is marked before it is undone and dropped after.
 import { readdirSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
 	checkUnchanged,
 	findItem,
@@ -44,6 +45,7 @@ import {
 	whatOf,
 } from "./report.mjs";
 import { isBlock } from "./shared-file.mjs";
+import { keepStrayed, strayed } from "./skill-folders.mjs";
 import { removeSkill } from "./skills.mjs";
 import { TARGETS } from "./targets.mjs";
 import {
@@ -270,6 +272,18 @@ function dropParts(store, { drop }, broken, installing) {
 	return [...new Set(commands)].map((command) => JSON.parse(command));
 }
 
+function dropStrayed(store, strays, broken) {
+	if (!strays.length) return;
+	const isGone = (item) =>
+		!broken.has(item.part) &&
+		strays.some((stray) => isDeepStrictEqual(stray, item));
+	keepStrayed(
+		store.data,
+		strayed(store.data).filter((item) => !isGone(item)),
+	);
+	store.save();
+}
+
 // Creedify's own link and record, which go only when nothing is left that they serve.
 function forgetAll(run, own, done, skipped, failed) {
 	const { ctx, store } = run;
@@ -374,6 +388,7 @@ export async function applyRemoval(run, plan, { done, skipped, failed }) {
 	dropNewFolders(run);
 	const installing = new Set(plan.parts.map(({ id }) => id));
 	const uninstall = dropParts(store, plan.removal, staying(), installing);
+	dropStrayed(store, plan.removal.strays, broken);
 	forgetAll(run, changes.filter(isOwn), done, skipped, failed);
 	return { notes, uninstall, broken: [...broken] };
 }

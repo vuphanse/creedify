@@ -90,6 +90,8 @@ export function whatOf(change) {
 const hasOwnFile = (change) =>
 	!change.item || ["skill", "block"].includes(change.item.kind);
 
+const withNote = (line, { note }) => (note ? `${line}; ${note}` : line);
+
 function skillLine({ op, seen }) {
 	if (op === "install") return "copy the skill";
 	if (op === "adopt") return "already there, only recorded";
@@ -104,13 +106,14 @@ function commandLine({ upgradeFrom, argv }) {
 
 const ERASE = "delete the record, and the cached skills in ~/.creedify/cache";
 
-function putBackLine({ item, at, seen, restore, note }) {
+function putBackLine(change) {
+	const { item, at, seen, restore } = change;
 	const { prior } = item;
 	switch (item.kind) {
 		case "skill": {
 			let line = restore.present ? "put back your folder" : "delete the skill";
 			if (restore.link !== undefined) line = "put back your link";
-			return note ? `${line}; ${note}` : line;
+			return withNote(line, change);
 		}
 		case "key":
 			return prior.present
@@ -143,6 +146,9 @@ function removalLine(change) {
 	if (op === "render") return "update the rules block";
 	if (op === "hand") {
 		const isSame = change.seen.value === item.value;
+		if (!change.holding.length) {
+			return `copy the skill of ${item.part}, which now supplies it`;
+		}
 		if (change.isMove) {
 			return isSame
 				? "it stays for this agent; nothing is copied"
@@ -164,7 +170,7 @@ function previewLine(change) {
 	if (op === "command") return commandLine(change);
 	if (op === "import") return `copy from ${change.shownFrom}`;
 	if (!item) return `link to ${change.shownLink}`;
-	if (item.kind === "skill") return skillLine(change);
+	if (item.kind === "skill") return withNote(skillLine(change), change);
 	if (op === "adopt") {
 		const name = item.kind === "block" ? "" : `${subject(change)}: `;
 		return `${name}already there, only recorded`;
@@ -291,7 +297,8 @@ function removedText(change) {
 	if (op === "render") return `updated: ${whatOf(change)}`;
 	if (op === "forget") return `left as it is: ${whatOf(change)}: ${note}`;
 	if (op === "hand") {
-		const verb = change.seen.value === item.value ? "kept" : "updated";
+		let verb = change.seen.value === item.value ? "kept" : "updated";
+		if (!change.holding.length) verb = "copied";
 		const why = change.isMove
 			? "which stays for this agent"
 			: `which now belongs to ${item.part}`;
@@ -304,7 +311,7 @@ function removedText(change) {
 	const line = change.restore.present
 		? `put back your skill ${where}`
 		: `deleted the skill ${where}`;
-	return note ? `${line}; ${note}` : line;
+	return withNote(line, change);
 }
 
 export function doneText(change) {
@@ -319,9 +326,9 @@ export function doneText(change) {
 	}
 	if (!item) return `linked ${change.where} to ${change.shownLink}`;
 	if (item.kind !== "skill") return `${DONE[op]}: ${whatOf(change)}`;
-	if (op === "adopt") return `already there: the skill ${change.where}`;
-	const verb = op === "install" ? "copied" : "updated";
-	return `${verb} the skill ${change.where}`;
+	let line = `${op === "install" ? "copied" : "updated"} the skill ${change.where}`;
+	if (op === "adopt") line = `already there: the skill ${change.where}`;
+	return withNote(line, change);
 }
 
 export function reportText({ done, skipped, failed }) {
@@ -420,10 +427,21 @@ export const unaskedImport =
 export const keptEdited = (files) =>
 	`the entry that was there is saved in ${files.join(" and ")}`;
 
-export const broughtBack = "the next ./install.sh brings the corpus copy";
+const NAME_FOLDER =
+	"(for an extra part, name its folder with --extra-parts again)";
 
-export const mayBeBroughtBack =
-	"if another installed part has it too, the next ./install.sh brings that part's copy (for an extra part, name its folder with --extra-parts again)";
+// What brings the copy of the part that is due to supply a skill, by its record.
+export function broughtBack({ part, source }, record) {
+	const copy = source === "corpus" ? "the corpus copy" : `the copy of ${part}`;
+	const line = `the next ./install.sh brings ${copy}`;
+	return record?.extra ? `${line} ${NAME_FOLDER}` : line;
+}
+
+export const mayBeBroughtBack = `if another installed part has it too, the next ./install.sh brings that part's copy ${NAME_FOLDER}`;
+
+// Of a skill that a part leaves alone, because a later one has it too.
+export const leftToLater = (next, record) =>
+	`it is left to ${next.part}, which has this skill too and comes later in the list; ${broughtBack(next, record)}`;
 
 export const backupGone = (path) =>
 	`the backup of what you had (${path}) is gone, so nothing is put back`;
@@ -467,6 +485,17 @@ function earlier({ item, at, where, uncopied }) {
 		return `; your entry ${location} from before creedify is in the copy of ${where} that the install made under ~/.creedify/backups/`;
 	}
 	return "";
+}
+
+// Of a skill that creedify put into a folder which its agent does not read any more, where the user has
+// something to find by hand: the `copy` that is still there, or what they had there before.
+export function strayReason(item, copy) {
+	const had = earlier({ item });
+	if (!copy && !had) return null;
+	const why = copy
+		? `the copy in ${copy} stays, because no agent reads that folder any more; delete it by hand if you do not want it`
+		: "this agent reads another skills folder than when creedify installed it, so what you had there is not put back";
+	return `${why}${had}`;
 }
 
 // Whether the reason an item is left would point to the copy of an entry in a backup.

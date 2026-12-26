@@ -8,6 +8,7 @@ import { movedEntries } from "./moves.mjs";
 import { ownFolder } from "./files.mjs";
 import { localDocsNote } from "./older-setup.mjs";
 import { keepRules } from "./part-rules.mjs";
+import { corpusSkillsOf, ownSkillsOf, skillsInUse } from "./part-skills.mjs";
 import {
 	legacyNote,
 	orderOn,
@@ -30,6 +31,7 @@ import { planRemoval, recordedHeir, unticked } from "./plan-removal.mjs";
 import { installedAgents, withBlockAgents } from "./record.mjs";
 import {
 	agentsAt,
+	knownByRecord,
 	proposeSkill,
 	rank,
 	realPlace,
@@ -110,30 +112,10 @@ export function applyOrder(parts) {
 	return ordered;
 }
 
-// The skills of the corpus that a part has, each with its agents: as the definition says, and for
-// the agents `left` out of the run as the record from `before` it does.
-function corpusSkillsOf(part, before, left) {
-	const now = part.skills
-		.filter((skill) => skill.from === "corpus")
-		.map(({ name, targets }) => ({ name, targets }));
-	if (!before || !left.length) return now;
-	const has = (skills, name, id) =>
-		skills.some((skill) => skill.name === name && skill.targets.includes(id));
-	const names = new Set([...now, ...before].map(({ name }) => name));
-	return [...names]
-		.map((name) => ({
-			name,
-			targets: TARGETS.map((t) => t.id).filter((id) =>
-				has(left.includes(id) ? before : now, name, id),
-			),
-		}))
-		.filter(({ targets }) => targets.length);
-}
-
 // The record of a part once a run for the agents `covered` has done it. On an agent that the run
 // leaves out it stays as it is, although its definition may not name that one any more or give
 // other rules and skills.
-function partRecord(store, part, covered) {
+function partRecord(store, part, covered, staged) {
 	const earlier = store.data.parts[part.id];
 	const isCovered = (id) => covered.includes(id);
 	const targets = TARGETS.map((t) => t.id).filter((id) =>
@@ -151,6 +133,8 @@ function partRecord(store, part, covered) {
 		extra: part.source === "extra",
 		corpusSkills: corpusSkillsOf(part, earlier?.corpusSkills, left),
 	};
+	const ownSkills = ownSkillsOf(part, staged, earlier?.ownSkills, left);
+	if (ownSkills) record.ownSkills = ownSkills;
 	return keepRules(record, earlier, left);
 }
 
@@ -166,14 +150,8 @@ const meaningOf = (record) => ({
 	rules: record.rules,
 	earlierRules: record.earlierRules ?? {},
 	extra: record.extra,
-	// For an agent that the part is not on, nothing reads them.
-	corpusSkills: sorted(
-		record.corpusSkills?.flatMap(({ name, targets }) =>
-			targets
-				.filter((id) => record.targets.includes(id))
-				.map((id) => `${id} ${name}`),
-		),
-	),
+	corpusSkills: skillsInUse(record.corpusSkills, record.targets),
+	ownSkills: skillsInUse(record.ownSkills, record.targets),
 });
 
 // Whether a part says something else of itself now than its record does. A new part that puts
@@ -181,7 +159,13 @@ const meaningOf = (record) => ({
 // skills, once the part goes that supplies them now.
 function isOutdated({ data }, id, record) {
 	const earlier = data.parts[id];
-	return !earlier || !isDeepStrictEqual(meaningOf(earlier), meaningOf(record));
+	if (!earlier) return true;
+	// A record that does not have the names of these skills yet gets them with the next change.
+	const { ownSkills = record.ownSkills } = earlier;
+	return !isDeepStrictEqual(
+		meaningOf({ ...earlier, ownSkills }),
+		meaningOf(record),
+	);
 }
 
 // The parts whose rules now stand elsewhere among those of an agent than its order on record says.
@@ -257,8 +241,8 @@ function unsupplied(world, part, supplied, targets) {
 
 // One pass over the chosen parts. A part that turns out to fail is added to `failed`, and the
 // pass is then made again, because other parts may now supply what it did.
-function draft(world, { chosen, selection, failed, skippedParts }) {
-	const { ctx, store, parts } = world;
+function draft(base, { chosen, selection, failed, skippedParts }) {
+	const { ctx, store, parts } = base;
 	const targetsOf = (part) =>
 		selection.targets.filter((id) => part.targets.includes(id));
 	const planned = new Map(chosen.map((part) => [part.id, emptyOut()]));
@@ -275,6 +259,12 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 
 	dropDependants();
 	const usable = chosen.filter((part) => !isOut(part.id));
+	const isByRecord = knownByRecord(
+		base,
+		usable.map(({ id }) => id),
+		selection.targets,
+	);
+	const world = { ...base, isByRecord };
 	const extra = standIns(
 		world,
 		chosen,
@@ -307,7 +297,8 @@ function draft(world, { chosen, selection, failed, skippedParts }) {
 	const inRun = chosen.filter((part) => !isOut(part.id)).map(({ id }) => id);
 	for (const part of chosen) {
 		if (!inRun.includes(part.id)) continue;
-		records[part.id] = partRecord(store, part, selection.targets);
+		const staged = world.bundles.get(part.id)?.skills;
+		records[part.id] = partRecord(store, part, selection.targets, staged);
 	}
 
 	const notes = [];
@@ -500,20 +491,23 @@ export function makePlan({
 		if (from.length) gone.drop[id] = [...(gone.drop[id] ?? []), ...from];
 	}
 	const dropped = undeclared(ctx, store, speaking, selection.targets, bundles);
+	// Where a part that this run does not install can have a skill from all the same.
+	const copies = {
+		corpus: corpus.dir,
+		own(id, name) {
+			const part = parts.find((other) => other.id === id);
+			const isOwn = (skill) => skill.name === name && skill.from === "part";
+			return part?.skills.some(isOwn) ? join(part.dir, "skills", name) : null;
+		},
+	};
 	// A part that this run installs supplies its skills itself, on the agents of the run. `isOut`
 	// says which of the chosen ones it does not install.
-	const heirByRecord = (change, isOut) =>
-		recordedHeir(
-			ctx,
-			store,
-			gone.drop,
-			corpus.dir,
-			change,
-			(id, target) =>
-				!chosen.some((part) => part.id === id) ||
-				!selection.targets.includes(target) ||
-				isOut(id),
-		);
+	const heirByRecord = (change, isOut) => {
+		const inRun = chosen.map(({ id }) => id).filter((id) => !isOut(id));
+		const world = { parts, bundles };
+		const isByRecord = knownByRecord(world, inRun, selection.targets);
+		return recordedHeir(ctx, store, gone.drop, copies, change, isByRecord);
+	};
 	const speaks = (id) => speaking.some((part) => part.id === id);
 	const moved = movedEntries(ctx, store, parts, {
 		chosen,
@@ -589,17 +583,19 @@ export function makePlan({
 		};
 	};
 	const isOut = (id) => failed.has(id) || skippedParts.has(id);
-	// The later part of the two, where the one on record is on an agent that the other is not on.
+	// The later part of the two, also where its copy cannot be had now.
 	const heir = (change) => {
 		const now = supplier(change);
 		const noted = heirByRecord(change, isOut);
-		if (!now || !noted?.places) return now ?? noted;
-		const isElsewhere = noted.places.some(
-			({ target }) => !now.places.some((place) => place.target === target),
-		);
+		if (!now || !noted) return now ?? noted;
+		// The corpus of the run has every skill that a part can still have from there.
+		const isGone = noted.missing && noted.source === "corpus";
 		const isLater = rank(world, noted.part) > rank(world, now.part);
-		return isElsewhere && isLater ? noted : now;
+		return isLater && !isGone ? noted : now;
 	};
+	// What the run supplies itself is planned with its installs.
+	const successor = (change) =>
+		supplier(change) ? null : heirByRecord(change, isOut);
 	const removal =
 		Object.keys(gone.drop).length || store.data.items.some(removed)
 			? planRemoval(ctx, store, {
@@ -607,6 +603,7 @@ export function makePlan({
 					drop: gone.drop,
 					renders,
 					heir,
+					successor,
 					command: "./install.sh",
 				})
 			: null;

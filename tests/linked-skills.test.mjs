@@ -1,13 +1,14 @@
 // Agents whose skills folders are one by a link and that do not have the same parts. The copy there is that
 // of the latest part in the list that any of them has, and only the agents with that part have an item.
 import assert from "node:assert/strict";
-import { symlinkSync } from "node:fs";
-import { basename } from "node:path";
+import { readFileSync, symlinkSync } from "node:fs";
+import { basename, dirname, relative } from "node:path";
 import { test } from "node:test";
 import { ofTheUser } from "./helpers/cut-off.mjs";
 import { corpusSkill, items, skillId, STATE } from "./helpers/install.mjs";
 import {
 	addSkillPart,
+	BEHIND,
 	both,
 	FOLDERS,
 	installOn,
@@ -372,8 +373,10 @@ const LATE_COPY = "of the late part\n";
 const mineOf = (agent) => `mine, for ${agent}\n`;
 const SPECS_FILE = skillFile("claude", SPECS);
 
-async function linkedLater({ early, late, kept, had }) {
+// `behind` says of an agent how its skills folder is behind a link from the start.
+async function linkedLater({ early, late, kept, had, behind = {} }) {
 	const s = sandbox();
+	for (const [agent, how] of Object.entries(behind)) BEHIND[how](s, agent);
 	addSkillPart(s, { id: "early", name: SPECS });
 	addSkillPart(s, { id: "late", name: SPECS, text: LATE_COPY });
 	for (const agent of had) s.write(skillFile(agent, SPECS), mineOf(agent));
@@ -465,6 +468,52 @@ for (const kept of both) {
 		}
 	});
 }
+
+// Where the path of an agent has a link in it from the start, it does not tell which of the two folders is
+// the one that stayed.
+for (const agent of both) {
+	for (const how of Object.keys(BEHIND)) {
+		test(`the user's skill comes back in the folder that stays, where from the start of ${agent} ${how}`, async () => {
+			for (const kept of both) {
+				const gone = [otherOf(kept)];
+				for (const [[early, late], had, way] of [
+					[UNEVEN[0], both, "nothing"],
+					[UNEVEN[1], both, "remove the late part"],
+					[UNEVEN[4], both, "the late part unticked"],
+					[UNEVEN[0], gone, "remove the late part"],
+				]) {
+					const box = { early, late, kept, had, behind: { [agent]: how } };
+					const s = await linkedLater(box);
+					const args = LATER_WAYS[way](box);
+					if (args) await runOk(s, ...args);
+					await runOk(s, ["remove", "--yes"]);
+					const due = had.includes(kept) ? mineOf(kept) : undefined;
+					assert.equal(specsAt(s), due, `${way} ${JSON.stringify(box)}`);
+				}
+			}
+		});
+	}
+}
+
+test("the shipped parts give back the user's skill of the folder that stays", async () => {
+	for (const [agent, how] of both.flatMap((id) =>
+		Object.keys(BEHIND).map((each) => [id, each]),
+	)) {
+		for (const kept of both) {
+			const s = sandbox({ parts: "real" });
+			BEHIND[how](s, agent);
+			for (const id of both) s.write(skillFile(id, SPECS), mineOf(id));
+			await installOn(s, GENERAL, both, SPECS);
+			linkLater(s, kept);
+			const { out } = await runOk(s, ["remove", "--yes"]);
+			assert.equal(specsAt(s), mineOf(kept), `${agent} ${how}, ${kept}`);
+			const other = s
+				.backupCopiesOf("SKILL.md")
+				.find((file) => readFileSync(file, "utf8") === mineOf(otherOf(kept)));
+			assert.ok(out.includes(`~/${relative(s.home, dirname(other))}`), out);
+		}
+	}
+});
 
 test("a record with an item for an agent without the part is read as it is", async () => {
 	for (const had of [undefined, "mine\n"]) {

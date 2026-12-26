@@ -22,7 +22,10 @@ import {
 	sameItem,
 	skip,
 } from "./plan-item.mjs";
-import { laterReason, whatOf } from "./report.mjs";
+import { hasFromCorpus, hasOnRecord } from "./part-skills.mjs";
+import { installedAgents } from "./record.mjs";
+import { laterReason, leftToLater, strayReason, whatOf } from "./report.mjs";
+import { strayed, toldElsewhere } from "./skill-folders.mjs";
 import { readSource } from "./skills.mjs";
 import { TARGETS } from "./targets.mjs";
 
@@ -114,10 +117,10 @@ export function skillSources(world, parts, targets) {
 	return { places, failures };
 }
 
-function recordedSkills(world, key) {
+export function recordedSkills(world, key) {
 	const { ctx, store } = world;
 	return store.data.items.filter((item) => {
-		if (item.kind !== "skill") return false;
+		if (item?.kind !== "skill") return false;
 		try {
 			return realPlace(ctx, join(ctx.home, item.location)) === key;
 		} catch {
@@ -151,6 +154,39 @@ export function receivers(world, key, { part, source, places }) {
 	return [...places, ...others];
 }
 
+// The parts whose skills a run for these agents knows by their records alone: those that are not `inRun`, or
+// not for this agent, and those whose CLI has yet to say what it has.
+export const knownByRecord = ({ parts, bundles }, inRun, targets) => {
+	const isWaiting = (id) =>
+		!bundles.has(id) && parts.find((part) => part.id === id)?.skillCommand;
+	return (id, target) =>
+		!inRun.includes(id) || !targets.includes(target) || isWaiting(id);
+};
+
+// The part that is due to supply a skill of `part` which has no item: one that comes later in the list, has it
+// on an agent with this folder by its record, and is not among those whose copy this run can compare.
+function laterOwner(world, { part, name, places }) {
+	const { ctx, store, isByRecord } = world;
+	const { parts, knownParts } = store.data;
+	const [{ place }] = places;
+	const agents = agentsAt(ctx, place).map(({ target }) => target);
+	const id = knownParts.findLast(
+		(id) =>
+			rank(world, id) > rank(world, part.id) &&
+			agents.some(
+				(target) =>
+					isByRecord(id, target) &&
+					installedAgents(store.data, id).includes(target) &&
+					hasOnRecord(parts[id], name, target),
+			),
+	);
+	if (id === undefined) return null;
+	const isCorpus = agents.some((target) =>
+		hasFromCorpus(parts[id], name, target),
+	);
+	return { part: id, source: isCorpus ? "corpus" : "part" };
+}
+
 export function proposeSkill(world, out, key, supply) {
 	const { part, name, source, from, places } = supply;
 	const { ctx, store } = world;
@@ -159,9 +195,17 @@ export function proposeSkill(world, out, key, supply) {
 	if (recorded.some((item) => rank(world, item.part) > rank(world, part.id))) {
 		return;
 	}
+	const later =
+		!recorded.some((item) => item.part === part.id) &&
+		laterOwner(world, supply);
+	if (later) {
+		const left = { part: part.id, where: ctx.tilde(places[0].place) };
+		skip(out, left, leftToLater(later, store.data.parts[later.part]));
+		return;
+	}
 	// A change that was cut off comes first: its item alone says what the folder can hold because of it.
 	const cutOff = recorded.filter((item) => item.status === "pending");
-	const primary = itemOfFolder(ctx, cutOff.length ? cutOff : recorded);
+	let primary = itemOfFolder(ctx, cutOff.length ? cutOff : recorded);
 	if (!statSync(from, { throwIfNoEntry: false })?.isDirectory()) {
 		throw new PlanError(`there is no skill ${name} to copy`);
 	}
@@ -181,6 +225,7 @@ export function proposeSkill(world, out, key, supply) {
 	const leaving = recorded.filter(
 		(old) => !items.some((item) => sameItem(item, old)),
 	);
+	if (!recorded.length) primary = toldElsewhere(ctx, store, items[0]);
 
 	const [{ place }] = places;
 	const change = {
@@ -203,6 +248,15 @@ export function proposeSkill(world, out, key, supply) {
 		return own?.part === item.part && own.value === item.value;
 	});
 	if (action === "none" && (!isRecorded || leaving.length)) action = "adopt";
+	// For these agents it is new, whatever became of it while another one read the folder.
+	if (action === "deleted" && !recorded.length) action = "install";
+	const notes = strayed(store.data)
+		.filter(
+			(item) =>
+				!findItem(store, item) && items.some((each) => sameItem(each, item)),
+		)
+		.flatMap((item) => strayReason(item) ?? []);
+	if (notes.length) change.note = notes.join("; ");
 
 	for (const item of items) {
 		const own = findItem(store, item);
@@ -241,6 +295,7 @@ export function planBundle(ctx, store, sources, id, staged) {
 	const { parts, corpus, targets } = sources;
 	const bundles = new Map([...sources.bundles, [id, { skills: staged }]]);
 	const world = { ctx, store, parts, corpus, bundles };
+	world.isByRecord = knownByRecord(world, sources.inRun, targets);
 	const part = parts.find((other) => other.id === id);
 	// A later part of this run still wins over it.
 	const others = parts.filter(

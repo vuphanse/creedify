@@ -20,6 +20,7 @@ import {
 } from "./report.mjs";
 import { chooseSelection } from "./selection.mjs";
 import { settleInterrupted } from "./settle.mjs";
+import { settleFolders } from "./skill-folders.mjs";
 import { checkTools } from "./tools.mjs";
 
 export { defaultTicks, SelectionError } from "./selection.mjs";
@@ -107,6 +108,7 @@ function keepWhatWasUsed(ctx, store, corpus, result) {
 async function steps(command, ctx) {
 	const parts = loadParts(ctx, command.extraParts);
 	const store = openRecord(ctx);
+	settleFolders(ctx, store);
 	settleInterrupted(ctx, store);
 	const { selection, declined } = await chooseSelection(
 		command,
@@ -157,6 +159,7 @@ async function steps(command, ctx) {
 
 	const work = async () => {
 		const locked = reopenRecord(ctx, store);
+		settleFolders(ctx, locked);
 		settleInterrupted(ctx, locked);
 		const applied = await applyPlan(ctx, locked, plan);
 		// A run that only had answers to remember writes the record and nothing else.

@@ -2,6 +2,7 @@
 import {
 	mkdirSync,
 	mkdtempSync,
+	renameSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -35,6 +36,21 @@ export const linkCodex = Object.values(LINKS)[0];
 
 export const both = ["claude", "codex"];
 export const otherOf = (agent) => both.find((id) => id !== agent);
+
+function moveBehindLink(s, from, to) {
+	mkdirSync(s.path("dotfiles"), { recursive: true });
+	mkdirSync(s.path(from), { recursive: true });
+	renameSync(s.path(from), s.path(to));
+	symlinkSync(s.path(to), s.path(from));
+}
+
+// How an agent's skills folder can be behind a link from before creedify.
+export const BEHIND = {
+	"its whole folder is a link": (s, id) =>
+		moveBehindLink(s, `.${id}`, `dotfiles/${id}`),
+	"its skills folder is a link": (s, id) =>
+		moveBehindLink(s, `.${id}/skills`, `dotfiles/${id}-skills`),
+};
 
 // Makes the two folders one after what was installed in each, so that only the one of `kept` stays.
 export function linkLater(s, kept) {

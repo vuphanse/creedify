@@ -36,22 +36,31 @@ export function movedEntries(ctx, store, parts, plan) {
 	// Two parts can hold skills of one name that differ. So a skill is copied from the part it
 	// goes to whenever that can be done now, and otherwise changes owner only when it is the
 	// skill itself that moved there: its own part no longer has it, and the source is the same.
-	const keepsCopy = (entry) => {
+	const keepsCopy = (entry, due) => {
 		if (speaking.some((part) => takes(part, entry))) return false;
-		if (heir({ item: entry })?.from) return false;
+		if (due?.from) return false;
 		const own = parts.find((part) => part.id === entry.part);
 		return !own || !declares(ctx, own, entry);
+	};
+	// Nor to an earlier part than the one that is due to supply it, whose copy cannot be had now.
+	const isBefore = (part, due) => {
+		const ids = parts.map(({ id }) => id);
+		return ids.includes(due.part)
+			? ids.indexOf(part.id) < ids.indexOf(due.part)
+			: part.id !== due.part;
 	};
 
 	const moved = new Map();
 	for (const entry of [...store.data.items, ...store.data.kept]) {
 		if (!entry?.part || entry.kind === "import" || !lets(entry)) continue;
 		const isSkill = entry.kind === "skill";
-		if (isSkill && !keepsCopy(entry)) continue;
+		const due = isSkill ? heir({ item: entry }) : null;
+		if (isSkill && !keepsCopy(entry, due)) continue;
 		const taker = takers.find(
 			(part) =>
 				takes(part, entry) &&
-				(!isSkill || sourceOf(part, entry) === entry.source),
+				(!isSkill || sourceOf(part, entry) === entry.source) &&
+				!(due && isBefore(part, due)),
 		);
 		if (!taker) continue;
 		const { kind, target, location } = entry;

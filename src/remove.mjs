@@ -11,6 +11,7 @@ import {
 } from "./record.mjs";
 import { previewText, removalReport, reportText } from "./report.mjs";
 import { SelectionError } from "./selection.mjs";
+import { settleFolders } from "./skill-folders.mjs";
 
 export { planRemoval } from "./plan-removal.mjs";
 
@@ -63,6 +64,7 @@ async function steps(command, ctx) {
 	}
 	const choose = chooseNamed(ctx, store, command.parts);
 	if (choose === undefined) return 0;
+	settleFolders(ctx, store);
 	const plan = planRemoval(ctx, store, choose);
 	// Ids that cover everything installed are still the ones to give again.
 	plan.removal.command = removeCommand(command.parts);
@@ -79,11 +81,12 @@ async function steps(command, ctx) {
 		return exitCode(plan);
 	}
 
-	const result = await withLock(
-		ctx,
-		() => applyPlan(ctx, reopenRecord(ctx, store), plan),
-		{ removes: true },
-	);
+	const work = () => {
+		const locked = reopenRecord(ctx, store);
+		settleFolders(ctx, locked);
+		return applyPlan(ctx, locked, plan);
+	};
+	const result = await withLock(ctx, work, { removes: true });
 	ctx.out(removalReport(result));
 	return exitCode(result);
 }

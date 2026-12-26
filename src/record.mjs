@@ -37,6 +37,7 @@ import {
 	noteFile,
 	recordedAt,
 } from "./shared-file.mjs";
+import { folderNow } from "./skill-folders.mjs";
 
 const VERSION = 1;
 const SHOWN_STATE = "~/.creedify/state.json";
@@ -263,6 +264,12 @@ function createStore(ctx, bytes) {
 		return found;
 	};
 
+	// The skills folder can be there only once the skill is, so this is asked again when a change is made.
+	const noteFolder = (item) => {
+		const folder = item.kind === "skill" && folderNow(ctx, item);
+		if (folder) item.folder = folder;
+	};
+
 	const store = {
 		data,
 		get exists() {
@@ -273,6 +280,7 @@ function createStore(ctx, bytes) {
 				data.blocksBefore ??= blocksNow(ctx).map(({ value }) => value);
 			}
 			const next = { ...structuredClone(item), status: "pending" };
+			noteFolder(next);
 			const at = indexOf(item);
 			if (at === -1) {
 				data.items.push(next);
@@ -288,7 +296,9 @@ function createStore(ctx, bytes) {
 			store.save();
 		},
 		finish(item) {
-			settleItem(store, recorded(item));
+			const found = recorded(item);
+			settleItem(store, found);
+			noteFolder(found);
 			dropLeft(item);
 			store.save();
 		},
@@ -309,6 +319,7 @@ function createStore(ctx, bytes) {
 				const found = Object.assign(recorded(item), next);
 				if (isLeaving) Object.assign(found, { prior, origin });
 				settleItem(store, found);
+				noteFolder(found);
 			}
 			data.items = data.items.filter(
 				(item) => !leaving.some((gone) => item && sameItem(gone, item)),

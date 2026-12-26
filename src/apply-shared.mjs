@@ -60,7 +60,8 @@ export function writeSkill({ ctx, store, backup }, change) {
 		const { kind, target, location, part, source } = findItem(store, item);
 		return { kind, target, location, part, source, value, guarded };
 	});
-	for (const item of [...(isHandOver ? [] : itemsOf(change)), ...staying]) {
+	const isHeld = isHandOver && staying.length > 0;
+	for (const item of [...(isHeld ? [] : itemsOf(change)), ...staying]) {
 		const found = findItem(store, item);
 		const earlier = found?.prior ?? item.prior;
 		// A folder that was already there was never copied, and is about to be replaced.
