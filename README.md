@@ -73,6 +73,11 @@ To see what a removal would do and change nothing:
 from the backups the skill folders you let it replace, and leaves whatever you changed since, saying so. What was already
 there and identical stays. It does not uninstall command line tools; it prints the commands that would.
 
+Leave your agents' folders where they are while a prompt is open: do not move, replace or link them until the run is
+done. creedify applies the preview as shown and does not work out again which folder is whose, so a skill you had before
+can end up in another agent's folder. A skill that no longer matches the preview is left as it is, and the run says to
+repeat the command. The skill folders you let creedify replace are in `~/.creedify/backups/` in any case.
+
 A file, object or table that creedify made goes with the last thing in it. These stay, because they can be yours:
 
 - one that you emptied yourself, also by deleting creedify's value from it, or that you made again empty;
